@@ -133,6 +133,8 @@ const rsvpSelect = {
   id: true,
   status: true,
   isCrew: true,
+  sponsorId: true,
+  speakerId: true,
   checkedInAt: true,
   checkInToken: true,
   createdAt: true,
@@ -240,8 +242,10 @@ function normalise(rsvp: AccountRsvpRow, invitedEventIds: Set<string>, invitedSe
 
 function toRow(item: NormalisedAccountRegistration, now: Date): AccountRegistrationRow {
   const { rsvp } = item;
-  // Crew tickets are removed only by the organisers (docs/CREW.md).
-  const cancellable = !rsvp.isCrew && canCancelRegistration({ status: rsvp.status, checkedInAt: rsvp.checkedInAt, end: item.end }, now);
+  // Crew tickets are removed only by the organisers (docs/CREW.md), staff
+  // passes by their sponsor or the organisers (docs/SPONSOR_PORTAL.md),
+  // speaker tickets by the organisers (docs/SPEAKER_PORTAL.md).
+  const cancellable = !rsvp.isCrew && !rsvp.sponsorId && !rsvp.speakerId && canCancelRegistration({ status: rsvp.status, checkedInAt: rsvp.checkedInAt, end: item.end }, now);
   const showTicket = rsvp.status !== RsvpStatus.REJECTED;
   return {
     id: rsvp.id,

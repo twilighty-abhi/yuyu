@@ -21,6 +21,7 @@ const publicLinks = [
   { label: "Help", href: "/help" },
   { label: "Privacy", href: "/privacy" },
   { label: "Terms", href: "/terms" },
+  { label: "Your registrations", href: "/my-data" },
 ];
 
 const linkClasses = "text-body-ui text-ink-secondary underline-offset-4 transition-colors hover:text-ink hover:underline";

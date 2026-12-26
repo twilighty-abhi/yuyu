@@ -1,0 +1,6 @@
+{
+  "email": "alex@example.test",
+  "name": "Alex Example",
+  "answers": { "tshirt_size": "L", "dietary_needs": ["Vegetarian"], "first_time": true, "age": 34 },
+  "notify": false
+}

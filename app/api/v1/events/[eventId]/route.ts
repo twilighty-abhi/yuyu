@@ -4,6 +4,8 @@ import { handleMachineApiRequest } from "@/lib/api/v1/handler";
 import { apiError } from "@/lib/api/v1/errors";
 import { apiResourceIdSchema, emptyQuerySchema } from "@/lib/api/v1/schemas";
 import { getApiEvent } from "@/lib/api/v1/events";
+import { handleMachineApiWrite, updateApiEvent } from "@/lib/api/v1/writes";
+import { writeError } from "@/lib/api/v1/writeResults";
 
 type Context = { params: Promise<{ eventId: string }> };
 
@@ -23,5 +25,16 @@ export const GET = withApiMonitoring(
       const response = await getApiEvent(context.organisationId, eventId.data);
       if (!response) return apiError("RESOURCE_NOT_FOUND", 404);
       return NextResponse.json(response, { headers: { "Cache-Control": "no-store" } });
+    }, { limiter: "apiRead" }),
+);
+
+/** Edit a draft event (docs/API.md#writes). */
+export const PATCH = withApiMonitoring(
+  "PATCH /api/v1/events/:eventId",
+  async (request: Request, routeContext: Context) =>
+    handleMachineApiWrite(request, "events:write", async ({ context, body }) => {
+      const eventId = apiResourceIdSchema.safeParse((await routeContext.params).eventId);
+      if (!eventId.success) return writeError("INVALID_REQUEST");
+      return updateApiEvent(context, eventId.data, body);
     }),
 );

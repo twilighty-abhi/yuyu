@@ -1,0 +1,83 @@
+Wallet passes let guests keep a confirmed ticket in Apple Wallet on an iPhone or Apple Watch, or in Google Wallet on Android. You set each wallet up once for the whole site; until you do, guests and organisers see no change.
+
+Each organisation then decides for itself: an owner or admin turns on **Offer wallet passes** in the organisation's **Settings** (see [Organisation settings](/help/organisations/settings#wallet-passes)). An organisation that never turns it on sees no change either.
+
+## What guests get
+
+Once a wallet is saved here and an organisation has turned wallet passes on, these places show **Add to Apple Wallet**, **Save to Google Wallet**, or both:
+
+- a confirmed ticket page, including crew tickets
+- an event-group pass page, when the pass has a confirmed place
+- the confirmation email, with a link for each confirmed child registered in it
+
+Waitlisted, pending and declined registrations, tickets already used at the door (unless the event checks guests in each day) and cancelled events get no pass. The pass shows the ticket's QR code, the event, date, time and venue, the guest's name, the organisation and its logo, the event colour and the cover image. Unless you turn on [live updates](#keep-passes-up-to-date), passes are fixed when they are added: if an event changes, guests add the pass again.
+
+Organisers can add the venue's latitude and longitude in an event's **Details** so Apple Wallet suggests the pass on the lock screen near the venue.
+
+## Set up Apple Wallet
+
+You need a paid Apple developer account.
+
+<Steps>
+
+1. In the Apple developer site, under **Certificates, Identifiers & Profiles**, create a **Pass Type ID**, for example `pass.org.example.events`. Note your 10-character **Team ID**.
+2. Create a certificate for that Pass Type ID and download it. Open it in Keychain Access, then export the certificate with its private key as a `.p12` file.
+3. Convert the `.p12` into two PEM files: `openssl pkcs12 -in pass.p12 -clcerts -nokeys -out pass-cert.pem` and `openssl pkcs12 -in pass.p12 -nocerts -nodes -out pass-key.pem` (add `-legacy` if OpenSSL 3 refuses the file).
+4. Download the Apple **Worldwide Developer Relations** intermediate certificate that issued your pass certificate (currently G4) and convert it with `openssl x509 -inform der -in AppleWWDRCAG4.cer -out wwdr.pem`.
+5. In **Super admin** → **Settings** → **Wallet passes**, enter the **Pass type ID** and **Team ID**, paste the three PEM files into **Pass certificate**, **Private key** and **Apple WWDR certificate**, add the **Private key passphrase** if your key has one, and choose **Save Apple Wallet**.
+
+</Steps>
+
+Yuyu checks that the key belongs to the certificate, that the WWDR certificate issued it, that it hasn't expired and that it was made for the pass type and team you entered. If anything doesn't match, nothing is saved and the message says what to fix.
+
+<Callout kind="warning">
+
+Pass certificates expire after a year. The settings show the expiry date; once it has passed, the Apple Wallet button is hidden until you save a new certificate.
+
+</Callout>
+
+## Set up Google Wallet
+
+<Steps>
+
+1. In the Google Pay & Wallet Console, create an issuer account and note its **Issuer ID** (a long number).
+2. In Google Cloud, enable the Google Wallet API, create a service account, and create a **JSON** key for it.
+3. In the Wallet console, add the service account's address as a user of your issuer.
+4. In **Super admin** → **Settings** → **Wallet passes**, enter the **Issuer ID**, paste the whole key file into **Service account key file**, and choose **Save Google Wallet**.
+
+</Steps>
+
+Images on Google passes are fetched by Google from this site, so they only appear when the site's public address is `https://`.
+
+## Keep passes up to date
+
+With **Keep wallet passes up to date** on (at the bottom of **Wallet passes**), passes that guests add from then on update themselves:
+
+- when an event's date, time, place, title, cover or colour changes, or the organisation's name or logo, Apple Wallet is told to fetch the new pass and Google Wallet passes are updated
+- when a registration is cancelled, or a group pass has no confirmed place left, the pass is marked as no longer valid and its QR code goes away
+- when a ticket is used at check-in, it is marked as used, unless the event checks guests in each day
+
+<Steps>
+
+1. Make sure the server can reach `api.push.apple.com`, `oauth2.googleapis.com` and `walletobjects.googleapis.com` over HTTPS.
+2. For Google Wallet, check the service account is a user of your issuer in the Google Pay & Wallet Console and the Google Wallet API is enabled (the same set-up the save button needs).
+3. In **Super admin** → **Settings** → **Wallet passes**, turn on **Keep wallet passes up to date**.
+
+</Steps>
+
+Apple Wallet only updates passes from a site with a public `https://` address; without one, Apple passes stay fixed and the settings say so. Google Wallet passes update either way.
+
+Passes added before you turned it on stay as they are. An organisation that turns wallet passes off stops getting updates too, though passes already on guests' phones still scan. Turning the switch off stops all updates; turning it back on picks up where it left off for passes whose event hasn't ended more than 30 days ago.
+
+If Apple or Google refuses the certificate or service account, an operational alert is sent; temporary failures are retried for a few hours.
+
+## What is stored
+
+The private keys, certificates and key file are encrypted and never shown again: the form always starts empty. You only see the pass type ID, team ID, certificate expiry, issuer ID and service account address. To replace Apple Wallet credentials, enter all three PEM files again; to change only the Google issuer ID, leave the key file empty. **Remove Apple Wallet** and **Remove Google Wallet** delete the saved credentials and hide the buttons at once. Each change is recorded in the audit log without any key material.
+
+## Good to know
+
+- Yuyu doesn't contact Apple or Google to make a pass. The guest's phone downloads the Apple pass from this site, and the Google button opens Google's save page. Only live updates make the server contact Apple's push service and the Google Wallet API.
+- With live updates, Yuyu keeps a small record per pass until 30 days after the event: which ticket it belongs to, the event's title and dates, and, for Apple devices that hold the pass, the device's Wallet id and an encrypted push token. It never keeps the QR code.
+- Saving to Google Wallet sends the guest's name, the event details and the QR code to Google, because the guest chose it; with live updates, later changes to that pass go to Google too. The Apple pass stays on the guest's device, and Apple Wallet may sync it through the guest's iCloud account. The built-in privacy policy says both.
+- If the server's encryption key changes, saved wallet keys can't be read: guests see "Wallet passes are unavailable right now", the settings ask you to enter them again, and an operational alert is sent.

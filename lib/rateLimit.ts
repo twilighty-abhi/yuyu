@@ -45,7 +45,11 @@ export type Bucket =
   | "pageVerified"
   | "pagePrefetch"
   | "apiRead"
+  | "mcpOAuthRegister"
+  | "mcpOAuthToken"
   | "apiWrite"
+  | "apiMutation"
+  | "apiConfirmationEmail"
   | "dataExport"
   | "orgAnalyticsExport"
   | "analyticsLive"
@@ -54,12 +58,17 @@ export type Bucket =
   | "formEvent"
   | "ticketStatus"
   | "ticketEvents"
+  | "nowScreen"
   | "shortLink"
   | "mobileAuth"
   | "mobileApi"
   | "clientError"
   | "webhookManage"
+  | "integrationManage"
   | "emailTemplateManage"
+  | "badgeDesign"
+  | "badgePrintRun"
+  | "badgePrintBatch"
   | "emailTemplatePreview"
   | "emailTemplateTest"
   | "webhookTest"
@@ -70,8 +79,41 @@ export type Bucket =
   | "report"
   | "certificateDownload"
   | "ticketDownload"
+  | "walletPass"
+  | "walletImage"
+  | "slidesDownload"
+  | "speakerPortalUpload"
+  | "speakerPortalUploadIp"
+  | "walletService"
   | "ogImage"
-  | "certificateMail";
+  | "certificateMail"
+  | "crewShiftEmail"
+  | "crewShiftScheduleEvent"
+  | "calendarFeed"
+  | "calendarFeedManage"
+  | "agenda"
+  | "agendaIp"
+  | "sponsorLead"
+  | "sponsorLeadIp"
+  | "sponsorLeadExport"
+  | "sponsorCountIp"
+  | "sponsorCountRepeat"
+  | "emailUnsubscribe"
+  | "emailPreferences"
+  | "proposalSubmit"
+  | "proposalManage"
+  | "followRequestIp"
+  | "followRequestEmail"
+  | "follow"
+  | "followConfirm"
+  | "followerAnnouncement"
+  | "pushDevice"
+  | "pushDeviceIp"
+  | "eventPush"
+  | "guestDataRequestIp"
+  | "guestDataRequestEmail"
+  | "guestDataAction"
+  | "guestDataActionIp";
 
 const limits: Record<Bucket, { max: number; windowMs: number }> = {
   global: { max: 300, windowMs: 60_000 },
@@ -117,6 +159,11 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // "sign in to register" email per address and event every 15 minutes. The
   // on-screen answer is the same either way; extra emails are skipped silently.
   registrationNotice: { max: 1, windowMs: 15 * 60_000 },
+  // Call for speakers (docs/SPEAKER_CALL.md): proposals per client address
+  // and per email (each sends a receipt), and edits or withdrawals per
+  // manage link or account.
+  proposalSubmit: { max: 20, windowMs: 60 * 60_000 },
+  proposalManage: { max: 30, windowMs: 60_000 },
   feedback: { max: 8, windowMs: 60_000 },
   // Shared by every image upload (covers, logos, speaker photos, sponsor logos,
   // media, certificates, crew photos). Building one event page can take dozens.
@@ -166,7 +213,21 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   pageVerified: { max: 1200, windowMs: 60_000 },
   pagePrefetch: { max: 1200, windowMs: 60_000 },
   apiRead: { max: 600, windowMs: 60_000 },
+  // MCP OAuth (docs/MCP.md): dynamic client registration per client address
+  // (an assistant registers once per person, not per request; unused
+  // registrations are deleted after a day), and token and revocation
+  // requests per client address (an assistant refreshes about once an hour).
+  mcpOAuthRegister: { max: 20, windowMs: 60 * 60_000 },
+  mcpOAuthToken: { max: 60, windowMs: 60_000 },
   apiWrite: { max: 60, windowMs: 60_000 },
+  // Core mutations made by a machine API client (lib/core/actor.ts), per
+  // client: the same size as `apiWrite`, checked again inside lib/core so a
+  // caller that skipped the route limit is still bounded.
+  apiMutation: { max: 60, windowMs: 60_000 },
+  // Registration confirmation emails a machine API client asked for with
+  // `notify` (off by default), per client and day: an integration can
+  // never turn Yuyu into a bulk mailer.
+  apiConfirmationEmail: { max: 200, windowMs: 24 * 60 * 60_000 },
   dataExport: { max: 5, windowMs: 60 * 60_000 },
   // Organisation analytics CSV per signed-in owner/admin: counts only, but each one reads every event in the window.
   orgAnalyticsExport: { max: 20, windowMs: 60 * 60_000 },
@@ -188,6 +249,9 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // address, so these stay generous while still bounding polling/reconnects.
   ticketStatus: { max: 120, windowMs: 60_000 },
   ticketEvents: { max: 60, windowMs: 60_000 },
+  // "Now and next" venue screens poll every 30 seconds; many screens at one
+  // venue share a NAT address, so this allows about a hundred per address.
+  nowScreen: { max: 240, windowMs: 60_000 },
   // Public short-link lookups. Kept tight so the code space cannot be scanned.
   shortLink: { max: 30, windowMs: 60_000 },
   // Mobile app token refreshes per IP (one per device every ~15 minutes;
@@ -199,11 +263,21 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   clientError: { max: 10, windowMs: 60_000 },
   // Organisation webhook endpoint changes (create, edit, rotate, enable, delete).
   webhookManage: { max: 30, windowMs: 60_000 },
+  // Integrations (docs/INTEGRATIONS.md): sync changes, Resync, disconnecting,
+  // and loading an event's column choices in the "Add sync" dialog.
+  integrationManage: { max: 30, windowMs: 60_000 },
   // Organisation email templates (docs/EMAIL_TEMPLATES.md): saves and resets,
   // the editor's live preview (debounced while typing), and test sends.
   emailTemplateManage: { max: 30, windowMs: 60_000 },
   emailTemplatePreview: { max: 120, windowMs: 60_000 },
   emailTemplateTest: { max: 10, windowMs: 60 * 60_000 },
+  // Shared badge designs (docs/FEATURES.md, "Badge printing"): "Save for all desks".
+  badgeDesign: { max: 30, windowMs: 60_000 },
+  // Bulk badge printing (docs/FEATURES.md, "Bulk badge printing"): starting a
+  // print run writes up to 5,000 rows, and each batch hands out up to 200
+  // badges with their check-in QR values, so both stay well below a scrape.
+  badgePrintRun: { max: 10, windowMs: 60_000 },
+  badgePrintBatch: { max: 120, windowMs: 60_000 },
   // Webhook test sends and manual redeliveries each make an outbound request.
   webhookTest: { max: 20, windowMs: 60 * 60_000 },
   // Attendance confirmation (docs/FEATURES.md): organiser sends and reminders
@@ -222,10 +296,99 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // the limit leaves room for a whole venue behind one Wi-Fi address.
   certificateDownload: { max: 120, windowMs: 60_000 },
   ticketDownload: { max: 120, windowMs: 60_000 },
+  // Wallet passes (docs/WALLET_PASSES.md): each one is signed on request, per
+  // client address; the PNG renditions Google Wallet fetches miss the cache rarely.
+  walletPass: { max: 60, windowMs: 60_000 },
+  walletImage: { max: 120, windowMs: 60_000 },
+  // Public session slides downloads (docs/SPEAKER_PORTAL.md), per client
+  // address: each one reads a whole PDF (up to 25 MB) from storage.
+  slidesDownload: { max: 30, windowMs: 60_000 },
+  // Speaker portal link uploads (photo and slides chunks), per portal link.
+  // A 25 MB slides file is 7 chunks, so this leaves room for several
+  // replacements an hour.
+  speakerPortalUpload: { max: 120, windowMs: 60 * 60_000 },
+  // The same uploads per client address: speakers behind one venue or
+  // company network share it, while each link keeps its own budget above.
+  speakerPortalUploadIp: { max: 1200, windowMs: 60 * 60_000 },
+  // The PassKit web service Apple devices call for live pass updates
+  // (docs/WALLET_PASSES.md, "Live updates"): registrations, update checks and
+  // pass downloads, per client address. Phones on one venue network share it.
+  walletService: { max: 300, windowMs: 60_000 },
   ogImage: { max: 60, windowMs: 60_000 },
   // Certificate links e-mailed after feedback (lib/feedback.ts), per mailbox
   // and event per day (none at all while a link sent in the last day is unclaimed).
   certificateMail: { max: 3, windowMs: 24 * 60 * 60_000 },
+  // Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): "Send shift schedule" and a
+  // shift edit with "Email the crew on this shift" each queue crew emails.
+  crewShiftEmail: { max: 20, windowMs: 60 * 60_000 },
+  // "Send shift schedule" per event, whoever presses it (each press emails
+  // every crew member with an upcoming shift).
+  crewShiftScheduleEvent: { max: 3, windowMs: 60 * 60_000 },
+  // Calendar feeds and .ics downloads (lib/calendarPaths.ts), per client
+  // address in the proxy instead of the page bucket. Calendar services fetch
+  // many people's feeds from a few shared addresses, so this is wider.
+  calendarFeed: { max: 600, windowMs: 60_000 },
+  // Making a new personal feed link or turning it off, per signed-in person.
+  calendarFeedManage: { max: 20, windowMs: 60 * 60_000 },
+  // Personal agenda stars and the ticket holder's agenda read
+  // (lib/core/agenda.ts): per signed-in person, or per ticket. Wide enough
+  // to star a whole programme in a minute.
+  agenda: { max: 120, windowMs: 60_000 },
+  // Ticket holders' agenda stars and reads per client address. Hundreds of
+  // guests star from one venue network (one NAT address) in the opening
+  // hour, so this is venue-sized; the ticket key above bounds each link.
+  agendaIp: { max: 3000, windowMs: 60_000 },
+  // Sharing details with a sponsor and withdrawing them (lib/core/sponsorLeads.ts):
+  // per signed-in person, or per ticket. A guest visits a few stands a minute.
+  sponsorLead: { max: 30, windowMs: 60_000 },
+  // Ticket holders sharing with sponsors per client address: guests at a venue
+  // share one network address, so this is venue-sized like agendaIp.
+  sponsorLeadIp: { max: 1500, windowMs: 60_000 },
+  // A sponsor downloading its leads from the portal, per client address and per portal link.
+  sponsorLeadExport: { max: 20, windowMs: 60 * 60_000 },
+  // The sponsor report's website clicks and booth scans (lib/sponsorStats.ts),
+  // per client address: venue-sized like sponsorLeadIp. Over it, the visitor
+  // still goes where they asked; the click or scan just isn't counted.
+  sponsorCountIp: { max: 1500, windowMs: 60_000 },
+  // The same browser (address and user agent, hashed) clicking the same
+  // sponsor's link, or opening its booth page, counts once in 30 minutes.
+  sponsorCountRepeat: { max: 1, windowMs: 30 * 60_000 },
+  // One-click unsubscribe (POST /api/email/unsubscribe) per client address.
+  // Mail providers send these from shared servers, so the ceiling is wide;
+  // the token itself is the authorisation.
+  emailUnsubscribe: { max: 120, windowMs: 60_000 },
+  // Changes on the preferences page (/email/preferences/:token) and Account →
+  // Email preferences, per client address and per link or account. Counted
+  // in memory when Redis is down, like one-click unsubscribe.
+  emailPreferences: { max: 30, windowMs: 60_000 },
+  // Follow an organisation (docs/FOLLOWERS.md). A guest's request sends a
+  // confirmation email, so it is limited per client address and per mailbox
+  // (and a repeat within ten minutes sends nothing new).
+  followRequestIp: { max: 30, windowMs: 60 * 60_000 },
+  followRequestEmail: { max: 5, windowMs: 60 * 60_000 },
+  // Signed-in follow and unfollow (web and mobile), per user.
+  follow: { max: 60, windowMs: 60 * 60_000 },
+  // Confirmation links opened, per client address.
+  followConfirm: { max: 30, windowMs: 60_000 },
+  // "Email N followers": at most once per event anyway; per organiser.
+  followerAnnouncement: { max: 10, windowMs: 60 * 60_000 },
+  // Push notification devices (docs/PUSH_NOTIFICATIONS.md): turning
+  // notifications on or off and choosing categories, per signed-in person or
+  // per ticket link.
+  pushDevice: { max: 30, windowMs: 60_000 },
+  // Ticket holders per client address: a venue's guests share one network,
+  // so this is venue-sized like `agendaIp`; the ticket key bounds each link.
+  pushDeviceIp: { max: 3000, windowMs: 60_000 },
+  // An organiser's "Send push", per organiser.
+  eventPush: { max: 10, windowMs: 60 * 60_000 },
+  // Guests' data requests (/my-data, docs/ACCOUNT_DELETION.md#guests-without-an-account).
+  // A request may send a link, so it is limited per client address and per
+  // mailbox (and a repeat within five minutes sends nothing new).
+  guestDataRequestIp: { max: 20, windowMs: 60 * 60_000 },
+  guestDataRequestEmail: { max: 5, windowMs: 60 * 60_000 },
+  // Cancel and remove on the linked page: per link, and a wider cap per client address.
+  guestDataAction: { max: 30, windowMs: 60_000 },
+  guestDataActionIp: { max: 120, windowMs: 60_000 },
 };
 
 // Local fallback store
@@ -280,6 +443,16 @@ function keyFor(bucket: Bucket, id: string) {
  * normalised, IPv6 grouped by /64, or a shared "unknown"/"invalid" identity
  * (lib/clientIp.ts). A client cannot choose it.
  */
+/**
+ * The per-client machine API limits, for the API access page (docs/API.md):
+ * reads and writes a minute, and registration emails a day with `notify`.
+ */
+export const MACHINE_API_LIMITS = {
+  readsPerMinute: limits.apiRead.max,
+  writesPerMinute: limits.apiWrite.max,
+  confirmationEmailsPerDay: limits.apiConfirmationEmail.max,
+} as const;
+
 export function getClientIp(request: NextRequest): string {
   return resolveClientIp(request.headers);
 }
@@ -508,7 +681,7 @@ export async function registrationRateLimit(ip: string, email: string | null | u
 }
 
 /** Seconds until a bucket's current window ends (at most the window; the window itself when unknown). */
-async function rateLimitResetSeconds(bucket: Bucket, id: string): Promise<number> {
+export async function rateLimitResetSeconds(bucket: Bucket, id: string): Promise<number> {
   const windowSeconds = Math.ceil(limits[bucket].windowMs / 1000);
   const redis = getRedisClient();
   if (redis && !UNAVAILABLE_STATES.has(redis.status)) {

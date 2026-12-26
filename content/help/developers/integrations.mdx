@@ -1,0 +1,124 @@
+Integrations keep a copy of an event's registrations in another service, so your team can sort, filter and share them there. Yuyu creates a spreadsheet or Notion database for the event and keeps it up to date: new registrations appear as rows, status changes and check-ins update them, and cancelled or removed registrations disappear.
+
+<Callout kind="permission">
+
+Organisation owners and admins. Members and co-organisers can't see or change integrations, whatever event permissions they have.
+
+</Callout>
+
+<Callout kind="warning">
+
+A sync copies guests' details out of Yuyu. Yuyu deletes a removed guest's row on the next sync, but its retention settings and account deletion can't reach copies, downloads or version history in the other service. Copy only the columns your team needs.
+
+</Callout>
+
+## Connect an account
+
+Open your organisation's dashboard, choose **Settings**, then choose **Manage integrations** in the **Integrations** section. The **Services** list shows Google Sheets and Notion.
+
+Choose **Connect Google Sheets** or **Connect Notion** and sign in to the service (Notion also accepts a token, see below). If a service shows **Not available on this server**, the person who runs your Yuyu server hasn't set it up yet. An organisation can connect up to 10 accounts.
+
+Yuyu asks for as little access as it can. With Google, it can only open the spreadsheets it creates for you, never the rest of your Drive.
+
+## Google Sheets
+
+<Steps>
+
+1. Choose **Connect Google Sheets**. You need to have signed in to Yuyu within the last 10 minutes; if not, Yuyu asks you to **Sign in again** first.
+2. Google asks you to choose an account and to allow Yuyu to "see, edit, create and delete only the specific Google Drive files you use with this app". Leave that permission ticked: without it Yuyu can't create the spreadsheet.
+3. You're back on **Integrations** with "Google account connected", and the account appears under **Connected accounts**.
+
+</Steps>
+
+Finish within 10 minutes of choosing **Connect**; after that, start again. If you cancel on Google's screen, nothing is saved.
+
+Each sync gets its own new spreadsheet in that Google account's Drive, named after the event ("… registrations"), with one tab, **Registrations**. Open it from the link under the sync.
+
+- The first row holds the column names and stays in place while you scroll.
+- The first column, **Yuyu row**, is hidden. It holds a code Yuyu uses to find each guest's row (not their ticket or any other link), so you can sort and filter the sheet. Don't edit or delete that column. If rows look mixed up after sorting while Yuyu was updating the sheet, choose **Resync** to rewrite it.
+- Values are copied as plain text. An answer that starts with `=` stays text and is never run as a formula.
+- **Resync** clears the **Registrations** tab and writes it again. Keep your own notes, formulas and charts in another tab: Yuyu never touches other tabs.
+- If the spreadsheet is deleted or moved out of reach, the sync shows **Stopped**. **Resync** creates a new spreadsheet.
+- **Disconnect** removes Yuyu's access to that Google account for this server. Any other connection to the same Google account on this server, in your organisation or another, then shows **Reconnect needed**, and signing in to Yuyu with Google asks for permission again.
+
+
+## Connect Notion
+
+Yuyu creates one Notion database for each event you sync, inside a Notion page you choose, with one page per registration.
+
+<Steps>
+
+1. In Notion, open the page that should hold the databases (or create one, for example "Event registrations"), choose **Share**, then **Copy link**.
+2. In Yuyu, choose **Connect Notion** and paste the link under **Notion page link**.
+3. Connect in one of two ways:
+   - **Connect with Notion**: sign in to Notion and, in its page picker, choose the page you named (or a page that contains it). This button only appears when the person who runs your Yuyu server has set up a Notion app.
+   - **Internal integration token**: in Notion, open **Settings → Connections → Develop or manage integrations**, create an internal integration with the **Read content**, **Update content** and **Insert content** capabilities, and copy its **Internal Integration Secret**. Then open your page, choose **•••** → **Connections** and add the integration. Paste the secret in Yuyu and choose **Connect with token**.
+
+</Steps>
+
+Connecting needs a recent sign-in. Yuyu checks that it can open the page before saving anything, and never shows the token again.
+
+In each database, the first column you tick (usually Name) is the page title and every other column is plain text. You can add your own properties next to them (a status, a checkbox, notes): Yuyu never removes or changes those, even when you change the columns or choose **Resync**. If one of yours has the name of a column you tick later, Yuyu renames yours (for example to "Status (2)") and adds its own. When a guest cancels or is removed, their page is moved to Notion's trash rather than deleted for good. If someone deletes the whole database, the sync stops; **Resync** creates a new one in the same page.
+
+To use another page for new databases, choose **Connect again** on the account and paste a new link; leave the link empty to keep the current page.
+
+## Add a sync
+
+<Steps>
+
+1. Under **Connected accounts**, choose **Add sync** on the account to use.
+2. Choose the **Event**.
+3. Tick each column to copy. Nothing is ticked to start with.
+4. Read the note about data leaving Yuyu and tick **I understand that guests' details … are outside Yuyu's retention and deletion**.
+5. Choose **Start syncing**.
+
+</Steps>
+
+Adding a sync needs a recent sign-in, because it decides where your guests' details go. If you signed in more than 10 minutes ago, Yuyu asks you to **Sign in again** first. The first copy starts within a minute; a large event takes a few minutes to fill.
+
+An event can have up to 3 syncs and an organisation up to 50. Cancelled events can't be synced.
+
+## Columns
+
+| Column | What it holds |
+| --- | --- |
+| Name | The guest's name. |
+| Email | The guest's email address. |
+| Status | Confirmed, Waitlisted, Pending approval, Declined, or Crew. |
+| Registered at | When they registered, in the event's time zone. |
+| Checked in at | When they were checked in at the entrance, or empty. |
+| Team, Team role | On team events: the team's name, and Leader, Member or Solo. |
+| Each registration question | What the guest answered. |
+
+Ticket, check-in, certificate and pass links are never copied, whatever you tick: anyone holding one could use it.
+
+## How syncing works
+
+Yuyu checks for changes every minute and copies only what changed: a new registration, an approval, a promotion from the waitlist, a check-in, an edit to a guest's details or answers, a team move. When a guest cancels or an organiser removes them, the next sync deletes their row.
+
+Each sync shows its state:
+
+- **Up to date**: everything is copied.
+- **Syncing**: changes are waiting, or a resync is under way.
+- **Waiting**: the service isn't available on this server right now. Changes are kept and copied when it comes back.
+- **Stopped**: the spreadsheet or database was deleted or Yuyu lost access to it, or the service kept failing. The reason is shown underneath.
+- **Reconnect needed**: the service no longer accepts the account's sign-in. Choose **Connect again**.
+
+Services limit how many requests Yuyu may make each minute, so very large events fill up over a few minutes rather than at once.
+
+## Resync, edit columns, stop syncing
+
+- **Resync** rewrites the whole spreadsheet or database from Yuyu on the next sync. Use it after renaming a question, after someone edited the copy by hand, or to start a stopped sync again.
+- **Edit columns** changes what is copied, then rewrites everything. Adding a column needs a recent sign-in.
+- **Stop syncing** ends the sync. What was already copied stays in the service until you delete it there.
+
+## Disconnect
+
+**Disconnect** revokes Yuyu's access at the service, deletes the stored sign-in and stops every sync of that account. Spreadsheets and databases already created stay in your account. If the service doesn't confirm the revocation, Yuyu still deletes its copy of the sign-in and asks you to remove its access in your account settings there too. A Notion internal integration token can't be revoked from Yuyu: after disconnecting, delete the integration or remove it from your page in Notion.
+
+## Good to know
+
+- Connecting, disconnecting, adding a sync and changing its columns are recorded in Yuyu's audit trail with the column names, never the values.
+- Rows follow Yuyu: edits made by hand in the copy are overwritten the next time that guest changes, and by **Resync**.
+- When a guest's details are removed from Yuyu, for example when they delete their account, the next sync overwrites their row with the anonymised registration.
+- Recurring series dates can't be synced yet; each one-off event can.

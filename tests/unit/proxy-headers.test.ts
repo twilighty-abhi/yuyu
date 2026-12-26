@@ -27,13 +27,13 @@ describe("embedding response headers", () => {
 
 describe("capability page caching", () => {
   it("marks ticket, team, submission, and attendance confirmation pages no-store and leaves other pages alone", async () => {
-    for (const path of ["/ticket/abc123", "/team/" + "t".repeat(43), "/acme/launch/team/" + "j".repeat(43), "/submit/" + "s".repeat(43), "/attend/" + "a".repeat(43), "/account/submissions/evt_123"]) {
+    for (const path of ["/ticket/abc123", "/team/" + "t".repeat(43), "/acme/launch/team/" + "j".repeat(43), "/submit/" + "s".repeat(43), "/attend/" + "a".repeat(43), "/sponsor/" + "p".repeat(43), "/sponsor/booth/" + "b".repeat(22), "/out/sponsor/ckl2sponsor0000000000001", "/speaker/" + "k".repeat(43), "/email/preferences/u1." + "p".repeat(60), "/account/submissions/evt_123", "/account/speaking/spk_123"]) {
       const response = await proxy(new NextRequest(`https://events.example.test${path}`));
       expect(response.headers.get("cache-control"), path).toContain("no-store");
       expect(response.headers.get("cache-control"), path).toContain("private");
       expect(response.headers.get("cache-control"), path).toContain("no-transform");
     }
-    for (const path of ["/acme/launch", "/acme/launch/team", "/acme/launch/schedule", "/acme/launch/results", "/acme/launch/projects", "/accounting", "/joined", "/acme/launch/attend", "/attendance"]) {
+    for (const path of ["/acme/launch", "/acme/launch/team", "/acme/launch/schedule", "/acme/launch/results", "/acme/launch/projects", "/accounting", "/joined", "/acme/launch/attend", "/attendance", "/acme/launch/sponsor", "/sponsors", "/acme/launch/speakers", "/speakers", "/acme/email"]) {
       const response = await proxy(new NextRequest(`https://events.example.test${path}`));
       expect(response.headers.get("cache-control"), path).toBe("no-transform");
     }
@@ -46,6 +46,42 @@ describe("capability page caching", () => {
       expect(response.headers.get("cache-control"), path).toContain("no-store");
     }
     for (const path of ["/help/check-in/door-station", "/acme/launch/check-in-guide"]) {
+      const response = await proxy(new NextRequest(`https://events.example.test${path}`));
+      expect(response.headers.get("cache-control"), path).toBe("no-transform");
+    }
+  });
+
+  it("marks call-for-speakers manage links no-store but leaves the public call page alone", async () => {
+    for (const path of ["/proposal/" + "p".repeat(43), "/proposal/" + "p".repeat(43) + "/"]) {
+      const response = await proxy(new NextRequest(`https://events.example.test${path}`));
+      expect(response.headers.get("cache-control"), path).toContain("private");
+      expect(response.headers.get("cache-control"), path).toContain("no-store");
+    }
+    for (const path of ["/acme/launch/call-for-speakers", "/proposals"]) {
+      const response = await proxy(new NextRequest(`https://events.example.test${path}`));
+      expect(response.headers.get("cache-control"), path).toBe("no-transform");
+    }
+  });
+
+  it("marks \"Now and next\" display links no-store but leaves the public screen and its help alone", async () => {
+    for (const path of ["/display/" + "d".repeat(43), "/display/" + "d".repeat(43) + "/"]) {
+      const response = await proxy(new NextRequest(`https://events.example.test${path}`));
+      expect(response.headers.get("cache-control"), path).toContain("private");
+      expect(response.headers.get("cache-control"), path).toContain("no-store");
+    }
+    for (const path of ["/acme/launch/now", "/help/event-page/now-and-next", "/displays"]) {
+      const response = await proxy(new NextRequest(`https://events.example.test${path}`));
+      expect(response.headers.get("cache-control"), path).toBe("no-transform");
+    }
+  });
+
+  it("marks door registration links no-store but leaves the event page alone", async () => {
+    for (const path of ["/acme/launch/door?k=" + "k".repeat(43), "/acme/launch/door/"]) {
+      const response = await proxy(new NextRequest(`https://events.example.test${path}`));
+      expect(response.headers.get("cache-control"), path).toContain("private");
+      expect(response.headers.get("cache-control"), path).toContain("no-store");
+    }
+    for (const path of ["/acme/launch", "/acme/doors", "/help/check-in/on-the-spot-registration"]) {
       const response = await proxy(new NextRequest(`https://events.example.test${path}`));
       expect(response.headers.get("cache-control"), path).toBe("no-transform");
     }

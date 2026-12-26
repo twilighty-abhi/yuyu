@@ -1,6 +1,7 @@
 import "server-only";
 
-import { EventPermission, EventStatus, MembershipRole, Prisma, RsvpStatus } from "@prisma/client";
+import { EventPermission, EventStatus, Prisma, RsvpStatus } from "@prisma/client";
+import { CUSTOM_ROLE_GRANT_SELECT, orgPermissionsCoverGrant, orgPermissionsFor } from "@/lib/permissionCatalogue";
 import { prisma } from "@/lib/db";
 import { setRsvpChangeReason } from "@/lib/rsvpStatusHistory";
 import { recordAuditEvent } from "@/lib/audit";
@@ -52,14 +53,15 @@ function actorCanAdmit(event: WalkInEvent, actor: WalkInActor): boolean {
 }
 
 /**
- * Registration managers only: organisation OWNER/ADMIN, or a collaborator
+ * Registration managers only: an organisation permission covering
+ * MANAGE_REGISTRATIONS (`events.manage`, `guests.manage`), or a collaborator
  * with MANAGE_REGISTRATIONS on this event (the rule `canManageRegistrationsFor`
  * applies). Read through the caller's client, so `admitWalkIn` decides under
  * the Event row lock and a grant removed mid-scan is honoured.
  */
-async function deskManagesRegistrations(client: Prisma.TransactionClient | typeof prisma, event: WalkInEvent, userId: string): Promise<boolean> {
-  const membership = await client.membership.findUnique({ where: { userId_organisationId: { userId, organisationId: event.organisationId } }, select: { role: true } });
-  if (membership?.role === MembershipRole.OWNER || membership?.role === MembershipRole.ADMIN) return true;
+export async function deskManagesRegistrations(client: Prisma.TransactionClient | typeof prisma, event: { id: string; organisationId: string }, userId: string): Promise<boolean> {
+  const membership = await client.membership.findUnique({ where: { userId_organisationId: { userId, organisationId: event.organisationId } }, select: { role: true, organisationId: true, customRole: CUSTOM_ROLE_GRANT_SELECT } });
+  if (membership && orgPermissionsCoverGrant(orgPermissionsFor(membership), EventPermission.MANAGE_REGISTRATIONS)) return true;
   const grant = await client.eventCollaborator.findFirst({ where: { userId, eventId: event.id, permissions: { has: EventPermission.MANAGE_REGISTRATIONS } }, select: { id: true } });
   return Boolean(grant);
 }

@@ -7,11 +7,12 @@ const mocks = vi.hoisted(() => ({
   rsvps: vi.fn(),
   collaborator: vi.fn(),
   membership: vi.fn(),
-  isAdmin: vi.fn(),
   origin: vi.fn(),
   attendanceAsked: vi.fn(),
 }));
 
+// Opt-outs are looked up for real only when MFA_ENCRYPTION_KEY is set (as in CI); none here.
+vi.mock("@/lib/email/preferences", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/email/preferences")>()), optedOutAddresses: async () => new Set<string>() }));
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/audit", () => ({ recordAuditEvent: mocks.audit }));
 vi.mock("@/lib/db", () => ({ prisma: {
@@ -21,7 +22,10 @@ vi.mock("@/lib/db", () => ({ prisma: {
   attendanceCheck: { findFirst: mocks.attendanceAsked },
   eventCollaborator: { findFirst: mocks.collaborator },
 } }));
-vi.mock("@/lib/permissions", () => ({ getMembership: mocks.membership, isOrgAdmin: mocks.isAdmin }));
+vi.mock("@/lib/permissions", async () => {
+  const catalogue = await import("@/lib/permissionCatalogue");
+  return { getMembership: mocks.membership, hasOrgPermission: catalogue.hasOrgPermission, orgPermissionsFor: catalogue.orgPermissionsFor, orgPermissionsCoverGrant: catalogue.orgPermissionsCoverGrant };
+});
 vi.mock("@/lib/publicUrl", () => ({ getRequestOrigin: mocks.origin }));
 
 import { GET } from "@/app/api/exports/events/[eventId]/attendees/route";
@@ -40,7 +44,7 @@ describe("full attendee CSV export route", () => {
       checkInLists: [],
     });
     mocks.membership.mockResolvedValue({ role: "ADMIN" });
-    mocks.isAdmin.mockReturnValue(true);
+    mocks.membership.mockResolvedValue({ role: "ADMIN" });
     mocks.origin.mockResolvedValue("https://events.example.test");
     mocks.attendanceAsked.mockResolvedValue({ id: "check_1" });
     mocks.rsvps
@@ -61,7 +65,6 @@ describe("full attendee CSV export route", () => {
 
   it("does not disclose an attendee list to an unauthorized user", async () => {
     mocks.membership.mockResolvedValue({ role: "MEMBER" });
-    mocks.isAdmin.mockReturnValue(false);
     mocks.collaborator.mockResolvedValue(null);
 
     const response = await GET(new Request("https://events.example.test/api/exports/events/event_1/attendees"), routeContext);
@@ -73,7 +76,6 @@ describe("full attendee CSV export route", () => {
 
   it("lets an organisation member who holds the MANAGE_REGISTRATIONS grant export", async () => {
     mocks.membership.mockResolvedValue({ role: "MEMBER" });
-    mocks.isAdmin.mockReturnValue(false);
     mocks.collaborator.mockResolvedValue({ id: "grant_1" });
 
     const response = await GET(new Request("https://events.example.test/api/exports/events/event_1/attendees"), routeContext);
@@ -125,8 +127,44 @@ describe("full attendee CSV export route", () => {
     const response = await GET(new Request("https://events.example.test/api/exports/events/event_1/attendees"), routeContext);
     const [header, row] = (await response.text()).replace(/^\uFEFF/, "").split("\n");
 
-    expect(header).toBe("Name,Email,Status,Registration Date,Checked In At,Ticket URL,Company,Check-in: Swag,Check-in: Lunch,Check-in: =Old (archived),Attendance confirmation,Attendance note");
-    expect(row).toBe("Ada Lovelace,ada@example.test,CONFIRMED,2030-01-02T03:04:05.000Z,,https://events.example.test/ticket/secret-token,,,2030-01-03T12:00:00.000Z,,Not asked,");
+    expect(header).toBe("Name,Email,Status,Registration Date,Checked In At,Ticket URL,Company,Check-in: Swag,Check-in: Lunch,Check-in: =Old (archived),Attendance confirmation,Attendance note,Unsubscribed from event emails");
+    expect(row).toBe("Ada Lovelace,ada@example.test,CONFIRMED,2030-01-02T03:04:05.000Z,,https://events.example.test/ticket/secret-token,,,2030-01-03T12:00:00.000Z,,Not asked,,");
+  });
+
+  it("puts session lists after custom lists in programme order, with distinct headers for repeated titles", async () => {
+    mocks.event.mockResolvedValue({
+      id: "event_1",
+      title: "Test Event",
+      organisationId: "org_1",
+      registrationForm: { fields: [] },
+      checkInLists: [
+        { id: "list_late", name: "Lunch", archived: false, sessionId: "s_late", session: { startDateTime: new Date("2030-01-04T12:00:00.000Z") } },
+        { id: "list_swag", name: "Swag", archived: false, sessionId: null, session: null },
+        { id: "list_early", name: "Lunch", archived: false, sessionId: "s_early", session: { startDateTime: new Date("2030-01-03T12:00:00.000Z") } },
+        { id: "list_hidden", name: "Keynote", archived: true, sessionId: "s_hidden", session: { startDateTime: new Date("2030-01-03T09:00:00.000Z") } },
+      ],
+    });
+    mocks.rsvps.mockReset();
+    mocks.rsvps
+      .mockResolvedValueOnce([{
+        id: "rsvp_1",
+        status: "CONFIRMED",
+        guestName: "Ada Lovelace",
+        guestEmail: "ada@example.test",
+        createdAt: new Date("2030-01-02T03:04:05.000Z"),
+        checkedInAt: null,
+        checkInToken: "secret-token",
+        user: null,
+        answers: [],
+        checkInListRecords: [{ listId: "list_late", checkedInAt: new Date("2030-01-04T12:05:00.000Z") }],
+      }])
+      .mockResolvedValueOnce([]);
+
+    const response = await GET(new Request("https://events.example.test/api/exports/events/event_1/attendees"), routeContext);
+    const [header, row] = (await response.text()).replace(/^\uFEFF/, "").split("\n");
+
+    expect(header).toBe("Name,Email,Status,Registration Date,Checked In At,Ticket URL,Check-in: Swag,Session: Keynote (not tracked),Session: Lunch,Session: Lunch (2),Attendance confirmation,Attendance note,Unsubscribed from event emails");
+    expect(row).toBe("Ada Lovelace,ada@example.test,CONFIRMED,2030-01-02T03:04:05.000Z,,https://events.example.test/ticket/secret-token,,,,2030-01-04T12:05:00.000Z,Not asked,,");
   });
 
   it("narrows the export to the People list's filters with the same columns, auditing filter names only", async () => {
@@ -164,12 +202,12 @@ describe("full attendee CSV export route", () => {
     const response = await GET(new Request("https://events.example.test/api/exports/events/event_1/attendees"), routeContext);
     const lines = (await response.text()).replace(/^\uFEFF/, "").split("\n");
 
-    expect(lines[0]!.endsWith(",Attendance confirmation,Attendance note")).toBe(true);
-    expect(lines[1]!.endsWith(",Coming,")).toBe(true);
-    expect(lines[2]!.endsWith(`,Not coming,"'=HYPERLINK(""http://x"")"`)).toBe(true);
-    expect(lines[3]!.endsWith(",No reply,")).toBe(true);
-    expect(lines[4]!.endsWith(",Not asked,")).toBe(true);
-    expect(lines[5]!.endsWith(",,")).toBe(true);
+    expect(lines[0]!.endsWith(",Attendance confirmation,Attendance note,Unsubscribed from event emails")).toBe(true);
+    expect(lines[1]!.endsWith(",Coming,,")).toBe(true);
+    expect(lines[2]!.endsWith(`,Not coming,"'=HYPERLINK(""http://x"")",`)).toBe(true);
+    expect(lines[3]!.endsWith(",No reply,,")).toBe(true);
+    expect(lines[4]!.endsWith(",Not asked,,")).toBe(true);
+    expect(lines[5]!.endsWith(",,,")).toBe(true);
     const include = mocks.rsvps.mock.calls[0]![0].include;
     expect(include.attendanceCheck).toEqual({ select: { response: true, note: true } });
   });
@@ -178,7 +216,7 @@ describe("full attendee CSV export route", () => {
     mocks.attendanceAsked.mockResolvedValue(null);
     const response = await GET(new Request("https://events.example.test/api/exports/events/event_1/attendees"), routeContext);
     const [, row] = (await response.text()).replace(/^\uFEFF/, "").split("\n");
-    expect(row!.endsWith(",Analytical Engines,,")).toBe(true);
+    expect(row!.endsWith(",Analytical Engines,,,")).toBe(true);
     expect(mocks.attendanceAsked).toHaveBeenCalledWith({ where: { eventId: "event_1" }, select: { id: true } });
   });
 

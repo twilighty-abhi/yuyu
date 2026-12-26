@@ -1,5 +1,6 @@
 import "server-only";
 import { EventGroupRole, GroupQuestionScope, Prisma, RegistrationFieldType } from "@prisma/client";
+import { guestRegistration } from "@/lib/registrationKinds";
 import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
@@ -11,6 +12,25 @@ import { eventGroupInputSchema } from "@/lib/validators";
 import { fieldSettingsSchema, fieldTypeMeta, generateFieldKey, parseFieldSettings, resolveShowIfRule, settingsForType, type FieldSettings } from "@/lib/registrationFields";
 import { asksChildren } from "@/lib/childRegistration";
 import { MAX_EVENTS_PER_GROUP, MAX_GROUP_QUESTIONS, groupIneligibility } from "@/lib/eventGroupRules";
+
+/**
+ * An event leaving a group goes back to the default walk-in settings: a
+ * group's pass walk-ins don't carry over, and walk-ins outside a group are
+ * set up again on purpose (docs/FEATURES.md, "On-the-spot registration").
+ */
+const WALK_IN_DEFAULTS = { entryMode: "REGISTRATION_ONLY", walkInPlaces: null, stationCanAdmitWalkIns: false, stationCanOverrideCapacity: false } as const;
+
+/**
+ * Joining or leaving a group starts the event's walk-in settings afresh
+ * (`WALK_IN_DEFAULTS`; docs/DECISIONS.md, 2026-12-25): walk-ins in a group
+ * and outside one are different features, so neither carries over. This
+ * deletes any door registration link (only made outside a group), so an old
+ * QR never works again when walk-ins are turned back on later.
+ */
+async function dropDoorLinksTx(tx: Prisma.TransactionClient, eventIds: string[]) {
+  if (eventIds.length === 0) return;
+  await tx.eventDoorRegistration.deleteMany({ where: { eventId: { in: eventIds } } });
+}
 
 /**
  * Event groups (docs/EVENT_GROUPS.md): organiser-side management of a set of
@@ -144,10 +164,11 @@ export async function deleteEventGroup(ctx: OrganiserGroupContext, groupId: stri
         SELECT "id" FROM "Event" WHERE "eventGroupId" = ${groupId} ORDER BY "id" FOR UPDATE
       `;
       if (members.length > 0) {
-        const registered = await tx.rSVP.count({ where: { eventId: { in: members.map((row) => row.id) }, isCrew: false } });
+        const registered = await tx.rSVP.count({ where: { eventId: { in: members.map((row) => row.id) }, ...guestRegistration } });
         if (registered > 0) throw new GroupRefusal("People have registered for events in this group, so it can't be deleted.");
       }
-      const result = await tx.event.updateMany({ where: { eventGroupId: groupId, organisationId: ctx.organisationId }, data: { eventGroupId: null, groupRole: null } });
+      await dropDoorLinksTx(tx, members.map((row) => row.id));
+      const result = await tx.event.updateMany({ where: { eventGroupId: groupId, organisationId: ctx.organisationId }, data: { eventGroupId: null, groupRole: null, ...WALK_IN_DEFAULTS } });
       await tx.eventGroup.delete({ where: { id: groupId } });
       return result.count;
     });
@@ -287,7 +308,7 @@ export async function getEventGroupForOrganiser(organisationId: string, groupId:
       events: {
         where: { organisationId },
         take: MAX_EVENTS_PER_GROUP,
-        select: { id: true, title: true, slug: true, startDateTime: true, endDateTime: true, timezone: true, status: true, capacity: true, groupRole: true, _count: { select: { rsvps: { where: { isCrew: false } } } } },
+        select: { id: true, title: true, slug: true, startDateTime: true, endDateTime: true, timezone: true, status: true, capacity: true, groupRole: true, _count: { select: { rsvps: { where: { ...guestRegistration } } } } },
       },
       fields: { orderBy: { sortOrder: "asc" }, take: MAX_GROUP_QUESTIONS },
     },
@@ -360,7 +381,7 @@ export async function listGroupCandidates(organisationId: string, now: Date = ne
       privacyType: true,
       registrationMode: true,
       eventGroupId: true,
-      _count: { select: { rsvps: { where: { isCrew: false } } } },
+      _count: { select: { rsvps: { where: { ...guestRegistration } } } },
       registrationForm: { select: { _count: { select: { fields: true } } } },
     },
   });
@@ -416,7 +437,7 @@ export async function addEventToGroup(ctx: OrganiserGroupContext, groupId: strin
           status: true,
           endDateTime: true,
           eventGroupId: true,
-          _count: { select: { rsvps: { where: { isCrew: false } } } },
+          _count: { select: { rsvps: { where: { ...guestRegistration } } } },
           registrationForm: { select: { _count: { select: { fields: true } } } },
         },
       });
@@ -430,7 +451,8 @@ export async function addEventToGroup(ctx: OrganiserGroupContext, groupId: strin
         questions: event.registrationForm?._count.fields ?? 0,
       });
       if (reason) throw new GroupRefusal(`This event can't join the group: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`);
-      await tx.event.update({ where: { id: eventId }, data: { eventGroupId: groupId, groupRole: parsedRole.data } });
+      await dropDoorLinksTx(tx, [eventId]);
+      await tx.event.update({ where: { id: eventId }, data: { eventGroupId: groupId, groupRole: parsedRole.data, ...WALK_IN_DEFAULTS } });
     });
   } catch (error) {
     if (error instanceof GroupRefusal) return fail(error.message);
@@ -465,9 +487,10 @@ export async function removeEventFromGroup(ctx: OrganiserGroupContext, groupId: 
         FOR UPDATE
       `;
       if (locked.length === 0) throw new GroupRefusal(EVENT_NOT_FOUND);
-      const registered = await tx.rSVP.count({ where: { eventId, isCrew: false } });
+      const registered = await tx.rSVP.count({ where: { eventId, ...guestRegistration } });
       if (registered > 0) throw new GroupRefusal("People have registered for this event through the group, so it can't be removed.");
-      await tx.event.update({ where: { id: eventId }, data: { eventGroupId: null, groupRole: null } });
+      await dropDoorLinksTx(tx, [eventId]);
+      await tx.event.update({ where: { id: eventId }, data: { eventGroupId: null, groupRole: null, ...WALK_IN_DEFAULTS } });
     });
   } catch (error) {
     if (error instanceof GroupRefusal) return fail(error.message);

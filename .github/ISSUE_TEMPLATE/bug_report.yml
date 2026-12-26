@@ -38,15 +38,16 @@ body:
       options:
         - Event page or registration
         - Event groups and passes
-        - Tickets and check-in
+        - Tickets, wallet passes and check-in
         - Organiser dashboard
         - Emails
         - Feedback, certificates or reports
         - Teams, submissions or judging
+        - Speakers, sponsors or volunteers
         - Analytics
         - Account and sign-in
         - Super admin or instance settings
-        - Machine API, mobile API or webhooks
+        - Machine API, MCP, mobile API, webhooks or integrations
         - Deployment or upgrade
         - Something else
     validations:

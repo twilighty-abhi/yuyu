@@ -37,6 +37,11 @@ vi.mock("@/lib/eventDashboard/data", () => ({ loadRsvpStatusCounts: mocks.counts
 vi.mock("@/lib/core/broadcasts", () => ({ loadEventBroadcastDraftForUser: mocks.draft }));
 vi.mock("@/lib/eventDashboard/attendanceCheckCard", () => ({ loadAttendanceCheckCard: mocks.attendanceCard }));
 vi.mock("@/components/broadcasts/EventBroadcastPanel", () => ({ EventBroadcastPanel: () => null }));
+vi.mock("@/lib/core/followers", () => ({ canEmailFollowers: vi.fn(async () => false), loadFollowerAnnouncementState: vi.fn() }));
+// Push notifications are off on this instance (docs/PUSH_NOTIFICATIONS.md).
+vi.mock("@/lib/core/push", () => ({ countEventPushReachForUser: vi.fn(async () => ({ ok: false, error: "Push notifications are not available on this site." })), ticketPushOffer: vi.fn(async () => null) }));
+vi.mock("@/lib/push/settings", () => ({ getWebPushPublicKey: vi.fn(async () => null) }));
+vi.mock("@/lib/push/appSettings", () => ({ isPushEnabled: vi.fn(async () => false) }));
 vi.mock("@/components/event-dashboard/emails/AttendanceCheckCard", () => ({ AttendanceCheckCard: function AttendanceCheckCard() { return null; } }));
 
 import TicketPage from "@/app/ticket/[token]/page";

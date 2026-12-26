@@ -18,6 +18,8 @@ describe("event browser DTO", () => {
       timezone: "UTC",
       location: "Venue",
       mapLinkUrl: null,
+      latitude: null,
+      longitude: null,
       isOnline: false,
       capacity: null,
       status: EventStatus.PUBLISHED,
@@ -35,6 +37,8 @@ describe("event browser DTO", () => {
       stationCanOverrideCapacity: false,
       allowChildren: false,
       maxChildrenPerRegistration: 3,
+      retentionMonths: null,
+      crewShiftSignupEnabled: true,
       registrationManuallyClosedAt: new Date("2034-01-01T00:00:00Z"),
       registrationCutoffBeforeManualClose: null,
       registrationLeadBeforeManualClose: 90,
@@ -55,10 +59,15 @@ describe("event browser DTO", () => {
       emailEntrantsOnResults: true,
       emailSubmissionReceipts: true,
       attendanceCheckReleaseOnDecline: true,
+      followersNotifiedAt: new Date("2034-01-02T00:00:00Z"),
+      followersNotifiedCount: 42,
       shortCode: null,
       checkInStationPinHash: "bcrypt-secret",
       checkInStationPinEncrypted: "encrypted-secret",
       checkInStationSecretVersion: 7,
+      calendarSequence: 4,
+      sessionCheckIn: true,
+      stationSessionCheckIn: true,
       createdAt: new Date("2034-01-01T00:00:00Z"),
       rsvps: [{ checkInToken: "ticket-secret" }],
     } as Event & { rsvps: Array<{ checkInToken: string }> };
@@ -78,5 +87,8 @@ describe("event browser DTO", () => {
     expect(serialized).not.toContain("reviewsPerProject");
     expect(serialized).not.toContain("scoreNormalization");
     expect(serialized).not.toContain("attendanceCheckReleaseOnDecline");
+    expect(serialized).not.toContain("followersNotified");
+    expect(serialized).not.toContain("calendarSequence");
+    expect(serialized).not.toContain("essionCheckIn");
   });
 });

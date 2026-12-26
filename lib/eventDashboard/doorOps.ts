@@ -84,14 +84,15 @@ export const loadDoorOps = cache(async (event: DoorEvent, includeOperatorNames: 
       WHERE r."eventId" = ${event.id} AND ce."action" = 'CHECKED_IN'
       GROUP BY ce."source"
     `,
-    prisma.$queryRaw<Array<{ actorUserId: string | null; station: boolean; checkIns: number; undos: number }>>`
+    prisma.$queryRaw<Array<{ actorUserId: string | null; station: boolean; api: boolean; checkIns: number; undos: number }>>`
       SELECT ce."actorUserId", (ce."actorUserId" IS NULL AND ce."source" = 'venue-station') AS "station",
+        (ce."actorUserId" IS NULL AND ce."source" = 'api') AS "api",
         COUNT(*) FILTER (WHERE ce."action" = 'CHECKED_IN')::int AS "checkIns",
         COUNT(*) FILTER (WHERE ce."action" = 'CHECK_IN_UNDONE')::int AS "undos"
       FROM "RSVP" r
       JOIN "CheckInEvent" ce ON ce."rsvpId" = r."id"
       WHERE r."eventId" = ${event.id}
-      GROUP BY 1, 2
+      GROUP BY 1, 2, 3
     `,
     prisma.$queryRaw<Array<{ listId: string; minute: Date; checkIns: number; undos: number }>>`
       SELECT l."id" AS "listId", date_trunc('minute', le."occurredAt") AS "minute",
@@ -99,7 +100,7 @@ export const loadDoorOps = cache(async (event: DoorEvent, includeOperatorNames: 
         COUNT(*) FILTER (WHERE le."action" = 'CHECK_IN_UNDONE')::int AS "undos"
       FROM "CheckInList" l
       JOIN "CheckInListEvent" le ON le."listId" = l."id"
-      WHERE l."eventId" = ${event.id}
+      WHERE l."eventId" = ${event.id} AND l."sessionId" IS NULL
       GROUP BY 1, 2
       ORDER BY 2, 1
       LIMIT ${MINUTE_ROW_CAP + 1}
@@ -145,8 +146,9 @@ export const loadDoorOps = cache(async (event: DoorEvent, includeOperatorNames: 
 
   let lists: DoorList[] = [];
   if (listRows.length > 0) {
+    // Organisers' own lists; sessions have their own card (docs/SESSION_CHECK_IN.md).
     const listMeta = await prisma.checkInList.findMany({
-      where: { eventId: event.id },
+      where: { eventId: event.id, sessionId: null },
       orderBy: [{ archived: "asc" }, { sortOrder: "asc" }, { createdAt: "asc" }],
       select: { id: true, name: true, archived: true },
     });
@@ -197,12 +199,12 @@ export async function loadLiveDoor(event: LiveEvent, now: Date): Promise<LiveDoo
     day
       ? prisma.rsvpDayCheckIn.count({ where: { eventId: event.id, day, checkedInAt: { gte: since60, lte: now } } })
       : prisma.rSVP.count({ where: { eventId: event.id, checkedInAt: { gte: since60, lte: now } } }),
-    prisma.checkInList.findFirst({ where: { eventId: event.id, archived: false }, select: { id: true } }),
+    prisma.checkInList.findFirst({ where: { eventId: event.id, archived: false, sessionId: null }, select: { id: true } }),
   ]);
 
   const lists = hasLists
     ? (await loadCheckInLists(event.id))
-        .filter((list) => !list.archived)
+        .filter((list) => !list.archived && list.sessionId === null)
         .slice(0, LIVE_MAX_LISTS)
         .map((list) => ({ id: list.id, collected: list.collected, eligible: list.eligible }))
     : [];

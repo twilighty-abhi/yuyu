@@ -192,14 +192,21 @@ describe("other guarded route handlers", () => {
  * or with the reason it does not need the guard.
  */
 describe("inventory of state-changing route handlers", () => {
-  const DECISIONS: Record<string, "guarded" | "same-origin" | "authjs" | "bearer-secret"> = {
+  const DECISIONS: Record<string, "guarded" | "same-origin" | "authjs" | "bearer-secret" | "unsubscribe-token" | "provider-signature" | "wallet-service" | "machine-bearer" | "oauth-client"> = {
     // Optional Auth.js session cookie; public form, mobile apps use /api/mobile/v1/rsvp.
     "app/api/rsvp/route.ts": "guarded",
+    // Door registration (docs/FEATURES.md, "On-the-spot registration"): signed-out, but registrations only from Yuyu's own form.
+    "app/api/door-registration/route.ts": "guarded",
     // Station proof cookie; also called by the mobile apps, which send no Origin.
     "app/api/check-in/station/route.ts": "guarded",
+    // Station lists and room mode (docs/SESSION_CHECK_IN.md): the same station proof cookie.
+    "app/api/check-in/station/lists/route.ts": "guarded",
     // Anonymous; called by the feedback page and the mobile apps (JSON, no Origin).
     "app/api/feedback/route.ts": "guarded",
     "app/api/feedback/certificate/claim/route.ts": "guarded",
+    // Anonymous follow requests and confirmations (docs/FOLLOWERS.md): JSON from Yuyu's own pages only.
+    "app/api/follow/route.ts": "guarded",
+    "app/api/follow/confirm/route.ts": "guarded",
     // Anonymous browser crash reports; always an empty 204, so only the origin check applies.
     "app/api/client-errors/route.ts": "same-origin",
     // Anonymous page visit counts; always an empty 204, no cookie read or set.
@@ -210,6 +217,29 @@ describe("inventory of state-changing route handlers", () => {
     "app/api/auth/[...nextauth]/route.ts": "authjs",
     // Scheduler endpoint: CRON_SECRET bearer, no cookie.
     "app/api/internal/outbox/route.ts": "bearer-secret",
+    // RFC 8058 one-click unsubscribe: mail providers POST from their own
+    // servers without an Origin; the signed token in the URL is the only
+    // authorisation, and no cookie is read (docs/EMAIL_PREFERENCES.md).
+    "app/api/email/unsubscribe/route.ts": "unsubscribe-token",
+    // Email-provider bounce webhooks: the provider's servers POST without an
+    // Origin; each request is checked with the provider's signature or saved
+    // secret, and no cookie is read (docs/EMAIL_BOUNCES.md#provider-webhooks).
+    "app/api/email-events/[provider]/route.ts": "provider-signature",
+    // PassKit web service (docs/WALLET_PASSES.md): Apple Wallet sends the
+    // pass's own "ApplePass" token, never a cookie, and no Origin; the log
+    // endpoint takes no credential and changes nothing.
+    "app/api/wallet/apple/v1/devices/[deviceId]/registrations/[passTypeId]/[serial]/route.ts": "wallet-service",
+    "app/api/wallet/apple/v1/log/route.ts": "wallet-service",
+    // MCP server (docs/MCP.md): a machine API bearer credential, never a
+    // cookie; a browser Origin other than the instance's is refused in
+    // lib/mcp/handler.ts (the transport's DNS-rebinding rule).
+    "app/api/mcp/route.ts": "machine-bearer",
+    // MCP OAuth (docs/MCP.md): the client authenticates in the request
+    // (client id, secret or nothing for public clients, with PKCE); no
+    // cookie is read, so a cross-site page gains nothing by posting.
+    "app/api/mcp/oauth/register/route.ts": "oauth-client",
+    "app/api/mcp/oauth/token/route.ts": "oauth-client",
+    "app/api/mcp/oauth/revoke/route.ts": "oauth-client",
   };
   const MUTATION_EXPORT = /export\s+(?:const|async\s+function|function)\s+(?:POST|PUT|PATCH|DELETE)\b|export\s+const\s+\{[^}]*\b(?:POST|PUT|PATCH|DELETE)\b[^}]*\}/;
   const root = process.cwd();
@@ -225,8 +255,8 @@ describe("inventory of state-changing route handlers", () => {
     expect(files.filter((file) => file.startsWith("app/api/mobile/v1/")).length).toBeGreaterThan(20);
   });
 
-  it("has a decision for every handler outside the bearer-authenticated mobile API", () => {
-    const undecided = routes.map(({ file }) => file).filter((file) => !file.startsWith("app/api/mobile/v1/") && !(file in DECISIONS));
+  it("has a decision for every handler outside the bearer-authenticated mobile and machine APIs", () => {
+    const undecided = routes.map(({ file }) => file).filter((file) => !file.startsWith("app/api/mobile/v1/") && !file.startsWith("app/api/v1/") && !(file in DECISIONS));
     expect(undecided, "add the same-origin guard (lib/sameOriginGuard.ts) or record why it is not needed").toEqual([]);
   });
 
@@ -236,11 +266,56 @@ describe("inventory of state-changing route handlers", () => {
       if (decision === "guarded") expect(source, file).toContain("refuseCrossSiteJsonMutation(request)");
       if (decision === "same-origin") expect(source, file).toContain("isSameOriginMutation(request)");
       if (decision === "authjs") expect(source, file).toMatch(/export const \{ GET, POST \} = handlers;/);
+      if (decision === "unsubscribe-token") {
+        expect(source, file).toContain("unsubscribeWithToken(token)");
+        expect(source, file).not.toMatch(/cookies\(|auth\(\)/);
+      }
+      if (decision === "provider-signature") {
+        expect(source, file).toContain("handleProviderRequest(config,");
+        expect(source, file).not.toMatch(/cookies\(|auth\(\)|@\/lib\/auth"|next\/headers/);
+      }
       if (decision === "bearer-secret") {
         expect(source, file).toContain("bearerSecretMatches(request.headers.get(\"authorization\")");
         expect(source, file).not.toMatch(/@\/lib\/auth"|next\/headers/);
       }
+      if (decision === "machine-bearer") {
+        expect(source, file).toContain("handleMcpRequest(request)");
+        expect(source, file).not.toMatch(/@\/lib\/auth"|next\/headers/);
+        const handler = readFileSync(join(root, "lib/mcp/handler.ts"), "utf8");
+        expect(handler).toContain('const authorization = request.headers.get("authorization");');
+        expect(handler).toContain("authenticateApiCredential(authorization)");
+        expect(handler).toContain("authenticateMcpAccessToken(authorization)");
+        expect(handler).toContain('isAllowedMcpOrigin(request.headers.get("origin"), request.url)');
+        expect(handler).not.toMatch(/from "@\/lib\/auth"|from "next\/headers"|cookies\(/);
+      }
+      if (decision === "oauth-client") {
+        expect(source, file).toMatch(/readOAuthForm\(request\)|readBoundedJson\(request,/);
+        expect(source, file).not.toMatch(/cookies\(|auth\(\)|@\/lib\/auth"|next\/headers/);
+      }
+      if (decision === "wallet-service") {
+        expect(source, file).toContain('from "@/lib/wallet/webService"');
+        expect(source, file).not.toMatch(/@\/lib\/auth"|next\/headers/);
+      }
     }
+  });
+
+  it("keeps the PassKit web service free of cookie authentication", () => {
+    const service = readFileSync(join(root, "lib/wallet/webService.ts"), "utf8");
+    expect(service).not.toMatch(/from "@\/lib\/auth"|from "next\/headers"|cookies\(/);
+    expect(service).toContain('applePassAuthorization(request.headers.get("authorization"))');
+  });
+
+  it("keeps the machine API writes free of cookie authentication", () => {
+    // Machine API credentials are bearer values a browser never sends on its
+    // own (docs/API.md#writes); every write goes through handleMachineApiWrite.
+    const writes = routes.filter(({ file }) => file.startsWith("app/api/v1/"));
+    expect(writes.length).toBeGreaterThanOrEqual(10);
+    for (const { file, source } of writes) {
+      expect(source, file).not.toMatch(/from "@\/lib\/auth"|from "next\/headers"|cookies\(/);
+      expect(source, file).toContain("handleMachineApiWrite(request, ");
+    }
+    const plumbing = readFileSync(join(root, "lib/api/v1/writes.ts"), "utf8") + readFileSync(join(root, "lib/api/v1/handler.ts"), "utf8") + readFileSync(join(root, "lib/api/v1/idempotency.ts"), "utf8");
+    expect(plumbing).not.toMatch(/from "@\/lib\/auth"|from "next\/headers"|cookies\(/);
   });
 
   it("keeps the mobile API free of cookie authentication", () => {

@@ -80,6 +80,7 @@ export type PublicGroupEvent = {
   startDateTime: string;
   endDateTime: string;
   timezone: string;
+  /** The venue, or "Online" for an online event (never its meeting link). */
   location: string;
   /** Online places left; null when the event has no limit. */
   placesLeft: number | null;
@@ -144,6 +145,7 @@ export async function loadPublicGroup(orgSlug: string, groupSlug: string, opts: 
           endDateTime: true,
           timezone: true,
           location: true,
+          isOnline: true,
           capacity: true,
           eventGroupId: true,
           entryMode: true,
@@ -179,7 +181,8 @@ export async function loadPublicGroup(orgSlug: string, groupSlug: string, opts: 
         startDateTime: event.startDateTime.toISOString(),
         endDateTime: event.endDateTime.toISOString(),
         timezone: event.timezone,
-        location: event.location,
+        // An online event's location field is its meeting link, which a public page never shows.
+        location: event.isOnline ? "Online" : event.location,
         placesLeft,
         full: placesLeft === 0,
         noRegistration,
@@ -837,19 +840,20 @@ export type ManageView = {
   passes: ManagePass[];
 };
 
+const manageBookingSelect = {
+  id: true,
+  contactName: true,
+  contactEmail: true,
+  eventGroupId: true,
+  eventGroup: { select: { slug: true, timezone: true, activitiesNeedMainEntry: true, organisation: { select: { slug: true } } } },
+  passes: { orderBy: { sortOrder: "asc" }, select: { id: true, name: true, viewToken: true, isChild: true, sortOrder: true, rsvps: passEventsSelect } },
+} satisfies Prisma.PassBookingSelect;
+
+type ManagedBooking = Prisma.PassBookingGetPayload<{ select: typeof manageBookingSelect }>;
+
 async function bookingByManageToken(rawToken: unknown) {
   if (!isPassTokenShape(rawToken)) return null;
-  return prisma.passBooking.findUnique({
-    where: { manageTokenHash: hashPassManageToken(rawToken) },
-    select: {
-      id: true,
-      contactName: true,
-      contactEmail: true,
-      eventGroupId: true,
-      eventGroup: { select: { slug: true, timezone: true, activitiesNeedMainEntry: true, organisation: { select: { slug: true } } } },
-      passes: { orderBy: { sortOrder: "asc" }, select: { id: true, name: true, viewToken: true, isChild: true, sortOrder: true, rsvps: passEventsSelect } },
-    },
-  });
+  return prisma.passBooking.findUnique({ where: { manageTokenHash: hashPassManageToken(rawToken) }, select: manageBookingSelect });
 }
 
 /** The manage page for a booking. The token is the capability; it works whether or not the group is published. */
@@ -964,10 +968,27 @@ export async function cancelManyWithManageToken(rawToken: unknown, input: unknow
   if (!booking) return fail("This link is no longer valid. Ask for a new one from the group page.");
   const parsed = manageCancelManySchema.safeParse(input);
   if (!parsed.success) return fail("Invalid request.");
+  return cancelBookingRegistrations(booking, parsed.data.passId);
+}
+
+/**
+ * Cancels every registration of a whole booking, found by id, the same way
+ * as the manage link's "Cancel everything". For callers that have already
+ * proved the right to the booking another way (a guest's data request link
+ * for the booking's contact address, lib/core/guestData.ts) and rate limited
+ * the request.
+ */
+export async function cancelWholeBookingById(bookingId: string): Promise<PassResult<CancelManyOutcome>> {
+  const booking = await prisma.passBooking.findUnique({ where: { id: bookingId }, select: manageBookingSelect });
+  if (!booking) return fail("Booking not found.");
+  return cancelBookingRegistrations(booking);
+}
+
+async function cancelBookingRegistrations(booking: ManagedBooking, passId?: string): Promise<PassResult<CancelManyOutcome>> {
   // The contact of a family (a booking with children): their registration
   // goes with the children's, so cancelling the contact cancels the family.
-  const familyContact = parsed.data.passId ? booking.passes.find((pass) => pass.id === parsed.data.passId && pass.sortOrder === 0 && booking.passes.some((other) => other.isChild)) : undefined;
-  const chosen = parsed.data.passId && !familyContact ? booking.passes.filter((pass) => pass.id === parsed.data.passId) : booking.passes;
+  const familyContact = passId ? booking.passes.find((pass) => pass.id === passId && pass.sortOrder === 0 && booking.passes.some((other) => other.isChild)) : undefined;
+  const chosen = passId && !familyContact ? booking.passes.filter((pass) => pass.id === passId) : booking.passes;
   if (chosen.length === 0) return fail("Pass not found.");
   // Children first, so the contact's registrations never wait on theirs.
   const passes = [...chosen].sort((a, b) => Number(b.isChild) - Number(a.isChild));

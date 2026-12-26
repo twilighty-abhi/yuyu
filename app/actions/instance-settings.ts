@@ -4,7 +4,7 @@ import { z } from "@/lib/zod";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { INSTANCE_SETTINGS_ID, isValidSenderAddress } from "@/lib/instanceSettings";
-import { assertEmailAccepted, EmailRecipientRejectedError, EmailTransportUnavailableError, getEmailTransport } from "@/lib/email/transporter";
+import { assertEmailAccepted, bounceTestEnvelope, clearVerpSenderRefusal, EmailRecipientRejectedError, EmailTransportUnavailableError, getEmailTransport, isEnvelopeSenderRefusal } from "@/lib/email/transporter";
 import { describeOperationalError } from "@/lib/redactSensitiveText";
 import { requireSuperAdminMfa } from "@/lib/permissions";
 import { recordAuditEvent } from "@/lib/audit";
@@ -229,10 +229,15 @@ class TestEmailTimeoutError extends Error {
   code = "ETIMEDOUT";
 }
 
-function testEmailFailureMessage(error: unknown) {
+/** Shown when the mail server refuses the bounce mailbox's VERP envelope sender on the test email. */
+const BOUNCE_SENDER_REFUSED_MESSAGE =
+  "The SMTP server refused the bounce mailbox's envelope sender. Let the SMTP account send as the bounce address and its plus-addresses, choose another bounce address, or turn the bounce mailbox off. Until then email goes out with the plain sender and its bounces are not matched.";
+
+function testEmailFailureMessage(error: unknown, bounceEnvelope: boolean) {
   if (error instanceof EmailTransportUnavailableError) return "Email delivery is not configured. Save SMTP settings (with credentials) first.";
   if (error instanceof InstanceSecretUnreadableError) return error.message;
   const detail = describeOperationalError(error);
+  if (bounceEnvelope && isEnvelopeSenderRefusal(error)) return `${BOUNCE_SENDER_REFUSED_MESSAGE} (${detail})`;
   const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
   const hint = code === "EAUTH" ? "The SMTP server rejected the username or password."
     : code === "ETIMEDOUT" ? `The SMTP server did not respond within ${TEST_EMAIL_TIMEOUT_MS / 1000} seconds.`
@@ -247,30 +252,40 @@ function testEmailFailureMessage(error: unknown) {
  * Send a short test email to the signed-in super-admin using the saved,
  * effective settings. This is an operator action, so it waits for SMTP, capped
  * at 15 seconds. Errors are reduced to a name and code; addresses never leave.
+ * While the bounce mailbox is on, it goes out with a VERP envelope sender
+ * (lib/email/transporter.ts, `bounceTestEnvelope`), so a mail server that
+ * refuses those shows up here and not as failing outbox mail.
  */
-export async function sendInstanceTestEmail(): Promise<ActionResult> {
+export async function sendInstanceTestEmail(): Promise<ActionResult<{ bounceEnvelope: boolean }>> {
   const session = await requireSuperAdminMfa();
   if (await isActionRateLimited("action", session.user.id)) return { ok: false, error: "Too many requests. Try again shortly." };
   let source = "none";
   let transporter: Awaited<ReturnType<typeof getEmailTransport>>["transporter"] = null;
   let failure: unknown = null;
+  let bounceTest: Awaited<ReturnType<typeof bounceTestEnvelope>> = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const transport = await getEmailTransport({ timeoutMs: TEST_EMAIL_TIMEOUT_MS });
     source = transport.source;
     transporter = transport.transporter;
     if (!transporter) throw new EmailTransportUnavailableError();
+    bounceTest = session.user.email ? await bounceTestEnvelope(session.user.email) : null;
     const send = transporter.sendMail({
       from: transport.from,
       to: session.user.email,
       subject: "Yuyu test email",
-      text: "This is a test email from Super-admin > Settings. Email delivery for this Yuyu instance is working.",
+      text: bounceTest
+        ? "This is a test email from Super-admin. Email delivery for this Yuyu instance is working, and the mail server accepts the bounce mailbox's envelope sender."
+        : "This is a test email from Super-admin > Settings. Email delivery for this Yuyu instance is working.",
+      ...(bounceTest ? { envelope: bounceTest.envelope } : {}),
     });
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new TestEmailTimeoutError("SMTP test timed out")), TEST_EMAIL_TIMEOUT_MS);
     });
     send.catch(() => undefined);
     assertEmailAccepted(await Promise.race([send, timeout]));
+    // The mail server accepts the VERP sender now: outbox mail on this server may use it again at once.
+    if (bounceTest) clearVerpSenderRefusal(bounceTest.bounceAddress);
   } catch (error) {
     failure = error;
   } finally {
@@ -280,11 +295,11 @@ export async function sendInstanceTestEmail(): Promise<ActionResult> {
   const errorSummary = failure ? describeOperationalError(failure) : null;
   await recordAuditEvent({
     action: "INSTANCE_TEST_EMAIL_SENT", actorUserId: session.user.id, targetType: "InstanceSetting", targetId: INSTANCE_SETTINGS_ID,
-    metadata: { delivered: !failure, source, error: errorSummary },
+    metadata: { delivered: !failure, source, error: errorSummary, bounceEnvelope: Boolean(bounceTest) },
   });
-  if (!failure) return { ok: true };
+  if (!failure) return { ok: true, data: { bounceEnvelope: Boolean(bounceTest) } };
   reportOpsAlert({ level: "warning", source: "email", title: "Super-admin test email failed", context: { error: errorSummary, configSource: source } });
-  return { ok: false, error: testEmailFailureMessage(failure) };
+  return { ok: false, error: testEmailFailureMessage(failure, Boolean(bounceTest)) };
 }
 
 const opsWebhookSettingsSchema = z.object({

@@ -5,7 +5,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { DotFace } from "@/components/brand/DotFace";
-import { ArrowLeft, ArrowUpRight, CalendarPlus, Check, MessageSquare, Users } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, BadgeCheck, Check, MessageSquare, Users } from "lucide-react";
 import { prisma } from "@/lib/db";
 import { TicketQrPanel } from "@/components/ticket/TicketQrPanel";
 import { CancelRsvpButton } from "@/components/ticket/CancelRsvpButton";
@@ -15,7 +15,10 @@ import { HideAfterLiveCheckIn, LiveCheckedInChip, LiveTicketCard, LiveTicketProv
 import { findTicketCheckIn, ticketCheckedInAt } from "@/lib/ticketCheckInState";
 import { safeTimeZone } from "@/lib/timeZone";
 import { safeHttpUrl } from "@/lib/safeHttpUrl";
-import { googleCalendarEventUrl, type CalendarEvent } from "@/lib/calendarInvite";
+import type { CalendarEvent } from "@/lib/calendarInvite";
+import { addToCalendarLinks } from "@/lib/calendarLinks";
+import { ticketCalendarPath } from "@/lib/calendarPaths";
+import { AddToCalendarMenu } from "@/components/calendar/AddToCalendarMenu";
 import { accentStyle, INK_ACCENT } from "@/lib/theme/accent";
 import { formatDayShort, formatTime, formatTimeZoneName } from "@/lib/format/datetime";
 import { Button } from "@/components/ui/button";
@@ -32,6 +35,24 @@ import {
 import { TicketSeekerPanel, TicketTeamCard } from "@/components/team/TicketTeamSection";
 import { TicketSubmissionCard, type TicketSubmissionMode } from "@/components/submission/TicketSubmissionCard";
 import { TicketJoinTeamForm } from "@/components/team/JoinTeamWithRegistration";
+import { WalletPassButtons } from "@/components/ticket/WalletPassButtons";
+import { getWalletAvailability } from "@/lib/wallet/settings";
+import { ticketWalletEligible } from "@/lib/wallet/source";
+import { TicketShareKit } from "@/components/share-kit/TicketShareKit";
+import { getRequestOrigin } from "@/lib/publicUrl";
+import { shareDateLine } from "@/lib/shareKitData";
+import { attendeeShareLink, sharePostText } from "@/lib/shareKits";
+import { takesOnlineRegistration } from "@/lib/walkInRules";
+import { AgendaPanel } from "@/components/agenda/AgendaPanel";
+import { loadAgendaView } from "@/lib/core/agenda";
+import { loadTicketShifts } from "@/lib/core/crewShifts";
+import { TicketCrewShifts } from "@/components/ticket/TicketCrewShifts";
+import { holderIdentity, loadTicketSponsorLeads, ticketCanShare } from "@/lib/core/sponsorLeads";
+import { maskLeadEmail } from "@/lib/sponsorLeads";
+import { TicketSponsorShares } from "@/components/sponsor-leads/TicketSponsorShares";
+import { TicketPushCard } from "@/components/push/TicketPushCard";
+import { ticketPushOffer } from "@/lib/core/push";
+import { enabledPushPlatforms } from "@/lib/push/appSettings";
 
 type Props = {
   params: Promise<{ token: string }>;
@@ -105,7 +126,8 @@ export default async function TicketPage({ params }: Props) {
   const rsvp = await prisma.rSVP.findUnique({
     where: { checkInToken: safeToken },
     include: {
-      user: { select: { name: true } },
+      user: { select: { name: true, email: true } },
+      sponsor: { select: { name: true } },
       // A parent's children registered with them (docs/FEATURES.md, "Registering children"): cancelling this ticket cancels theirs too.
       childRsvps: { where: { status: { not: "REJECTED" } }, select: { guestName: true }, orderBy: { attendeeKey: "asc" } },
       event: {
@@ -122,10 +144,14 @@ export default async function TicketPage({ params }: Props) {
           registrationMode: true,
           soloPolicy: true,
           status: true,
+          dailyCheckIn: true,
+          privacyType: true,
           submissionsEnabled: true,
           feedbackForm: { select: { isOpen: true } },
-          page: { select: { accentColor: true, isPublished: true } },
-          organisation: { select: { slug: true, name: true } },
+          page: { select: { accentColor: true, isPublished: true, shareKitsEnabled: true } },
+          eventGroupId: true,
+          entryMode: true,
+          organisation: { select: { slug: true, name: true, walletPassesEnabled: true } },
         },
       },
       eventInstance: {
@@ -136,7 +162,8 @@ export default async function TicketPage({ params }: Props) {
             select: {
               title: true,
               timezone: true,
-              organisation: { select: { slug: true, name: true } },
+              status: true,
+              organisation: { select: { slug: true, name: true, walletPassesEnabled: true } },
             },
           },
         },
@@ -200,9 +227,17 @@ export default async function TicketPage({ params }: Props) {
   const isCheckedIn = Boolean(liveCheckedInAt);
 
   const confirmed = rsvp.status === "CONFIRMED";
+  // Wallet passes (docs/WALLET_PASSES.md): the same rule as the wallet routes.
+  const walletAvailability = ticketWalletEligible(rsvp) ? await getWalletAvailability() : null;
   // Crew tickets (docs/CREW.md) are issued and removed by the organisers: no
   // self-cancel (the server refuses it too) and no team joining.
   const isCrew = rsvp.isCrew;
+  // A sponsor staff pass (docs/SPONSOR_PORTAL.md) is issued and removed by its
+  // sponsor or the organisers: no self-cancel, team or project either.
+  const staffSponsor = rsvp.sponsor?.name ?? null;
+  // A speaker ticket (docs/SPEAKER_PORTAL.md) is issued and removed by the organisers.
+  const speakerTicket = rsvp.speakerId !== null;
+  const issued = isCrew || staffSponsor !== null || speakerTicket;
   const name = displayName(rsvp);
   const eventPageHref = eventSlug ? `/${orgSlug}/${eventSlug}` : `/${orgSlug}`;
 
@@ -211,14 +246,23 @@ export default async function TicketPage({ params }: Props) {
   // never grants team management. Like cancellation, an account-owned
   // registration needs that account signed in before anything can change,
   // and the private seeker lists are only shown to someone who can act.
-  const teamEvent = rsvp.event?.registrationMode === RegistrationMode.TEAM && rsvp.eventId && !isCrew ? rsvp.event : null;
+  const teamEvent = rsvp.event?.registrationMode === RegistrationMode.TEAM && rsvp.eventId && !issued ? rsvp.event : null;
   // Same publication rule as the submission pages themselves (loadEntrantSubmission).
   // Crew tickets (docs/CREW.md) never enter a project.
   const submissionsEvent =
-    !isCrew && rsvp.event?.submissionsEnabled && rsvp.event.status === "PUBLISHED" && rsvp.event.page?.isPublished && rsvp.eventId
+    !issued && rsvp.event?.submissionsEnabled && rsvp.event.status === "PUBLISHED" && rsvp.event.page?.isPublished && rsvp.eventId
       ? rsvp.event
       : null;
-  const session = teamEvent || submissionsEvent ? await auth() : null;
+  // Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): a confirmed crew ticket shows My shifts.
+  const crewShifts = isCrew && confirmed && rsvp.eventId ? await loadTicketShifts(rsvp.id) : null;
+  // Push notifications (docs/PUSH_NOTIFICATIONS.md): a guest without an
+  // account turns them on here; an account's ticket points to its settings.
+  const pushOffer = rsvp.userId ? null : await ticketPushOffer(rsvp.checkInToken);
+  // The hint names the app only when a phone channel (Android or iOS) is on.
+  const accountPushPlatforms = rsvp.userId && rsvp.status !== "REJECTED" ? await enabledPushPlatforms() : [];
+  const accountPush = accountPushPlatforms.length > 0;
+  const accountPushApp = accountPushPlatforms.some((platform) => platform === "android" || platform === "ios");
+  const session = teamEvent || submissionsEvent || crewShifts ? await auth() : null;
   const viewerId = session?.user?.id ?? null;
   let teamSection: ReactNode = null;
   if (teamEvent && rsvp.eventId) {
@@ -293,7 +337,7 @@ export default async function TicketPage({ params }: Props) {
             : { kind: "not-confirmed" };
     submissionSection = <TicketSubmissionCard ticketToken={rsvp.checkInToken} mode={mode} />;
   } else if (
-    !isCrew &&
+    !issued &&
     rsvp.event?.submissionsEnabled &&
     (rsvp.event.status === "DRAFT" || rsvp.event.status === "HIDDEN") &&
     rsvp.status !== "REJECTED"
@@ -308,6 +352,78 @@ export default async function TicketPage({ params }: Props) {
   const feedbackHref = confirmed && rsvp.event?.status === "PUBLISHED" && rsvp.event.feedbackForm?.isOpen && eventSlug
     ? `/${encodeURIComponent(orgSlug)}/${encodeURIComponent(eventSlug)}/feedback?t=${encodeURIComponent(rsvp.checkInToken)}`
     : null;
+
+  // "Share that you're going" (docs/FEATURES.md, "Share kits"): confirmed
+  // guests of a public, published event whose organiser left kits on. The
+  // image and link never carry the ticket token's QR code or the guest's
+  // identity; the image route finds the registration by token and is private.
+  let shareKit: ReactNode = null;
+  if (confirmed && rsvp.event && eventSlug && rsvp.event.status === "PUBLISHED" && rsvp.event.page?.isPublished && rsvp.event.page.shareKitsEnabled && rsvp.event.privacyType !== "INVITE_ONLY") {
+    const link = attendeeShareLink(await getRequestOrigin(), orgSlug, eventSlug);
+    const dateLine = shareDateLine(rsvp.event.startDateTime, rsvp.event.endDateTime, rsvp.event.timezone);
+    shareKit = (
+      <TicketShareKit
+        imagePath={`/api/ticket/${encodeURIComponent(rsvp.checkInToken)}/share-card`}
+        eventTitle={title}
+        postText={sharePostText({ kind: "attendee", eventTitle: title, dateLine, link, takesRegistration: takesOnlineRegistration(rsvp.event) })}
+        link={link}
+        // Only a name the guest gave; never one made from their email address.
+        guestName={rsvp.user?.name?.trim() || rsvp.guestName?.trim() || null}
+      />
+    );
+  }
+
+  // "My agenda" (docs/FEATURES.md, "Personal agenda"): any registration that
+  // isn't declined, for a live event with personal agendas turned on and a
+  // published programme (loadAgendaView answers closed otherwise). The ticket
+  // token is the holder's proof here, as it is for the ticket itself.
+  const agenda = rsvp.eventId && rsvp.event && eventSlug && rsvp.status !== "REJECTED" ? await loadAgendaView({ rsvpId: rsvp.id, eventId: rsvp.eventId }) : null;
+  const agendaSection =
+    agenda?.open && agenda.programme.length > 0 && rsvp.eventId && eventSlug ? (
+      <AgendaPanel
+        holder={{ kind: "ticket", ticketToken: rsvp.checkInToken }}
+        orgSlug={orgSlug}
+        eventSlug={eventSlug}
+        eventId={rsvp.eventId}
+        timeZone={timeZone}
+        programme={agenda.programme}
+        initialStarredIds={agenda.starredIds}
+        offerLocalStars
+      />
+    ) : null;
+
+  // "Share with sponsors" (docs/SPONSOR_PORTAL.md, "Leads"): the event's
+  // sponsors that take details, and what this registration shared. The
+  // guest starts every share here or at the sponsor's booth page; the ticket
+  // itself is never scanned for leads. An account's ticket shares only with
+  // that account signed in; withdrawing is always offered.
+  let sponsorSection: ReactNode = null;
+  const sponsorLeads = rsvp.eventId && rsvp.event && rsvp.status !== "REJECTED" ? await loadTicketSponsorLeads({ id: rsvp.id, eventId: rsvp.eventId }) : null;
+  // A ticket that can never share (waitlisted, a child's) shows the section only to withdraw an earlier share.
+  if (sponsorLeads && rsvp.event && (ticketCanShare(rsvp) || sponsorLeads.leads.length > 0)) {
+    const identity = holderIdentity(rsvp);
+    const leadViewerId = rsvp.userId ? (session ?? (await auth()))?.user?.id ?? null : null;
+    const blockedReason = !ticketCanShare(rsvp) || !identity.email
+      ? "This ticket can't be used to share details with sponsors."
+      : rsvp.userId && rsvp.userId !== leadViewerId
+        ? "Sign in to the account you registered with to share your details."
+        : null;
+    // A staff pass never shares with its own sponsor.
+    const sponsors = sponsorLeads.sponsors.filter((sponsor) => sponsor.id !== rsvp.sponsorId);
+    if (sponsors.length > 0 || sponsorLeads.leads.length > 0) {
+      sponsorSection = (
+        <TicketSponsorShares
+          ticketToken={rsvp.checkInToken}
+          organiserName={orgName}
+          holder={{ name: identity.name, email: identity.email ? maskLeadEmail(identity.email) : null }}
+          open={sponsorLeads.open}
+          blockedReason={blockedReason}
+          sponsors={sponsors}
+          leads={sponsorLeads.leads}
+        />
+      );
+    }
+  }
 
   const ticketMain = (
     <>
@@ -370,6 +486,8 @@ export default async function TicketPage({ params }: Props) {
           <div className="flex flex-wrap justify-end gap-1.5">
             {isCheckedIn ? <Chip tone="success" icon={<Check />}>Checked in</Chip> : <LiveCheckedInChip />}
             {isCrew ? <Chip tone="ink" icon={<Users />}>Crew</Chip> : null}
+            {staffSponsor ? <Chip tone="ink" icon={<BadgeCheck />}>Staff · {staffSponsor}</Chip> : null}
+            {speakerTicket ? <Chip tone="ink" icon={<BadgeCheck />}>Speaker</Chip> : null}
             <Chip tone={status.tone} icon={confirmed ? <Check /> : undefined}>{status.label}</Chip>
           </div>
         </div>
@@ -399,14 +517,39 @@ export default async function TicketPage({ params }: Props) {
         {confirmed ? (
           // Stacked: side by side, the large labels don't fit the 400px ticket column on a phone.
           <div className="grid grid-cols-1 gap-3">
-            <Button asChild variant="primary" size="lg" fullWidth>
-              <a href={googleCalendarEventUrl(calendarEvent)} target="_blank" rel="noreferrer" aria-label={`Add ${title} to Google Calendar`}>
-                <CalendarPlus aria-hidden className="size-[18px]" />
-                Add to calendar
-              </a>
-            </Button>
+            {/* Google, Outlook or an .ics file. The Google and Outlook links and the downloaded file never carry this ticket's link (lib/calendarLinks.ts); the .ics download address itself is the ticket-token route, private like the ticket. */}
+            <AddToCalendarMenu links={addToCalendarLinks(calendarEvent, ticketCalendarPath(rsvp.checkInToken))} eventTitle={title} variant="primary" size="lg" fullWidth />
             <TicketDownloadButton downloadUrl={`/api/ticket/${rsvp.checkInToken}/download`} />
           </div>
+        ) : null}
+
+        {walletAvailability ? (
+          rsvp.event?.dailyCheckIn ? (
+            <WalletPassButtons basePath={`/api/ticket/${rsvp.checkInToken}`} availability={walletAvailability} label={`your ticket for ${title}`} />
+          ) : (
+            <HideAfterLiveCheckIn>
+              <WalletPassButtons basePath={`/api/ticket/${rsvp.checkInToken}`} availability={walletAvailability} label={`your ticket for ${title}`} />
+            </HideAfterLiveCheckIn>
+          )
+        ) : null}
+
+        {pushOffer ? <TicketPushCard ticketToken={rsvp.checkInToken} publicKey={pushOffer.publicKey} /> : null}
+        {accountPush ? (
+          <p className="text-caption text-ink-muted">
+            Want a notification when this changes? Turn on notifications in{" "}
+            <Link href="/account/notifications" className="underline underline-offset-4">Account → Notifications</Link>
+            {accountPushApp ? " or in the Yuyu app" : ""}.
+          </p>
+        ) : null}
+
+        {agendaSection}
+
+        {shareKit}
+
+        {sponsorSection}
+
+        {crewShifts ? (
+          <TicketCrewShifts ticketToken={rsvp.checkInToken} shifts={crewShifts} canAct={!rsvp.userId || rsvp.userId === viewerId} now={new Date().toISOString()} />
         ) : null}
 
         {teamSection}
@@ -422,7 +565,7 @@ export default async function TicketPage({ params }: Props) {
           </Button>
         ) : null}
 
-        {!isCheckedIn && rsvp.status !== "REJECTED" && !rsvp.teamId && !isCrew ? (
+        {!isCheckedIn && rsvp.status !== "REJECTED" && !rsvp.teamId && !issued ? (
           <HideAfterLiveCheckIn>
             <CancelRsvpButton checkInToken={rsvp.checkInToken} eventPageHref={eventPageHref} childNames={rsvp.childRsvps.map((child) => child.guestName ?? "Your child")} />
           </HideAfterLiveCheckIn>

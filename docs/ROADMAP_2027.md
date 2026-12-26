@@ -1,0 +1,459 @@
+# Roadmap 2027: action plan
+
+[Documentation index](README.md) · [Future phases](FUTURE_PHASES.md)
+
+**Status: plan only. Nothing on this page is built.** Written 2026-12-24 for the
+owner and for the coding agents who will pick up each item. `AGENTS.md` and
+`CLAUDE.md` win over this page on process and security. When an item ships,
+move its description to [Features](FEATURES.md) and delete it here.
+
+The 22 features the owner chose, grouped into seven phases, and Phase 8, added on 2026-12-25:
+
+| Phase | Theme | Items | Needs |
+| --- | --- | --- | --- |
+| 1 | Foundations | 1.1 Permission catalogue · 1.2 Unsubscribe and email preferences · 1.3 Bounce and complaint handling | – |
+| 2 | Privacy lifecycle | 2.1 Personal data registry · 2.2 Self-service account deletion · 2.3 Retention policies | 1.2 |
+| 3 | Reach | 3.1 Event structured data · 3.2 Calendar feeds · 3.3 Follow an organisation · 3.4 Speaker and sponsor share kits | 1.2, 2.1 |
+| 4 | Programme | 4.1 Personal agenda · 4.3 "Now and next" screen · 4.5 Speaker portal (4.2 Session check-in shipped: [Session check-in](SESSION_CHECK_IN.md); 4.4 Call for speakers shipped: [Call for speakers](SPEAKER_CALL.md)) | 1.1, 2.1, 3.2 |
+| 5 | Venue day | 5.1 On-the-spot registration (5.3 Wallet passes shipped: [Wallet passes](WALLET_PASSES.md); 5.4 Push notifications shipped: [Push notifications](PUSH_NOTIFICATIONS.md)) | 1.2, 4.1 |
+| 6 | People | 6.1 Volunteer shifts · 6.3 Custom roles and per-action permissions (6.2 Sponsor portal shipped: [Sponsor portal](SPONSOR_PORTAL.md)) | 1.1, 2.1 |
+| 7 | Integrations | 7.2 Google Sheets and Notion sync (7.1 Machine API writes and wider reads shipped: [API](API.md)) | 1.1, 2.1 |
+| 8 | AI assistants | 8.1 and 8.2 shipped: [Features](FEATURES.md#administration-and-operations), [MCP](MCP.md) | 1.2, 7.1 |
+
+Phases 1 and 2 come first because every later feature sends email, holds
+personal data or adds a permission, and they make those three things uniform.
+After phase 2, phases 3 to 7 can run in any order or in parallel except for the
+dependencies in the table. Items inside a phase are independent unless an item
+says otherwise.
+
+Sizes: **S** one PR, **M** one or two PRs, **L** two or three PRs, **XL** four
+or more PRs. Every PR is its own `feat/<name>` branch from `main`.
+
+---
+
+## 0. Rules for every item
+
+1. **Generic and opt-in.** Any organisation can use it; an organisation that
+   never turns it on sees no change. No organisation-specific code or wording.
+2. **Free events only.** None of these features takes money. The sponsor portal
+   tracks deliverables and leads, never payments or invoices.
+3. **Mutations in `lib/core/`**, thin Server Actions, route handlers and mobile
+   routes on top. Zod at every boundary, imported from `@/lib/zod`.
+4. **Migrations are additive.** New enum values go in the rollback notes of
+   `docs/PRODUCTION_RELEASE.md`. Name migrations so they sort after the latest
+   one in `prisma/migrations/`. Check the lock each statement takes.
+5. **New email kinds** get a category (item 1.2), go in `BULK_OUTBOX_KINDS` when
+   an organiser sends them to an audience, and go in a new
+   `OUTBOX_KINDS_ADDED_AFTER_1_1` list (create it once, in the first phase-1 PR).
+   Each organisation email gets a catalogue kind and a Standard preset in
+   `lib/emailTemplates/*`.
+6. **No new automatic bulk sends.** Mail to an audience is sent only when an
+   organiser presses a button. Mail that answers something the person just did
+   (a receipt, a confirmation, a link they asked for) may be automatic.
+7. **Bearer values** (portal links, feed links, wallet tokens, booth codes,
+   push tokens) are random, at least 128 bits, stored as SHA-256 digests where
+   the link only needs checking, never logged, audited, put in webhooks or
+   shown in errors.
+8. **Personal data contract.** Every new table that holds personal data
+   registers itself in the personal data registry (item 2.1): what goes in the
+   personal export, what account deletion does, what retention does. Until 2.1
+   ships, write the answers in the PR description.
+9. **Permissions** go through the catalogue (item 1.1). A new event grant is a
+   new `EventPermission` value with a rollback note and a row in
+   `docs/PERMISSIONS.md`.
+10. **Done means documented**: `docs/FEATURES.md`, the matching design-contract
+    doc where one exists, `/help` articles in `content/help/`, `docs/ROUTES.md`,
+    `docs/SECURITY.md` for new boundaries, `docs/DECISIONS.md` for deliberate
+    choices, `CHANGELOG.md`, the super-admin **Adoption** page
+    (`lib/featureAdoption.ts`), and the mobile OpenAPI and fixtures when the
+    mobile API changes.
+11. **Checks**: lint, `npx next typegen && npx tsc --noEmit`, unit, integration
+    on a disposable database, build, and the relevant production-mode e2e specs.
+    Public routes, tokens and permissions also need the cross-tenant and
+    wrong-role tests listed in `docs/TESTING.md`.
+
+---
+
+## Phase 1: Foundations
+
+### 1.1 Permission catalogue (custom roles, part A) · M
+
+**Built** on `feat/permission-catalogue`: `lib/permissionCatalogue.ts`,
+described in [Permissions](PERMISSIONS.md#organisation-permission-catalogue)
+and [Features](FEATURES.md#organisations-and-permissions); choices in
+[Decisions](DECISIONS.md). Later items add their permissions there.
+
+### 1.2 Unsubscribe and email preferences · L
+
+**Built** on `feat/email-preferences` and `feat/email-preferences-ui`: see
+[Features](FEATURES.md#unsubscribe-and-email-preferences), the design contract
+[Email preferences](EMAIL_PREFERENCES.md) (categories, `EmailPreference`, the
+token, the headers, enforcement, the preferences page, Account → Email
+preferences and what organisers see) and [Decisions](DECISIONS.md)
+(2026-12-25). Later items categorise their email kinds in
+`lib/email/categories.ts` and reuse the email key.
+
+### 1.3 Bounce and complaint handling · L
+
+**Status: built, all three parts** (`feat/email-bounces`,
+`feat/email-bounce-mailbox`, `feat/email-provider-events`): see
+[Features](FEATURES.md) and the design contract
+[Bounce handling](EMAIL_BOUNCES.md). Part 1: send-time SMTP
+classification, `EmailSuppression`, the hard, soft and complaint rules,
+enforcement at delivery, `EventBroadcast.bouncedCount`, the super-admin Email
+page (lookup, removal, rates, alert thresholds) and the organiser's marker.
+Part 2: [the bounce mailbox](EMAIL_BOUNCES.md#the-bounce-mailbox). Part 3:
+the provider webhooks and the signed `X-Yuyu-Ref` message reference that
+matches a late report to its organisation and broadcast
+([Provider webhooks](EMAIL_BOUNCES.md#provider-webhooks)). All three record
+through `lib/core/emailSuppressions.ts` and count a message's hard bounce or
+complaint once across sources (`EmailFeedbackReceipt`).
+
+**Problem.** Mail to dead addresses keeps being sent, which harms the
+instance's sender reputation, and spam complaints are invisible.
+
+**Sources** (each optional, configured by the super-admin):
+1. **SMTP rejections at send time.** A permanent, recipient-specific 5xx
+   (for example `550 5.1.1`) creates a hard-bounce suppression. Already visible
+   to the worker; only the classification is new.
+2. **Bounce mailbox (IMAP).** Most self-hosters, including the current
+   production instance on Gmail SMTP, get bounces as DSN emails, not webhooks.
+   The envelope sender becomes `bounces+<outboxId>.<hmac>@<bounce domain>`
+   (VERP; needs a catch-all or plus-addressing mailbox). The scheduler polls the
+   mailbox, parses DSNs (RFC 3464) and complaint reports (ARF, RFC 5965), and
+   matches them to the outbox row. Credentials are write-only and encrypted
+   like SMTP.
+3. **Provider webhooks** at `POST /api/email-events/:provider` for SES (SNS
+   signature check), Postmark, SendGrid, Mailgun and Brevo, each verifying its
+   signature; unknown providers are a 404.
+
+**Data.** `EmailSuppression`: `emailKey` (same HMAC as 1.2), `reason`
+(`HARD_BOUNCE`, `SOFT_BOUNCE`, `COMPLAINT`, `MANUAL`), `organisationId` for
+complaints, `expiresAt` for soft bounces, `source`, `createdAt`.
+`EventBroadcast.bouncedCount`; a late bounce moves one from delivered to bounced.
+
+**Rules.**
+- Hard bounce: no more non-essential mail to that address on the instance.
+  Essential mail the person asked for (password reset, sign-in link) is still
+  attempted, because they may have fixed their mailbox.
+- Three soft bounces in 7 days: suppressed for 7 days.
+- Complaint: opted out of all non-essential mail from that organisation, and
+  counted against the organisation.
+- Super-admin **Email** page: look up an address (typed in, never listed),
+  remove a suppression, bounce and complaint rates per organisation, and an
+  operational alert when the complaint rate passes 0.3% or the bounce rate
+  passes 5% in a day.
+- Organisers see an "Email bouncing" marker on the guest and fix the address
+  with the existing edit. They never see bounce message bodies.
+
+**Branch** `feat/email-bounces` (classification, table, SMTP source),
+`feat/email-bounce-mailbox`, `feat/email-provider-events`.
+
+---
+
+## Phase 2: Privacy lifecycle
+
+### 2.1 Personal data registry · M
+
+**Shipped** (`feat/personal-data-registry`): see
+[Personal data registry](PERSONAL_DATA.md) and [Features](FEATURES.md).
+Every later item adds its models to `lib/personalData/registry.ts`; 2.2 and
+2.3 call `anonymiseRegistrations`, `anonymiseBookings` and `deleteForUser`
+from `lib/personalData/run.ts`, and 2.3 adds its retention scope next to
+`eventGroup`.
+
+### 2.3 Retention policies · M
+
+**Shipped** (`feat/retention-policies`): see
+[Retention policies](RETENTION.md) and [Features](FEATURES.md). Off by
+default (open question 10, recommended option accepted). Owners choose a
+period for guests' personal details, with registration answers and feedback
+free text optionally sooner; one event can go sooner; the super-admin can cap
+every organisation and limit the audit log. A daily job emails owners 14 days
+before any removal and anonymises through the registry's `policy` handlers in
+batches, including event groups and series dates.
+
+---
+
+## Phase 3: Reach
+
+### 3.1 Event structured data · S
+
+**Built** on `feat/event-structured-data`: see
+[Features](FEATURES.md#structured-data-for-search-engines) and
+[Decisions](DECISIONS.md) (2026-12-25).
+
+### 3.2 Calendar feeds and "Add to calendar" · M
+
+**Built** in `feat/calendar-feeds` (see [Features](FEATURES.md#calendar-feeds) and [Decisions](DECISIONS.md)). The personal feed lists confirmed registrations; 4.1 adds starred sessions (hook: `loadPersonalFeed` in `lib/calendarFeeds.ts`, reusing `calendarUid("session", id)`).
+
+- **Add to calendar** on the event page, ticket and confirmation: Google and
+  Outlook links and an `.ics` download (reusing `lib/calendarInvite.ts`).
+- **Organisation feed** `/:orgSlug/calendar.ics` (also offered as `webcal://`):
+  published, publicly listed events and series dates, one month back to twelve
+  ahead, with `ETag` and cache headers.
+- **Programme feed** `/:orgSlug/:eventSlug/schedule.ics` with published sessions.
+- **Personal feed**: Account → Registrations → **Subscribe in your calendar**,
+  `/cal/:token.ics` with confirmed registrations (and starred sessions after
+  4.1). The token is random, stored as a digest, rotatable and revocable. It
+  links to event pages, **never ticket links**.
+- Stable `UID`s. Add `Event.calendarSequence`, incremented when the time,
+  place or status changes, so calendar apps update.
+
+**Branch** `feat/calendar-feeds`.
+
+### 3.3 Follow an organisation · M
+
+**Built** on `feat/org-followers`: see [Followers](FOLLOWERS.md),
+[Features](FEATURES.md#following-organisations) and
+[Decisions](DECISIONS.md) (2026-12-25). The plan below is kept for reference.
+
+**Data.** `OrganisationFollower`: `organisationId`, `userId` (nullable),
+normalised `email`, `confirmedAt`, `source` (org page, event page,
+confirmation), `createdAt`; unique on `(organisationId, email)`.
+
+**Following.** A **Follow** button on the organisation page and event page and
+a tick box on the registration confirmation ("Hear about future events from
+*organisation*"). Signed-in, verified users follow at once. Everyone else gets a
+confirmation email first (double opt-in), so nobody can sign up someone else.
+
+**Telling followers.** When a public, listed event goes Live, the publish
+dialog offers **Email *N* followers about this event**. It is the organiser's
+choice, at most once per event, and also available later from the Emails tab.
+Kind `follower-new-event`, category `org_announcements`, in
+`BULK_OUTBOX_KINDS`. Invite-only, approval-only unlisted and hidden events never
+notify.
+
+**Organisers** see the follower count and growth (organisation analytics), not
+the list of addresses (see open question 2).
+
+**Elsewhere.** Mobile API follow and unfollow; followers in the personal export
+and account deletion; Account → Organisations lists who you follow.
+
+**Branch** `feat/org-followers`.
+
+### 3.4 Speaker and sponsor share kits · M
+
+**Built** in `feat/share-kits` (see [Features](FEATURES.md#share-kits) and [Decisions](DECISIONS.md)). Emailing a sponsor's kit to its contacts shipped with 6.2 part 1 (`feat/sponsor-portal`); emailing a speaker's kit shipped with 4.5 (`feat/speaker-portal`).
+
+- Images made with the existing `lib/og` renderer in three sizes: square
+  1080×1080, story 1080×1920, and 1200×627. Speaker: photo, name, session
+  title, event, date ("I'm speaking at …"). Sponsor: logo ("Proud partner of
+  …"). Attendee: event card ("I'm going to …"), never with the QR or, unless
+  they choose, their name.
+- Ready-to-copy post text and a tracked link:
+  `utm_source=speaker&utm_medium=social&utm_campaign=sp-<speakerId>` (sponsors
+  `sn-<sponsorId>`), counted by the existing page-visit sources.
+- Routes `/api/share-kit/{speaker|sponsor}/:id?format=` serve only published
+  speakers and sponsors of published events, otherwise the shared 404.
+- The speaker and sponsor rows in **Event page** get **Share kit** (download,
+  copy link, email it to them once their email exists from 4.5 or 6.2).
+- Analytics: **Sign-ups by speaker and sponsor links**.
+- Organisers can turn kits off and choose a background.
+
+**Branch** `feat/share-kits`.
+
+---
+
+## Phase 4: Programme
+
+### 4.1 Personal agenda · M
+
+**Built** in `feat/personal-agenda` (see [Features](FEATURES.md#personal-agenda) and [Decisions](DECISIONS.md)): stars on the programme and session pages (off by default; organisers turn them on per event), browser stars offered back after registering, **My agenda** on the ticket page and in Account → Registrations with live-delay clash warnings, starred sessions in the personal calendar feed, **N starred** in the schedule editor, and the mobile API read and change (contract 1.8.0). Push for changes to starred sessions shipped with 5.4 ([Push notifications](PUSH_NOTIFICATIONS.md)).
+
+### 4.3 "Now and next" screen · S
+
+**Shipped** on `feat/now-next-screen`: see [Features](FEATURES.md#now-and-next-screen)
+and [Decisions](DECISIONS.md) (2026-12-25).
+
+### 4.5 Speaker portal · L
+
+**Built** in `feat/speaker-portal` (see [Speaker portal](SPEAKER_PORTAL.md), [Features](FEATURES.md#speaker-portal) and [Decisions](DECISIONS.md)), with open question 5 answered: confirmed speakers get a ticket outside capacity, like crew. Slides are sent in 4 MB parts to stay under the request size limits.
+
+- `EventSpeaker.email` (nullable, private, never public) and a portal token
+  (digest).
+- **Invite to portal** (organiser, by hand) emails `/speaker/:token`. Signed-in
+  speakers whose verified email matches also see **Account → Speaking**.
+- Speakers edit name, headline, bio (sanitised), photo (normal image pipeline)
+  and links. The organiser chooses whether edits go live at once or wait for
+  review (pending changes in `EventSpeakerRevision`).
+- Per session: confirm, see room and time, upload slides. Slides are PDFs up to
+  25 MB in private storage, served as downloads with a sandbox CSP, and become
+  session resources.
+- Organiser-defined private questions (travel, AV needs, dietary).
+- The speaker's share kit (3.4).
+- Organisers see each speaker's progress: invited, opened, profile complete,
+  slides uploaded, confirmed.
+- Speaker tickets: see open question 5.
+
+**Branch** `feat/speaker-portal`.
+
+---
+
+## Phase 5: Venue day
+
+### 5.1 On-the-spot registration · M
+
+**Built** on `feat/standalone-walk-ins`: see
+[Features](FEATURES.md#on-the-spot-registration) and
+[Decisions](DECISIONS.md) (2026-12-25). Overrides at the desk stay with
+registration managers, as the owner decided for group walk-ins.
+
+Walk-ins existed only inside event groups. This brings them to standalone
+events, reusing `lib/walkInRules.ts` and `lib/core/walkInEntry.ts`.
+- `entryMode` and `walkInPlaces` allowed on standalone individual events.
+- **Add walk-in** at the desk: name, optional email, and the questions the
+  organiser marked **Ask at the door**. Under the `Event` row lock with the
+  capacity check; override with the `CHECK_IN` grant, audited. The person is
+  confirmed, checked in and, with an email, sent their ticket.
+- **Door registration QR**: the organiser shows a QR whose link
+  (`/:orgSlug/:eventSlug/door?k=…`) works only from a set time before the start
+  to the end. Guests register on their phone even after online registration
+  closed (places permitting) and show the ticket at the desk.
+- The station's existing `stationCanAdmitWalkIns` switch applies.
+- Not in v1: team events, children, offline walk-ins. Mobile API: an add
+  walk-in endpoint.
+
+**Branch** `feat/standalone-walk-ins`.
+
+---
+
+## Phase 6: People
+
+### 6.1 Volunteer shifts · L
+
+**Built** on `feat/volunteer-shifts`: see [Volunteer shifts](VOLUNTEER_SHIFTS.md)
+and [Features](FEATURES.md#volunteer-shifts); choices in
+[Decisions](DECISIONS.md) (2026-12-25). Volunteer certificates with an
+`{{hours}}` merge tag remain for later. The original plan:
+
+Builds on crew (`docs/CREW.md`).
+- **Data.** `CrewShift`: title, role, place, start, end, people needed,
+  description. `CrewShiftAssignment`: shift, crew member, status (assigned,
+  signed up, cancelled), check-in and check-out times, hours override.
+- **Organisers**: a shift board by day and role, coverage ("needs 6, has 4"),
+  clash warnings, meals per day from shifts, hours report and CSV.
+- **Crew**: **My shifts** on their crew ticket, and signing up for open shifts
+  when the organiser allows it.
+- **Shift check-in**: scanning a crew ticket in shift mode at the desk marks
+  their current shift.
+- Emails: **Send shift schedule** to crew (by hand); a shift-change notice when
+  an organiser edits an assigned shift (with a "notify" tick box).
+- New event grant `MANAGE_VOLUNTEERS` for volunteer coordinators.
+- Later: volunteer certificates with an `{{hours}}` merge tag.
+
+**Branch** `feat/volunteer-shifts`.
+
+### 6.3 Custom roles and per-action permissions (part B) · L
+
+**Built** on `feat/custom-roles`: `OrganisationRole`, `CollaboratorPreset`,
+`lib/core/organisationRoles.ts` and **Settings → Roles**, described in
+[Permissions](PERMISSIONS.md#custom-roles) and
+[Features](FEATURES.md#organisations-and-permissions); choices in
+[Decisions](DECISIONS.md).
+
+---
+
+## Phase 7: Integrations
+
+### 7.2 Google Sheets and Notion sync · XL
+
+**Framework shipped** (`feat/integrations-framework`): see
+[Integrations](INTEGRATIONS.md) and [Features](FEATURES.md). Settings →
+Integrations, the four tables, encrypted credentials, dirty marking, the
+worker with turn-taking and quotas, Resync, disconnect and the audit and
+outside-retention warnings are in place. **Notion shipped**
+(`feat/sync-notion`): see [Integrations](INTEGRATIONS.md#notion). The Google
+Sheets adapter plugs into `lib/integrations/adapters.ts` through the
+interface in `lib/integrations/adapter.ts` and saves connections with
+`saveIntegrationConnection`. The bullets below remain the plan for that PR.
+
+**Google Sheets shipped** (`feat/sync-google-sheets`): see
+[Integrations](INTEGRATIONS.md#google-sheets). An instance switch (off by
+default), OAuth with PKCE for `drive.file` only through the instance Google
+client, one new spreadsheet per sync with a hidden key column, literal values
+through `spreadsheets.batchUpdate`, token refresh, and revocation on
+Disconnect. Picking an existing spreadsheet is not included.
+
+- Settings → **Integrations** (owners and admins).
+- `IntegrationConnection`: organisation, provider, account label, encrypted
+  tokens, scopes, who connected it, status.
+- **Google**: OAuth with the `drive.file` scope only (files Yuyu creates or the
+  owner picks), using the instance Google client with the Sheets API enabled.
+- **Notion**: OAuth with an instance Notion app, or an internal integration
+  token pasted by the owner.
+- `IntegrationSync` per event: target (sheet, or Notion database), chosen
+  columns (name, email, status, checked in, team, each answer, …), last sync,
+  status, last error. `IntegrationSyncRow` maps each registration to its row or
+  Notion page.
+- Registration and check-in changes mark a sync dirty. A scheduler worker
+  pushes batches every minute (turn-taking by organisation) within Google's and
+  Notion's quotas; **Resync** rewrites everything. A removed registration
+  deletes its row or archives its page.
+- This sends personal data to another service: owners and admins only, columns
+  chosen explicitly, audited with the column names, and the screen says that
+  data in the sheet is outside Yuyu's retention and deletion. Disconnecting
+  revokes the token.
+
+**PRs.** `feat/integrations-framework`, `feat/sync-google-sheets`,
+`feat/sync-notion`.
+
+---
+
+## Phase 8: AI assistants
+
+Added by the owner on 2026-12-25.
+
+**Shipped:** 8.1, the agent reference for email templates
+([Agent references](agents/README.md), [Features](FEATURES.md)), and 8.2
+parts A, B and C: the MCP server with read tools, the tools that change data
+(in separate "changes data" groups, with idempotency keys, audit as the API
+client, `apiWrite` limits and `destructiveHint` annotations; email template
+drafts a person reviews and saves in the editor) and OAuth for hosted
+assistants ([MCP](MCP.md), [Features](FEATURES.md)). Tools that change data
+run for an API client credential only: OAuth grants never include a write
+scope until each one has a row in `lib/mcp/oauth/scopes.ts` naming the
+permission it needs and the write runs as the member.
+
+---
+
+## Open questions for the owner
+
+Answer these before starting the phase named. Each answer goes into
+`docs/DECISIONS.md`. The recommendation is the first option.
+
+1. **Follower emails (3.3)**: the organiser chooses at publish (recommended),
+   or they go automatically when an event goes Live?
+2. **Follower list (3.3)**: organisers see the count only (recommended), or can
+   download follower addresses?
+3. **Past registrations on account deletion (2.2)**: anonymise (recommended),
+   or delete?
+4. **Deletion grace period (2.2)**: 7 days (recommended), or immediate?
+5. **Speaker tickets (4.5)**: confirmed speakers get a ticket outside capacity
+   like crew (recommended), or register like everyone else? *Answered:
+   outside capacity like crew (recommended option accepted by the owner,
+   2026-12-25).*
+6. **Sponsor leads (6.2)**: attendee-initiated only (recommended), or also a
+   separate opt-in "lead QR" on badges that sponsor staff scan? *Answered:
+   attendee-initiated only (recommended option accepted by the owner,
+   2026-12-25).*
+7. **Push for guests without accounts (5.4)**: allowed from the ticket page
+   (recommended), or signed-in users only? *Answered: allowed from the ticket
+   page (recommended option accepted by the owner, 2026-12-25); 5.4 has
+   shipped ([Push notifications](PUSH_NOTIFICATIONS.md)).*
+8. **Ticket links in the machine API (7.1)**: never (recommended), or behind a
+   separate `tickets:issue` scope for integrators who send their own tickets?
+   *Answered: never (owner decision, 2026-12-25; [Decisions](DECISIONS.md)).*
+9. **Bounce source for production (1.3)**: the current instance sends through
+   Gmail SMTP, so the bounce mailbox is the path that works today. Is a
+   catch-all or plus-addressed mailbox available, or will production move to a
+   provider with webhooks?
+10. **Retention default (2.3)**: off until an owner turns it on (recommended),
+    or 24 months by default for new organisations? *Answered: off
+    (recommended option accepted by the owner, 2026-12-25).*
+11. **Judge scores after account deletion (2.2 follow-up)**: keep a deleted
+    judge's scores and reviews, shown as "Removed account" (needs a nullable
+    judge column and changes to the judging record and progress queries), or
+    keep deleting them with the account as today? Item 2.2 itself has shipped
+    ([Account deletion](ACCOUNT_DELETION.md)); this is the only part left, and
+    it waits for the owner's sign-off ([Decisions](DECISIONS.md), 2026-12-25).

@@ -9,7 +9,7 @@ import {
 
 describe("account tabs", () => {
   it("lists the account tabs in order", () => {
-    expect(ACCOUNT_TABS.map((tab) => tab.href)).toEqual(["/account", "/account/registrations", "/account/organisations", "/account/security"]);
+    expect(ACCOUNT_TABS.map((tab) => tab.href)).toEqual(["/account", "/account/registrations", "/account/organisations", "/account/email-preferences", "/account/notifications", "/account/connected-apps", "/account/security"]);
   });
 
   it("matches the root tab exactly", () => {
@@ -26,7 +26,7 @@ describe("account tabs", () => {
   });
 
   it("keeps exactly one tab active per account path", () => {
-    for (const path of ["/account", "/account/security", "/account/security/x"]) {
+    for (const path of ["/account", "/account/security", "/account/security/x", "/account/email-preferences"]) {
       expect(ACCOUNT_TABS.filter((tab) => isAccountTabActive(path, tab.href))).toHaveLength(1);
     }
   });

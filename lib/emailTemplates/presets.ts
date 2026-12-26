@@ -43,6 +43,7 @@ ${HEAD}
     </div>
     <div style="background-color: #f4f4f2; padding: 16px; text-align: center; font-size: 12px; color: #79747e; border-top: 1px solid #e0e0e0;">
       {{platformFooter}}
+      {{#if unsubscribeUrl}}<br><a href="{{unsubscribeUrl}}" style="color: #79747e; text-decoration: underline;">Unsubscribe or change your email preferences</a>{{/if}}
     </div>
   </div>
 </body>
@@ -66,6 +67,7 @@ ${HEAD}
     </div>
     <div style="padding: 18px 32px; font-size: 12px; line-height: 1.6; color: #79747e; border-top: 1px solid #ecebe8;">
       Sent by <a href="{{organisationUrl}}" style="color: #79747e;">{{organisation}}</a> through {{platformName}}.
+      {{#if unsubscribeUrl}}<br><a href="{{unsubscribeUrl}}" style="color: #79747e; text-decoration: underline;">Unsubscribe or change your email preferences</a>{{/if}}
     </div>
   </div>
 </body>
@@ -89,6 +91,7 @@ ${HEAD}
     </div>
     <div style="margin-top: 32px; padding-top: 16px; border-top: 1px solid #e7e6e2; font-size: 12px; line-height: 1.6; color: #8a8990;">
       {{organisation}} · sent through {{platformName}}
+      {{#if unsubscribeUrl}}<br><a href="{{unsubscribeUrl}}" style="color: #8a8990; text-decoration: underline;">Unsubscribe or change your email preferences</a>{{/if}}
     </div>
   </div>
 </body>
@@ -112,6 +115,7 @@ ${HEAD}
     <div style="text-align: center; padding: 20px 12px; font-size: 12px; line-height: 1.6; color: #7c7f8a;">
       <a href="{{organisationUrl}}" style="color: #7c7f8a;">{{organisation}}</a><br>
       {{platformFooter}}
+      {{#if unsubscribeUrl}}<br><a href="{{unsubscribeUrl}}" style="color: #7c7f8a; text-decoration: underline;">Unsubscribe or change your email preferences</a>{{/if}}
     </div>
   </div>
 </body>
@@ -136,6 +140,7 @@ ${HEAD}
     <p style="margin: 28px 0 0; font-family: ${SERIF}; font-size: 16px; font-style: italic; color: #5c564c;">— {{organisation}}</p>
     <div style="margin-top: 28px; padding-top: 16px; border-top: 1px solid #e9e1d3; font-size: 12px; line-height: 1.6; color: #8b8273; text-align: center;">
       Sent through {{platformName}}
+      {{#if unsubscribeUrl}}<br><a href="{{unsubscribeUrl}}" style="color: #8b8273; text-decoration: underline;">Unsubscribe or change your email preferences</a>{{/if}}
     </div>
   </div>
 </body>
@@ -166,6 +171,7 @@ ${HEAD}
           <tr>
             <td style="padding: 16px 28px; background-color: #fafafa; border-top: 1px solid #eeeeee; font-family: ${SANS}; font-size: 12px; line-height: 1.6; color: #888888;">
               {{organisation}} · {{platformFooter}}
+              {{#if unsubscribeUrl}}<br><a href="{{unsubscribeUrl}}" style="color: #888888; text-decoration: underline;">Unsubscribe or change your email preferences</a>{{/if}}
             </td>
           </tr>
         </table>
@@ -215,6 +221,7 @@ export const CONTENT_PRESETS: KindPresets = {
         `{{#if calendarUrl}}<div style="text-align: center; margin: 24px 0;">${solid("calendarUrl", "Add to Google Calendar")}<p style="font-size: 12px; color: #79747e; margin: 12px 0 0;">An .ics calendar invite is also attached for other calendar apps.</p></div>{{/if}}`,
         `<div style="text-align: center; margin: 32px 0 8px;">${solid("ticketUrl", "View Your Ticket &amp; QR Code")}</div>`,
         `<p style="font-size: 14px; text-align: center; color: #79747e; margin: 0 0 24px; overflow-wrap: anywhere;">Or copy and paste this link:<br><a href="{{ticketUrl}}" style="color: #18181B;">{{ticketUrl}}</a></p>`,
+        "{{walletButtons}}",
         children,
       ),
     },
@@ -233,6 +240,7 @@ export const CONTENT_PRESETS: KindPresets = {
 </table>`,
         p("Bring your ticket on your phone: we'll scan the QR code at the door."),
         button("ticketUrl", "Open my ticket"),
+        "{{walletButtons}}",
         calendar,
         children,
         signoff,
@@ -247,6 +255,7 @@ export const CONTENT_PRESETS: KindPresets = {
         p(`{{greeting}} you're confirmed for <strong>{{event}}</strong>{{#if startsAt}} on {{startsAt}}{{/if}}.`),
         button("ticketUrl", "View ticket"),
         linkLine("ticketUrl"),
+        "{{walletButtons}}",
         children,
       ),
     },
@@ -364,6 +373,7 @@ export const CONTENT_PRESETS: KindPresets = {
         `{{#if calendarUrl}}<div style="text-align: center; margin: 24px 0;">${solid("calendarUrl", "Add to Google Calendar")}</div>{{/if}}`,
         `<div style="text-align: center; margin: 32px 0 8px;">${solid("ticketUrl", "View Your Ticket &amp; QR Code")}</div>`,
         `<p style="font-size: 14px; text-align: center; color: #79747e; overflow-wrap: anywhere;">Or copy and paste this link:<br><a href="{{ticketUrl}}" style="color: #18181B;">{{ticketUrl}}</a></p>`,
+        "{{walletButtons}}",
       ),
     },
     {
@@ -377,6 +387,7 @@ export const CONTENT_PRESETS: KindPresets = {
         p("Thanks for helping make <strong>{{event}}</strong> happen. Here's your crew ticket: show it at check-in and you're in."),
         "{{eventDetails}}",
         button("ticketUrl", "Open my crew ticket"),
+        "{{walletButtons}}",
         calendar,
         p("Thank you,<br>{{organisation}}"),
       ),
@@ -386,7 +397,7 @@ export const CONTENT_PRESETS: KindPresets = {
       name: "Short",
       description: "The ticket, nothing else.",
       subject: "Crew ticket: {{event}}",
-      html: lines(p("{{greeting}} you're on the crew for <strong>{{event}}</strong>."), button("ticketUrl", "Crew ticket"), linkLine("ticketUrl")),
+      html: lines(p("{{greeting}} you're on the crew for <strong>{{event}}</strong>."), button("ticketUrl", "Crew ticket"), linkLine("ticketUrl"), "{{walletButtons}}"),
     },
   ],
   "registration-sign-in": [
@@ -646,6 +657,138 @@ export const CONTENT_PRESETS: KindPresets = {
       html: p("{{greeting}} we received <strong>{{projectTitle}}</strong> for {{event}}. You can edit it until submissions close."),
     },
   ],
+  "proposal-received": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's receipt wording with the proposal link.",
+      subject: "Proposal received · {{event}}",
+      html: lines(
+        h2("Your proposal is in"),
+        p("{{greeting}}<br><br>We received <strong>{{proposalTitle}}</strong>{{#if formatName}} ({{formatName}}){{/if}} for <strong>{{event}}</strong>. The organisers will let you know their decision."),
+        p("{{#if privateLink}}You can edit or withdraw it while the call is open. Keep this link to yourself: anyone with it can change your proposal.{{else}}You can edit or withdraw it on the call page while the call is open.{{/if}}"),
+        button("manageUrl", "View your proposal"),
+        small("{{manageUrl}}"),
+      ),
+    },
+    {
+      id: "friendly",
+      name: "Friendly",
+      description: "Thanks the speaker for proposing.",
+      subject: "Thanks for your proposal to {{event}}",
+      html: lines(
+        p(`{{#if name}}Hi {{name}},{{else}}Hi there,{{/if}}`),
+        p("Thank you for proposing <strong>{{proposalTitle}}</strong> for <strong>{{event}}</strong>! We'll read every proposal and get back to you once we've decided."),
+        button("manageUrl", "See or edit my proposal"),
+        small("{{#if privateLink}}This link is just for you: anyone with it can change your proposal.{{/if}}"),
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "A one-line receipt.",
+      subject: "Proposal received: {{event}}",
+      html: lines(p("{{greeting}} we received {{proposalTitle}} for {{event}}."), button("manageUrl", "View proposal")),
+    },
+  ],
+  "proposal-accepted": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's acceptance wording with the confirm link.",
+      subject: "Your proposal was accepted · {{event}}",
+      html: lines(
+        h2("Your proposal was accepted"),
+        p("{{greeting}}<br><br>Good news: the organisers of <strong>{{event}}</strong> accepted <strong>{{proposalTitle}}</strong>{{#if formatName}} ({{formatName}}){{/if}}."),
+        p("Please let them know whether you can speak. {{#if privateLink}}Keep this link to yourself: anyone with it can answer for you.{{else}}Sign in with this email address to answer on the call page.{{/if}}"),
+        button("respondUrl", "Confirm or decline"),
+        small("{{respondUrl}}"),
+      ),
+    },
+    {
+      id: "friendly",
+      name: "Friendly",
+      description: "Celebrates the acceptance.",
+      subject: "🎉 You're speaking at {{event}}!",
+      html: lines(
+        p(`{{#if name}}Hi {{name}},{{else}}Hi there,{{/if}}`),
+        p("We loved <strong>{{proposalTitle}}</strong> and would be delighted to have you speak at <strong>{{event}}</strong>. Can you make it? Let us know with the button below."),
+        button("respondUrl", "Yes, I can (or no, sorry)"),
+        small("{{#if privateLink}}This link is just for you: anyone with it can answer for you.{{/if}}"),
+        p("Thank you,<br>{{organisation}}"),
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "A one-line acceptance.",
+      subject: "Accepted: {{proposalTitle}}",
+      html: lines(p("{{greeting}} {{proposalTitle}} was accepted for {{event}}. Please confirm."), button("respondUrl", "Confirm or decline")),
+    },
+  ],
+  "proposal-waitlisted": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's waiting list wording.",
+      subject: "Your proposal is on the waiting list · {{event}}",
+      html: lines(
+        h2("You're on the waiting list"),
+        p("{{greeting}}<br><br>Thank you for proposing <strong>{{proposalTitle}}</strong>{{#if formatName}} ({{formatName}}){{/if}} for <strong>{{event}}</strong>. The organisers have put it on their waiting list and will email you if a place opens up."),
+        button("eventUrl", "See the event"),
+      ),
+    },
+    {
+      id: "friendly",
+      name: "Friendly",
+      description: "Warm, with hope for a place.",
+      subject: "You're on our waiting list for {{event}}",
+      html: lines(
+        p(`{{#if name}}Hi {{name}},{{else}}Hi there,{{/if}}`),
+        p("Thank you for <strong>{{proposalTitle}}</strong>! We had more great proposals than slots, so it's on our waiting list for now. We'll be in touch straight away if a place opens up."),
+        p("Thank you,<br>{{organisation}}"),
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "A one-line notice.",
+      subject: "Waiting list: {{proposalTitle}}",
+      html: p("{{greeting}} {{proposalTitle}} is on the waiting list for {{event}}. We'll email you if a place opens up."),
+    },
+  ],
+  "proposal-rejected": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's wording for a proposal that wasn't selected.",
+      subject: "About your proposal · {{event}}",
+      html: lines(
+        h2("Thank you for your proposal"),
+        p("{{greeting}}<br><br>Thank you for proposing <strong>{{proposalTitle}}</strong>{{#if formatName}} ({{formatName}}){{/if}} for <strong>{{event}}</strong>. The organisers received more proposals than they have room for, and didn't select this one this time."),
+        button("eventUrl", "See the event"),
+      ),
+    },
+    {
+      id: "friendly",
+      name: "Friendly",
+      description: "Kind, with an invitation to come along.",
+      subject: "Thank you for proposing to {{event}}",
+      html: lines(
+        p(`{{#if name}}Hi {{name}},{{else}}Hi there,{{/if}}`),
+        p("Thank you for sending us <strong>{{proposalTitle}}</strong>. Choosing was hard, and we couldn't fit it into this programme. We hope you'll still join us at <strong>{{event}}</strong>, and propose again next time."),
+        button("eventUrl", "See the event"),
+        p("Thank you,<br>{{organisation}}"),
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "A one-line notice.",
+      subject: "Your proposal to {{event}}",
+      html: p("{{greeting}} thank you for proposing {{proposalTitle}} for {{event}}. It wasn't selected this time."),
+    },
+  ],
   "submission-link": [
     {
       id: STANDARD_PRESET_ID,
@@ -741,6 +884,243 @@ export const CONTENT_PRESETS: KindPresets = {
       description: "The link.",
       subject: "Certificate: {{event}}",
       html: lines(p("{{greeting}} your certificate for {{event}} is ready."), button("certificateUrl", "Get certificate")),
+    },
+  ],
+  "follower-confirm": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's confirmation wording.",
+      subject: "Confirm you want news from {{organisation}}",
+      html: lines(
+        h2("Confirm you want to follow {{organisation}}"),
+        p("Hello,<br><br>Someone asked to hear about future events from <strong>{{organisation}}</strong> at this email address. Confirm it was you and we'll email you when they announce a new event."),
+        button("confirmUrl", "Yes, follow"),
+        small("{{confirmUrl}}"),
+        small("The link works for 7 days. If it wasn't you, ignore this email: nothing happens unless you confirm."),
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "The link.",
+      subject: "Follow {{organisation}}?",
+      html: lines(p("Confirm you want to hear about new events from {{organisation}}."), button("confirmUrl", "Confirm"), small("Didn't ask? Ignore this email.")),
+    },
+  ],
+  "follower-new-event": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's announcement wording with the event details.",
+      subject: "New event from {{organisation}}: {{event}}",
+      html: lines(
+        h2("{{event}}"),
+        p("Hello,<br><br><strong>{{organisation}}</strong> has announced a new event."),
+        "{{eventDetails}}",
+        button("eventUrl", "See the event"),
+        small("{{eventUrl}}"),
+        small("You're getting this because you follow {{organisation}}."),
+      ),
+    },
+    {
+      id: "friendly",
+      name: "Friendly",
+      description: "A warmer invitation to come along.",
+      subject: "You're invited: {{event}}",
+      html: lines(
+        h2("Something new from {{organisation}} ✨"),
+        p("Hi there,"),
+        p("We've just announced <strong>{{event}}</strong>{{#if startsAt}}, starting {{startsAt}}{{/if}}{{#if location}} at {{location}}{{/if}}. We'd love to see you there."),
+        button("eventUrl", "Take a look"),
+        p("See you soon,<br>{{organisation}}"),
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "The event and the link.",
+      subject: "{{event}}",
+      html: lines(p("{{organisation}} announced <strong>{{event}}</strong>: {{startsAt}}."), button("eventUrl", "See the event")),
+    },
+  ],
+  "crew-shift-schedule": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's shift schedule wording.",
+      subject: "Your shifts for {{event}}",
+      html: lines(
+        h2("Your shifts"),
+        p("{{greeting}}<br><br>Here are your volunteer shifts for <strong>{{event}}</strong>. Your crew ticket shows them too, and stays up to date if anything changes."),
+        "{{shifts}}",
+        button("ticketUrl", "Open my crew ticket"),
+        small("{{ticketUrl}}"),
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "The list and the link.",
+      subject: "Shifts: {{event}}",
+      html: lines(p("{{greeting}} your shifts for {{event}}:"), "{{shifts}}", button("ticketUrl", "My crew ticket")),
+    },
+  ],
+  "crew-shift-change": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's shift change wording.",
+      subject: "Shift changed: {{shiftTitle}} · {{event}}",
+      html: lines(
+        h2("Your shift has changed"),
+        p("{{greeting}}<br><br>The organisers of <strong>{{event}}</strong> changed the {{changes}} of a shift you are on. This is the shift as it is now:"),
+        "{{shift}}",
+        button("ticketUrl", "Open my crew ticket"),
+        small("{{ticketUrl}}"),
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "The new details.",
+      subject: "Shift update: {{shiftTitle}}",
+      html: lines(p("{{greeting}} a shift you are on for {{event}} has changed:"), "{{shift}}", button("ticketUrl", "My crew ticket")),
+    },
+  ],
+  // Sponsor portal (docs/SPONSOR_PORTAL.md). The built-in senders are in lib/email/sponsorPortal.ts.
+  "sponsor-portal-invite": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's wording with the private portal link.",
+      subject: "Your sponsor portal for {{event}}",
+      html: lines(
+        h2("Your sponsor portal"),
+        p("{{greeting}}<br><br>The organisers of <strong>{{event}}</strong> invited you to the sponsor portal for <strong>{{sponsor}}</strong>. Use it to update your logo, description and website, and to send the items the organisers asked for."),
+        p("Keep this link to yourself: anyone with it can make changes for {{sponsor}}. It works until {{portalClosesOn}}, and a new invitation replaces it."),
+        button("portalUrl", "Open the sponsor portal"),
+        small("{{portalUrl}}"),
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "The link and a privacy reminder.",
+      subject: "Sponsor portal: {{event}}",
+      html: lines(
+        p("{{greeting}} here is your private link to the sponsor portal for {{sponsor}} at {{event}}."),
+        button("portalUrl", "Open the portal"),
+        small("Please don't forward it: anyone with the link can make changes for {{sponsor}}."),
+      ),
+    },
+  ],
+  "sponsor-share-kit": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's wording with the images, post and tracked link.",
+      subject: "Your share kit for {{event}}",
+      html: lines(
+        h2("Your share kit"),
+        p("{{greeting}}<br><br>Thank you for supporting <strong>{{event}}</strong>. Here is a ready-made image and post for {{sponsor}} to share."),
+        p("<strong>Suggested post</strong><br>{{postText}}"),
+        button("squareImageUrl", "Download the square image"),
+        p(`Other sizes: <a href="{{storyImageUrl}}" style="color: #18181B;">story</a> · <a href="{{landscapeImageUrl}}" style="color: #18181B;">landscape</a>`),
+        small(`Share this link so the organisers can see the sign-ups you bring: <a href="{{kitLink}}" style="color: #18181B;">{{kitLink}}</a>`),
+      ),
+    },
+  ],
+  "sponsor-staff-pass": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's staff pass wording with details and the ticket.",
+      subject: "Your staff pass for {{event}}",
+      html: lines(
+        h2("Your staff pass"),
+        p(`{{greeting}}<br><br><strong>{{sponsor}}</strong> named you as their staff for <strong>{{event}}</strong>. This is your staff pass — show it at check-in.`),
+        "{{eventDetails}}",
+        `{{#if calendarUrl}}<div style="text-align: center; margin: 24px 0;">${solid("calendarUrl", "Add to Google Calendar")}</div>{{/if}}`,
+        `<div style="text-align: center; margin: 32px 0 8px;">${solid("ticketUrl", "View Your Ticket &amp; QR Code")}</div>`,
+        `<p style="font-size: 14px; text-align: center; color: #79747e; overflow-wrap: anywhere;">Or copy and paste this link:<br><a href="{{ticketUrl}}" style="color: #18181B;">{{ticketUrl}}</a></p>`,
+        "{{walletButtons}}",
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "The pass, nothing else.",
+      subject: "Staff pass: {{event}}",
+      html: lines(p("{{greeting}} {{sponsor}} named you as their staff for <strong>{{event}}</strong>."), button("ticketUrl", "Staff pass"), linkLine("ticketUrl"), "{{walletButtons}}"),
+    },
+  ],
+  // Speaker portal (docs/SPEAKER_PORTAL.md). The built-in senders are in
+  // lib/email/speakerPortal.ts; the ticket's in lib/email/index.ts.
+  "speaker-portal-invite": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's wording with the private portal link.",
+      subject: "Your speaker portal for {{event}}",
+      html: lines(
+        h2("Your speaker portal"),
+        p("{{greeting}}<br><br>The organisers of <strong>{{event}}</strong> invited you to the speaker portal. Use it to update your profile, confirm your sessions, upload your slides and answer the organisers' questions."),
+        p("Keep this link to yourself: anyone with it can change your speaker profile. It works until {{portalClosesOn}}, and a new invitation replaces it."),
+        button("portalUrl", "Open the speaker portal"),
+        small("{{portalUrl}}"),
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "The link and a privacy reminder.",
+      subject: "Speaker portal: {{event}}",
+      html: lines(
+        p("{{greeting}} here is your private link to the speaker portal for {{event}}."),
+        button("portalUrl", "Open the portal"),
+        small("Please don't forward it: anyone with the link can change your speaker profile."),
+      ),
+    },
+  ],
+  "speaker-share-kit": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's wording with the images, post and tracked link.",
+      subject: "Your speaker share kit for {{event}}",
+      html: lines(
+        h2("Your share kit"),
+        p("{{greeting}}<br><br>Thank you for speaking at <strong>{{event}}</strong>. Here is a ready-made image and post to tell people about your session."),
+        p("<strong>Suggested post</strong><br>{{postText}}"),
+        button("squareImageUrl", "Download the square image"),
+        p(`Other sizes: <a href="{{storyImageUrl}}" style="color: #18181B;">story</a> · <a href="{{landscapeImageUrl}}" style="color: #18181B;">landscape</a>`),
+        small(`Share this link so the organisers can see the sign-ups you bring: <a href="{{kitLink}}" style="color: #18181B;">{{kitLink}}</a>`),
+      ),
+    },
+  ],
+  "speaker-ticket": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's speaker ticket wording with details and the ticket.",
+      subject: "Your speaker ticket for {{event}}",
+      html: lines(
+        h2("Your speaker ticket"),
+        p(`{{greeting}}<br><br>Thank you for speaking at <strong>{{event}}</strong>. This is your speaker ticket — show it at check-in.`),
+        "{{eventDetails}}",
+        `{{#if calendarUrl}}<div style="text-align: center; margin: 24px 0;">${solid("calendarUrl", "Add to Google Calendar")}</div>{{/if}}`,
+        `<div style="text-align: center; margin: 32px 0 8px;">${solid("ticketUrl", "View Your Ticket &amp; QR Code")}</div>`,
+        `<p style="font-size: 14px; text-align: center; color: #79747e; overflow-wrap: anywhere;">Or copy and paste this link:<br><a href="{{ticketUrl}}" style="color: #18181B;">{{ticketUrl}}</a></p>`,
+        "{{walletButtons}}",
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "The ticket, nothing else.",
+      subject: "Speaker ticket: {{event}}",
+      html: lines(p("{{greeting}} here is your speaker ticket for <strong>{{event}}</strong>."), button("ticketUrl", "Speaker ticket"), linkLine("ticketUrl"), "{{walletButtons}}"),
     },
   ],
 };

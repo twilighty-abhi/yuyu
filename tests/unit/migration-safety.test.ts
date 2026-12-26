@@ -196,6 +196,26 @@ describe("production migration safety contracts", () => {
     expect(sql).toContain('"OrganisationEmailTemplate_updatedByUserId_fkey" FOREIGN KEY ("updatedByUserId") REFERENCES "User"("id") ON DELETE SET NULL');
   });
 
+  it("adds custom roles as new tables and nullable member-only columns", () => {
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270204100000_custom_roles/migration.sql"), "utf8");
+    const code = sql.split("\n").filter((line) => !line.trim().startsWith("--")).join("\n");
+    expect(code).not.toMatch(/\b(DROP|RENAME|INSERT)\b/i);
+    expect(code).not.toMatch(/^\s*(UPDATE|DELETE)\s/im);
+    expect(code).not.toMatch(/CREATE TYPE|ALTER TYPE/);
+    // The only changes to existing tables: one nullable column each, and their constraints.
+    expect(code).toContain('ALTER TABLE "Membership" ADD COLUMN "customRoleId" TEXT;');
+    expect(code).toContain('ALTER TABLE "OrganisationInvite" ADD COLUMN "customRoleId" TEXT;');
+    expect(code).not.toMatch(/ALTER TABLE "(User|Organisation|Event|RSVP)"/);
+    expect(code).toContain(`ADD CONSTRAINT "Membership_custom_role_member_only" CHECK ("customRoleId" IS NULL OR "role" = 'MEMBER') NOT VALID;`);
+    expect(code).toContain('VALIDATE CONSTRAINT "Membership_custom_role_member_only";');
+    expect(code).toContain(`ADD CONSTRAINT "OrganisationInvite_custom_role_member_only" CHECK ("customRoleId" IS NULL OR "role" = 'MEMBER') NOT VALID;`);
+    expect(code).toContain('"Membership_customRoleId_fkey" FOREIGN KEY ("customRoleId") REFERENCES "OrganisationRole"("id") ON DELETE SET NULL');
+    expect(code).toContain('"OrganisationInvite_customRoleId_fkey" FOREIGN KEY ("customRoleId") REFERENCES "OrganisationRole"("id") ON DELETE SET NULL');
+    expect(code).toContain('"OrganisationRole_organisationId_fkey" FOREIGN KEY ("organisationId") REFERENCES "Organisation"("id") ON DELETE CASCADE');
+    expect(code).toContain('"CollaboratorPreset_organisationId_fkey" FOREIGN KEY ("organisationId") REFERENCES "Organisation"("id") ON DELETE CASCADE');
+    expect(code).toContain('CREATE UNIQUE INDEX "OrganisationRole_organisationId_active_name_key" ON "OrganisationRole"("organisationId", lower("name")) WHERE "archivedAt" IS NULL;');
+  });
+
   it("adds the large-event indexes with CREATE INDEX only", () => {
     const sql = readFileSync(resolve(root, "prisma/migrations/20261026000000_large_event_indexes/migration.sql"), "utf8");
     const statements = sql
@@ -247,10 +267,177 @@ describe("production migration safety contracts", () => {
 
   it("makes the production schema check require the event-group pass and walk-in objects", () => {
     const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
-    for (const name of ["Pass", "PassBooking", "PassAnswer", "RSVP.passId", "RSVP.isWalkIn", "EventGroup.accentColor", "RSVP_pass_attendee_key", "RSVP_crew_without_pass", "EventGroup_accent_color_hex", "RSVP_walk_in_needs_pass", "Event_walk_in_places_range", "Event_walk_in_places_mode", "RSVP_eventId_passId_key"]) {
+    for (const name of ["Pass", "PassBooking", "PassAnswer", "RSVP.passId", "RSVP.isWalkIn", "EventGroup.accentColor", "RSVP_pass_attendee_key", "RSVP_crew_without_pass", "EventGroup_accent_color_hex", "RSVP_walk_in_shape", "Event_walk_in_places_range", "Event_walk_in_places_mode", "RSVP_eventId_passId_key"]) {
       expect(script).toContain(`"${name}"`);
     }
     for (const column of ["entryMode", "walkInPlaces", "stationCanAdmitWalkIns", "stationCanOverrideCapacity"]) expect(script).toContain(`"${column}"`);
     expect(script).toContain(`row.conname === "RSVP_passId_fkey" && row.confdeltype === "a") ? [] : ["RSVP_passId_fkey:ON DELETE NO ACTION"]`);
+  });
+  it("adds shared badge designs as one new table that cascades with its event", () => {
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270201120000_event_badge_designs/migration.sql"), "utf8");
+    expect(sql).not.toMatch(/\bDROP\b/i);
+    expect(sql).not.toMatch(/ALTER TABLE "(?!EventBadgeDesign")/);
+    expect(sql).not.toMatch(/^\s*(UPDATE|DELETE FROM|INSERT INTO)\b/m);
+    expect(sql).not.toMatch(/\bCREATE TYPE\b/);
+    expect(sql).toContain('CREATE TABLE "EventBadgeDesign"');
+    expect(sql).toContain('CREATE UNIQUE INDEX "EventBadgeDesign_eventId_key" ON "EventBadgeDesign"("eventId")');
+    expect(sql).toContain(`"EventBadgeDesign_design_object" CHECK (jsonb_typeof("design") = 'object')`);
+    expect(sql).toContain('"EventBadgeDesign_design_size" CHECK (octet_length("design"::text) <= 32768)');
+    expect(sql).toContain('"EventBadgeDesign_version_positive" CHECK ("version" >= 1)');
+    expect(sql).toContain('FOREIGN KEY ("eventId") REFERENCES "Event"("id") ON DELETE CASCADE');
+    expect(sql).toContain('FOREIGN KEY ("updatedByUserId") REFERENCES "User"("id") ON DELETE SET NULL');
+    const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
+    for (const name of ["EventBadgeDesign", "EventBadgeDesign_design_object", "EventBadgeDesign_design_size", "EventBadgeDesign_version_positive", "EventBadgeDesign_eventId_key"]) expect(script).toContain(`"${name}"`);
+  });
+
+  it("adds bulk badge print runs as two new tables that cascade with their event and registrations", () => {
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270204120100_badge_print_runs/migration.sql"), "utf8");
+    expect(sql).not.toMatch(/\bDROP\b/i);
+    expect(sql).not.toMatch(/ALTER TABLE "(?!BadgePrint"|BadgePrintItem")/);
+    expect(sql).not.toMatch(/^\s*(UPDATE|DELETE FROM|INSERT INTO)\b/m);
+    expect(sql).not.toMatch(/\bCREATE TYPE\b/);
+    expect(sql).toContain('CREATE TABLE "BadgePrint"');
+    expect(sql).toContain('CREATE TABLE "BadgePrintItem"');
+    expect(sql).toContain('"BadgePrint_badge_count_range" CHECK ("badgeCount" BETWEEN 1 AND 5000)');
+    expect(sql).toContain(`"BadgePrint_known_layout" CHECK ("layout" IN ('single', 'a4', 'letter'))`);
+    expect(sql).toContain(`"BadgePrint_known_sort" CHECK ("sort" IN ('firstName', 'lastName', 'team', 'registration'))`);
+    expect(sql).toContain('"BadgePrintItem_position_range" CHECK ("position" BETWEEN 0 AND 4999)');
+    expect(sql).toContain('CREATE UNIQUE INDEX "BadgePrintItem_badgePrintId_rsvpId_key" ON "BadgePrintItem"("badgePrintId", "rsvpId")');
+    expect(sql).toContain('FOREIGN KEY ("eventId") REFERENCES "Event"("id") ON DELETE CASCADE');
+    expect(sql).toContain('FOREIGN KEY ("printedByUserId") REFERENCES "User"("id") ON DELETE SET NULL');
+    expect(sql).toContain('FOREIGN KEY ("badgePrintId") REFERENCES "BadgePrint"("id") ON DELETE CASCADE');
+    expect(sql).toContain('FOREIGN KEY ("rsvpId") REFERENCES "RSVP"("id") ON DELETE CASCADE');
+    // No ticket token is ever stored with a print run.
+    expect(sql.replace(/^--.*$/gm, "")).not.toMatch(/token/i);
+    const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
+    for (const name of ["BadgePrint", "BadgePrintItem", "BadgePrint_badge_count_range", "BadgePrint_known_layout", "BadgePrint_known_sort", "BadgePrintItem_position_range", "BadgePrintItem_badgePrintId_rsvpId_key"]) expect(script).toContain(`"${name}"`);
+  });
+
+  it("adds calendar feeds as one Event column, its trigger and one new table, nothing destructive", () => {
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270204120000_calendar_feeds/migration.sql"), "utf8");
+    expect(sql).not.toMatch(/\bDROP\b/i);
+    expect(sql).not.toMatch(/^\s*(UPDATE|DELETE FROM|INSERT INTO)\b/m);
+    expect(sql).not.toMatch(/\bCREATE TYPE\b/);
+    expect(sql).toContain('ALTER TABLE "Event" ADD COLUMN "calendarSequence" INTEGER NOT NULL DEFAULT 0;');
+    expect(sql).toContain('CREATE TABLE "PersonalCalendarFeed"');
+    expect(sql).toContain(`"PersonalCalendarFeed_token_hash_shape" CHECK ("tokenHash" ~ '^[0-9a-f]{64}$')`);
+    expect(sql).toContain('CREATE UNIQUE INDEX "PersonalCalendarFeed_tokenHash_key"');
+    expect(sql).toContain('FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE');
+    expect(sql).toContain('CREATE TRIGGER "Event_calendar_sequence"');
+    expect(sql).toContain("BEFORE UPDATE ON \"Event\"");
+    const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
+    for (const name of ["Event_calendar_sequence", "PersonalCalendarFeed", "PersonalCalendarFeed_token_hash_shape", "PersonalCalendarFeed_tokenHash_key"]) expect(script).toContain(`'${name}'`);
+  });
+  it("adds the personal agenda as one new table with cascading keys, nothing destructive", () => {
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270207160000_personal_agenda/migration.sql"), "utf8");
+    expect(sql).not.toMatch(/\bDROP\b/i);
+    expect(sql).not.toMatch(/^\s*(UPDATE|DELETE FROM|INSERT INTO|ALTER TYPE|CREATE TYPE)\b/m);
+    expect(sql).not.toMatch(/ALTER TABLE "(RSVP|EventSession)"/);
+    expect(sql).toContain('CREATE TABLE "AgendaItem"');
+    expect(sql).toContain('CONSTRAINT "AgendaItem_pkey" PRIMARY KEY ("rsvpId","sessionId")');
+    expect(sql).toContain('CREATE INDEX "AgendaItem_sessionId_idx" ON "AgendaItem"("sessionId");');
+    expect(sql).toContain('FOREIGN KEY ("rsvpId") REFERENCES "RSVP"("id") ON DELETE CASCADE');
+    expect(sql).toContain('FOREIGN KEY ("sessionId") REFERENCES "EventSession"("id") ON DELETE CASCADE');
+    const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
+    for (const name of ["AgendaItem", "AgendaItem_pkey", "AgendaItem_sessionId_idx"]) expect(script).toContain(`'${name}'`);
+  });
+  it("adds the personal agenda switch as one catalogue-only column, off by default", () => {
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270207160100_agenda_switch/migration.sql"), "utf8");
+    const statements = sql.split("\n").filter((line) => line.trim() && !line.trim().startsWith("--"));
+    expect(statements).toEqual(['ALTER TABLE "EventPage" ADD COLUMN "agendaEnabled" BOOLEAN NOT NULL DEFAULT false;']);
+    const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
+    expect(script).toContain('"EventPage.agendaEnabled"');
+  });
+
+  it("adds session check-in additively: catalogue-only columns, widened CHECKs without a scan, and the name index narrowed", () => {
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270208180000_session_check_in/migration.sql"), "utf8");
+    const code = sql.split("\n").filter((line) => !line.trim().startsWith("--")).join("\n");
+    expect(code).not.toMatch(/\b(CREATE|ALTER) TYPE\b/);
+    expect(code).not.toMatch(/DROP (TABLE|COLUMN)/i);
+    expect(code).not.toMatch(/^\s*(UPDATE|DELETE FROM|INSERT INTO)\b/m);
+    // The only DROPs: the two source CHECKs (re-added wider) and the name index (re-created narrower).
+    expect(code.match(/\bDROP\b/gi)).toHaveLength(3);
+    expect(code).toContain('ALTER TABLE "Event" ADD COLUMN     "sessionCheckIn" BOOLEAN NOT NULL DEFAULT false,');
+    expect(code).toContain('ADD COLUMN     "stationSessionCheckIn" BOOLEAN NOT NULL DEFAULT false;');
+    expect(code).toContain('ALTER TABLE "CheckInList" ADD COLUMN     "sessionId" TEXT,');
+    expect(code).toContain('ADD COLUMN     "stationEnabled" BOOLEAN NOT NULL DEFAULT false;');
+    expect(code).toContain(`CHECK ("source" IN ('online', 'mobile-scan', 'mobile-manual', 'venue-station')) NOT VALID;`);
+    expect(code.match(/'venue-station'/g)).toHaveLength(2);
+    expect(code).toContain('CHECK (NOT "stationEnabled" OR "sessionId" IS NULL) NOT VALID;');
+    // Not validated inside the migration's transaction: no scan under ACCESS EXCLUSIVE.
+    expect(code).not.toMatch(/VALIDATE CONSTRAINT/);
+    expect(code).toContain('CREATE UNIQUE INDEX "CheckInList_eventId_active_name_key" ON "CheckInList"("eventId", lower("name")) WHERE NOT "archived" AND "sessionId" IS NULL;');
+    expect(code).toContain('CREATE UNIQUE INDEX "CheckInList_sessionId_key" ON "CheckInList"("sessionId");');
+    expect(code).toContain('FOREIGN KEY ("sessionId") REFERENCES "EventSession"("id") ON DELETE CASCADE');
+    const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
+    for (const name of ["Event.sessionCheckIn", "Event.stationSessionCheckIn", "CheckInList.sessionId", "CheckInList.stationEnabled", "CheckInList_station_custom_only", "CheckInList_sessionId_fkey", "CheckInList_sessionId_key", "venue-station"]) expect(script).toContain(name);
+  });
+
+  it("adds on-the-spot registration additively, relaxing the walk-in CHECK without a scan", () => {
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270204150000_standalone_walk_ins/migration.sql"), "utf8");
+    expect(sql).not.toMatch(/\bCREATE TYPE\b/);
+    expect(sql).not.toMatch(/DROP (TABLE|COLUMN|INDEX)/i);
+    // The only DROP replaces the stricter walk-in rule with one it implies.
+    expect(sql.match(/\bDROP\b/gi)).toHaveLength(1);
+    expect(sql).toContain('ALTER TABLE "RSVP" DROP CONSTRAINT "RSVP_walk_in_needs_pass";');
+    expect(sql).toContain('ADD CONSTRAINT "RSVP_walk_in_shape"');
+    expect(sql).toContain('CHECK (NOT "isWalkIn" OR "passId" IS NOT NULL OR ("eventId" IS NOT NULL AND NOT "isCrew" AND "guardianRsvpId" IS NULL)) NOT VALID;');
+    expect(sql).toContain('CHECK (NOT "registeredAtDoor" OR ("isWalkIn" AND "passId" IS NULL)) NOT VALID;');
+    // Not validated inside the migration's transaction: no scan of "RSVP" under ACCESS EXCLUSIVE.
+    expect(sql).not.toMatch(/VALIDATE CONSTRAINT/);
+    expect(sql).toContain('ALTER TABLE "RSVP" ADD COLUMN     "registeredAtDoor" BOOLEAN NOT NULL DEFAULT false;');
+    // The only data change resets walk-in settings left behind by a group, on events outside one.
+    expect(sql.match(/^UPDATE\b/gm)).toHaveLength(1);
+    expect(sql).toMatch(/UPDATE "Event"[\s\S]*WHERE "eventGroupId" IS NULL/);
+    expect(sql).not.toMatch(/^\s*(DELETE FROM|INSERT INTO)\b/m);
+    expect(sql).toContain('CREATE TABLE "EventDoorRegistration"');
+    expect(sql).toContain(`"EventDoorRegistration_key_hash_shape" CHECK ("keyHash" ~ '^[0-9a-f]{64}$')`);
+    expect(sql).toContain('"EventDoorRegistration_opens_range" CHECK ("opensMinutesBefore" BETWEEN 0 AND 1440)');
+    expect(sql).toContain('CREATE UNIQUE INDEX "EventDoorRegistration_keyHash_key"');
+    expect(sql).toContain('FOREIGN KEY ("eventId") REFERENCES "Event"("id") ON DELETE CASCADE');
+    const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
+    for (const name of ["EventDoorRegistration", "RSVP.registeredAtDoor", "EventDoorRegistration_key_hash_shape", "EventDoorRegistration_opens_range", "EventDoorRegistration_keyHash_key", "RSVP_walk_in_shape", "RSVP_door_registration_shape"]) expect(script).toContain(name);
+    expect(script).not.toContain("RSVP_walk_in_needs_pass");
+  });
+
+  it("adds the call for speakers as new tables and one unused enum value, touching no existing row", () => {
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270205020000_speaker_call/migration.sql"), "utf8");
+    const code = sql.split("\n").filter((line) => !line.trim().startsWith("--")).join("\n");
+    expect(code).not.toMatch(/\bDROP\b/i);
+    expect(code).not.toMatch(/^\s*(UPDATE|DELETE FROM|INSERT INTO)\b/m);
+    // Only new tables are altered (constraints and keys), never an existing one.
+    const altered = [...code.matchAll(/ALTER TABLE "([A-Za-z]+)"/g)].map((match) => match[1]);
+    expect(new Set(altered)).toEqual(new Set(["SpeakerCall", "SpeakerCallFormat", "SpeakerCallField", "SpeakerProposal", "ProposalSpeaker", "ProposalAnswer", "ProposalReview"]));
+    // The new grant is added but never used in the same transaction.
+    expect(code).toContain(`ALTER TYPE "EventPermission" ADD VALUE 'REVIEW_PROPOSALS';`);
+    expect(code.match(/REVIEW_PROPOSALS/g)).toHaveLength(1);
+    expect(code).toContain(`"SpeakerProposal_manage_token_hash_shape" CHECK ("manageTokenHash" IS NULL OR "manageTokenHash" ~ '^[0-9a-f]{64}$')`);
+    expect(code).toContain('FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE SET NULL');
+    expect(code).toContain('FOREIGN KEY ("formatId") REFERENCES "SpeakerCallFormat"("id") ON DELETE NO ACTION');
+    const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
+    for (const name of ["SpeakerCall", "SpeakerProposal", "ProposalReview", "SpeakerProposal_manage_token_hash_shape", "SpeakerProposal_manageTokenHash_key"]) expect(script).toContain(`'${name}'`);
+  });
+  it("adds proposal decisions as one enum and four nullable SpeakerProposal columns and loosens one index, nothing destructive", () => {
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270209060000_proposal_decisions/migration.sql"), "utf8");
+    const code = sql.split("\n").filter((line) => !line.trim().startsWith("--")).join("\n");
+    // The only drop loosens a uniqueness rule, after its plain replacement index exists.
+    const drops = [...code.matchAll(/^.*\bDROP\b.*$/gim)].map((match) => match[0].trim());
+    expect(drops).toEqual([`DROP INDEX "SpeakerProposal_eventSpeakerId_key";`]);
+    expect(code.indexOf(`CREATE INDEX "SpeakerProposal_eventSpeakerId_idx" ON "SpeakerProposal"("eventSpeakerId");`)).toBeGreaterThan(-1);
+    expect(code.indexOf(`CREATE INDEX "SpeakerProposal_eventSpeakerId_idx"`)).toBeLessThan(code.indexOf(`DROP INDEX "SpeakerProposal_eventSpeakerId_key"`));
+    expect(code).not.toMatch(/^\s*(UPDATE|DELETE FROM|INSERT INTO)\b/m);
+    expect(code).not.toMatch(/NOT NULL/);
+    expect(code).not.toMatch(/ALTER TYPE/);
+    const altered = [...code.matchAll(/ALTER TABLE "([A-Za-z]+)"/g)].map((match) => match[1]);
+    expect(new Set(altered)).toEqual(new Set(["SpeakerProposal"]));
+    expect(code).toContain(`CREATE TYPE "ProposalDecision" AS ENUM ('ACCEPTED', 'WAITLISTED', 'REJECTED');`);
+    // CHECKs on the existing table are added NOT VALID, then validated (no long ACCESS EXCLUSIVE scan).
+    for (const name of ["SpeakerProposal_response_token_hash_shape", "SpeakerProposal_decision_pending_only"]) {
+      expect(code).toMatch(new RegExp(`ADD CONSTRAINT "${name}" CHECK \\(.+\\) NOT VALID;`));
+      expect(code).toContain(`VALIDATE CONSTRAINT "${name}";`);
+    }
+    expect(code).toContain(`"responseTokenHash" ~ '^[0-9a-f]{64}$'`);
+    const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
+    for (const name of ["SpeakerProposal_response_token_hash_shape", "SpeakerProposal_decision_pending_only", "SpeakerProposal_responseTokenHash_key"]) expect(script).toContain(`'${name}'`);
   });
 });

@@ -174,6 +174,31 @@ export function templateReferences(nodes: TemplateNode[], out = new Map<string, 
   return out;
 }
 
+/**
+ * True when the value `name` is written out on every path that renders while
+ * it is set, so an email with the value always shows it: outside any
+ * condition, inside conditions on that same value (the {{#if name}} branch,
+ * or the {{else}} of {{#unless name}}), or in both branches of a condition on
+ * another value. A use only in a condition's test, only in the {{else}} of
+ * its own {{#if}}, or only under a condition on another value does not count.
+ * `counts` decides whether one insertion counts (the checker leaves out
+ * places a reader never sees). Visits each node once.
+ */
+export function shownWheneverSet(nodes: TemplateNode[], name: string, counts: (node: Extract<TemplateNode, { type: "var" }>) => boolean = () => true): boolean {
+  for (const node of nodes) {
+    if (node.type === "var") {
+      if (node.name === name && counts(node)) return true;
+    } else if (node.type === "if") {
+      if (node.name === name) {
+        if (shownWheneverSet(node.negate ? node.else : node.then, name, counts)) return true;
+      } else if (shownWheneverSet(node.then, name, counts) && shownWheneverSet(node.else, name, counts)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function escapeTemplateHtml(value: string): string {
   return value.replace(/[&<>'"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[char]!);
 }
@@ -233,13 +258,14 @@ export function renderTemplate(nodes: TemplateNode[], values: Record<string, Tem
       const on = truthy(values[node.name]);
       out += renderTemplate((node.negate ? !on : on) ? node.then : node.else, values, types, mode);
     } else {
-      out += renderValue(values[node.name], types[node.name], mode);
+      out += renderTemplateValue(values[node.name], types[node.name], mode);
     }
   }
   return out;
 }
 
-function renderValue(value: TemplateValue, type: TemplateValueType | undefined, mode: RenderMode): string {
+/** One value exactly as `renderTemplate` writes it. */
+export function renderTemplateValue(value: TemplateValue, type: TemplateValueType | undefined, mode: RenderMode): string {
   if (type === undefined || type === "flag" || typeof value !== "string") return "";
   const clean = value.replace(CONTROL_CHARACTERS, "");
   if (mode === "text") {
@@ -304,7 +330,10 @@ export function emailHtmlToText(html: string): string {
     .trim();
 }
 
-/** Subjects are one line, without control characters, at most 240 characters. */
+/** A rendered subject is cut to this many characters. */
+export const RENDERED_SUBJECT_MAX = 240;
+
+/** Subjects are one line, without control characters, at most RENDERED_SUBJECT_MAX characters. */
 export function templateHeaderText(value: string): string {
-  return value.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
+  return value.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim().slice(0, RENDERED_SUBJECT_MAX);
 }

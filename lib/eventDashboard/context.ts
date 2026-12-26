@@ -5,7 +5,7 @@ import { notFound } from "next/navigation";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { getRequestOrigin } from "@/lib/publicUrl";
-import { isOrgAdmin, requireOrgDashboardAccess } from "@/lib/permissions";
+import { orgPermissionsFor, requireOrgDashboardAccess } from "@/lib/permissions";
 import { canViewEventDashboard } from "@/lib/eventAccess";
 import { eventCapabilities, type EventCapabilities } from "@/lib/eventDashboard/capabilities";
 
@@ -18,7 +18,9 @@ import { eventCapabilities, type EventCapabilities } from "@/lib/eventDashboard/
 export const eventDashboardInclude = {
   page: { include: { sections: { orderBy: { sortOrder: "asc" } } } },
   highlights: { orderBy: { sortOrder: "asc" } },
-  speakers: { orderBy: { sortOrder: "asc" } },
+  // Never the speaker portal's link digest (docs/SPEAKER_PORTAL.md); the
+  // private address is shown only in Event page → Speakers (MANAGE_SPEAKERS).
+  speakers: { orderBy: { sortOrder: "asc" }, omit: { portalTokenHash: true, email: true } },
   sponsors: { orderBy: { sortOrder: "asc" } },
   resources: { orderBy: { sortOrder: "asc" } },
   faqs: { orderBy: { sortOrder: "asc" } },
@@ -51,8 +53,9 @@ export const loadEventDashboard = cache(async (orgSlug: string, eventId: string)
   if (!event) notFound();
   if (!access.membership && !(await canViewEventDashboard({ userId: access.userId, organisationId: organisation.id, eventId: event.id }))) notFound();
 
-  const isAdmin = Boolean(access.membership && isOrgAdmin(access.membership.role));
-  const grant = isAdmin
+  // A membership without events.manage may still hold a grant on this event (a member co-organiser).
+  const orgPermissions = access.membership ? orgPermissionsFor(access.membership) : null;
+  const grant = orgPermissions?.has("events.manage")
     ? null
     : await prisma.eventCollaborator.findFirst({ where: { eventId: event.id, userId: access.userId }, select: { permissions: true } });
 
@@ -62,6 +65,6 @@ export const loadEventDashboard = cache(async (orgSlug: string, eventId: string)
     userId: access.userId,
     origin: await getRequestOrigin(),
     now: new Date(),
-    permissions: eventCapabilities(access.membership?.role ?? null, grant?.permissions ?? []),
+    permissions: eventCapabilities(orgPermissions, grant?.permissions ?? []),
   };
 });

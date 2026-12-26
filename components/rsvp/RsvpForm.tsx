@@ -1,5 +1,6 @@
 "use client";
 
+import { FollowAfterRegistration, type RegistrationFollowOffer } from "@/components/followers/FollowAfterRegistration";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useAuthSession } from "@/components/auth/useAuthSession";
 import Link from "next/link";
@@ -16,6 +17,9 @@ import { TeamRegistrationFields, useTeamRegistration, type TeamRegistrationConfi
 import { ChildrenFields, ChildrenNote, useChildren } from "@/components/rsvp/ChildrenFields";
 import { readVisitSource, visitKey } from "@/components/analytics/visitSource";
 import { useFormFunnel } from "@/components/analytics/useFormFunnel";
+import { AddToCalendarMenu } from "@/components/calendar/AddToCalendarMenu";
+import { AgendaKeepOffer } from "@/components/agenda/AgendaKeepOffer";
+import type { AddToCalendarLinks } from "@/lib/calendarLinks";
 
 type ChildTicket = { name: string; ticketToken: string | null };
 
@@ -111,6 +115,18 @@ export function RsvpForm(props: {
    * never an organiser's preview, a team join link or a series date).
    */
   funnelEventId?: string | null;
+  /**
+   * "Hear about future events from <organisation>" on the confirmation
+   * (docs/FOLLOWERS.md); null hides it (previews, team join links, series dates).
+   */
+  followOffer?: RegistrationFollowOffer | null;
+  /**
+   * "Add to calendar" on the confirmation (docs/FEATURES.md, "Calendar
+   * feeds"), built by the page; shown once a registration is confirmed.
+   */
+  calendarLinks?: AddToCalendarLinks | null;
+  /** The event's title, for the calendar menu's accessible name. */
+  calendarTitle?: string;
 }) {
   const { orgSlug, eventSlug, eventInstanceId, registrationFields, team, onRsvpSaved, refreshPageOnSave = false } = props;
   // Children: one-off individual events only (never teams or series dates).
@@ -242,6 +258,7 @@ export function RsvpForm(props: {
           // (an address already registered gets no new children, docs/FEATURES.md).
           <p className="text-body-ui">If you added children, the email says which tickets were issued.</p>
         ) : null}
+        {eventSlug && !eventInstanceId ? <AgendaKeepOffer orgSlug={orgSlug} eventSlug={eventSlug} ticketToken={null} /> : null}
         {emailDelayed ? (
           // Many guests registered for this event in the last hour: their
           // ticket emails are spread out (lib/outbox.ts), up to shortly before
@@ -254,6 +271,7 @@ export function RsvpForm(props: {
             We’ve emailed the next step to {guestEmail.trim()}. If it doesn’t arrive in a few minutes, check your spam folder.
           </p>
         )}
+        {props.followOffer ? <FollowAfterRegistration offer={props.followOffer} guestEmail={guestEmail} /> : null}
       </div>
     );
   }
@@ -291,7 +309,11 @@ export function RsvpForm(props: {
               <Link href={href}>View ticket</Link>
             </Button>
           ) : null}
+          {isConfirmed && props.calendarLinks ? (
+            <AddToCalendarMenu links={props.calendarLinks} eventTitle={props.calendarTitle ?? "this event"} size="sm" align="start" />
+          ) : null}
         </div>
+        {eventSlug && !eventInstanceId ? <AgendaKeepOffer orgSlug={orgSlug} eventSlug={eventSlug} ticketToken={ticketToken || null} /> : null}
         {childTickets.length > 0 ? (
           <ul className="flex w-full flex-col gap-2" aria-label="Your children's tickets">
             {childTickets.map((child, index) => (
@@ -306,6 +328,7 @@ export function RsvpForm(props: {
             ))}
           </ul>
         ) : null}
+        {props.followOffer ? <FollowAfterRegistration offer={props.followOffer} guestEmail={isGuest ? guestEmail : undefined} /> : null}
       </div>
     );
   }

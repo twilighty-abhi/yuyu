@@ -301,6 +301,27 @@ Counting event group forms adds `EventGroupFormDailyStat` and
 `EventGroupFormFieldDailyStat` in the same way, and an older image ignores
 them too.
 
+The machine API reads without personal data (`series:read`, `programme:read`,
+`teams:read`, `feedback:read`) add no schema change: scopes are text on
+`ApiClientScope`. An older image grants nothing for a scope it does not know
+and hides it on **Settings → API access**; saving a client's scopes on the
+older image drops the hidden ones, so re-tick them after rolling forward.
+
+Retention policies (`20270204130100_retention_policies`) add nullable columns
+and the `RetentionState` table, but no enum values. An older image ignores
+them, so an image-only rollback past it is safe: no retention job runs while
+it is in place (nothing is removed, no notices are sent), and the saved
+policies apply again after the roll-forward. Personal details already
+removed stay removed. A `retention-notice` email queued just before the
+rollback fails once on the older worker and is requeued by this release.
+
+The machine API reads with personal data (`registrations:read`,
+`participants:contact:read`, `participants:answers:read`, `checkins:read`)
+behave the same way: an older image grants nothing for them and drops them
+when a client's scopes are saved there. Their schema changes,
+`20270207200100_check_in_recorded_at` and
+`20270207200110_check_in_recorded_at_index`, are below.
+
 A release that includes the MFA key-derivation change writes new authenticator
 seeds as `v2.` values and new recovery-code hashes as `v2:` values. An older
 image cannot read either, so an account that turned two-step verification on
@@ -554,7 +575,8 @@ and its rollback note.
   `Event.stationCanAdmitWalkIns` and `Event.stationCanOverrideCapacity`
   (both default `false`), and `RSVP.isWalkIn` (default `false`), with the
   CHECK constraints `Event_walk_in_places_range`,
-  `Event_walk_in_places_mode` and `RSVP_walk_in_needs_pass`. No existing row
+  `Event_walk_in_places_mode` and `RSVP_walk_in_needs_pass` (replaced by
+  `RSVP_walk_in_shape` in `20270204150000_standalone_walk_ins`). No existing row
   changes: every event stays registration only and nobody is added by a scan
   until an organiser picks another entry mode.
 - **Locks.** `ALTER TABLE` on `Event` and `RSVP` takes ACCESS EXCLUSIVE on
@@ -1038,7 +1060,6 @@ if they really are invalid. A cleared image simply disappears from its page.
   A test send queued just before the rollback fails once on the older
   worker and is requeued by this release.
 
-
 ### `20270116000000_group_form_analytics`
 
 - **What it adds.** Registration form counts for event group forms
@@ -1063,3 +1084,1372 @@ if they really are invalid. A cleared image simply disappears from its page.
   stay; if they must go,
   `DROP TABLE "EventGroupFormFieldDailyStat", "EventGroupFormDailyStat";`
   loses only these counts.
+
+### `20270201120000_event_badge_designs`
+
+- **What it adds.** Shared badge designs ([Features](FEATURES.md), "Badge
+  printing"; roadmap 5.2, step 1): the table `EventBadgeDesign` (unique
+  `eventId`, CHECKs `EventBadgeDesign_design_object`, `_design_size` and
+  `_version_positive`), with an `ON DELETE CASCADE` foreign key to `Event` and
+  an `ON DELETE SET NULL` key to `User`. No enum values and no existing row
+  changes. `npm run db:verify` checks the table, its CHECKs, index and keys.
+- **Locks.** The table is empty; adding the two foreign keys takes a brief
+  SHARE ROW EXCLUSIVE lock on `Event` and `User` for the catalogue change
+  only, which does not block reads or writes of those rows.
+- **Rollback.** The previous release ignores the table, so an image-only
+  rollback keeps working: desks print with the design kept in their own
+  browser, exactly as before, and the shared design is used again after the
+  roll-forward. Nothing needs to be removed.
+
+### `20270201120500_share_kits`
+
+- **What it adds.** Share kit settings on the event page ([Features](FEATURES.md#share-kits)):
+  `EventPage.shareKitsEnabled BOOLEAN NOT NULL DEFAULT false` and
+  `EventPage.shareKitBackground TEXT NOT NULL DEFAULT 'ink'`, with the CHECK
+  `EventPage_share_kit_background_known` (`ink`, `accent`, `light`, `cover`).
+  No enum values, no new tables, no existing value changes. Kits start off
+  for every event, existing ones included, so nothing changes until an
+  organiser turns them on.
+- **Locks.** Both columns have constant defaults, so `ADD COLUMN` changes the
+  catalogue only (no table rewrite). Prisma applies the file as one
+  transaction, so the ACCESS EXCLUSIVE lock on `EventPage` from `ADD COLUMN`
+  is held until it commits, including while the CHECK (added `NOT VALID`) is
+  validated. The lock is brief: the column is new and holds the constant
+  default on every row, so the validation scan is trivial.
+- **Rollback.** The previous release never reads the columns, so an
+  image-only rollback keeps working; share kit routes simply do not exist
+  there. To remove them: `ALTER TABLE "EventPage" DROP CONSTRAINT
+  "EventPage_share_kit_background_known", DROP COLUMN "shareKitsEnabled",
+  DROP COLUMN "shareKitBackground";` (organisers' kit settings are lost).
+
+### `20270201140000_wallet_passes`
+
+- **What it adds.** [Wallet passes](WALLET_PASSES.md), version 1: nullable
+  `InstanceSetting` columns `appleWalletPassTypeId`, `appleWalletTeamId`,
+  `appleWalletKeysEncrypted`, `appleWalletCertExpiresAt`,
+  `googleWalletIssuerId`, `googleWalletAccountEmail` and
+  `googleWalletKeyEncrypted`; `Organisation.walletPassesEnabled` (boolean,
+  `NOT NULL DEFAULT false`, a catalogue-only change with no table rewrite);
+  and nullable `Event.latitude` and `Event.longitude` (double precision) with
+  the CHECK `Event_venue_coordinates` (both or neither, within range). No
+  enum values, no backfill, no new outbox kind.
+- **Locks.** `ALTER TABLE` on the one-row `InstanceSetting`, on
+  `Organisation` and on `Event` takes ACCESS EXCLUSIVE on each until commit; the CHECK is added `NOT VALID`
+  and validated in the same transaction, one scan of `Event` with every new
+  value NULL. Event reads and writes, including registration, wait for it:
+  quick, but run it outside doors-open hours.
+- **Rollback.** The previous release ignores the columns, so an image-only
+  rollback keeps working; wallet buttons disappear while it runs and come back
+  after the roll-forward with the saved settings. To remove the schema:
+  `ALTER TABLE "Event" DROP CONSTRAINT "Event_venue_coordinates", DROP COLUMN
+  "latitude", DROP COLUMN "longitude";`, `ALTER TABLE "Organisation" DROP
+  COLUMN "walletPassesEnabled";` and drop the seven `InstanceSetting`
+  columns (this deletes saved wallet credentials, organisations' choices and
+  venue coordinates).
+
+### `20270208180000_session_check_in`
+
+- **What it adds.** Session check-in ([Session check-in](SESSION_CHECK_IN.md)):
+  `Event.sessionCheckIn` and `Event.stationSessionCheckIn` (`BOOLEAN NOT
+  NULL DEFAULT false`), `CheckInList.sessionId` (nullable, unique, foreign
+  key `ON DELETE CASCADE` to `EventSession`) and `CheckInList.stationEnabled`
+  (`BOOLEAN NOT NULL DEFAULT false`); the `CheckInList_station_custom_only`
+  CHECK; the two list source CHECKs widened to accept `venue-station`; and
+  `CheckInList_eventId_active_name_key` re-created for organisers' own lists
+  only (`... AND "sessionId" IS NULL`). No enum value, no backfill, no
+  existing row change.
+- **Locks.** `ADD COLUMN` with constant defaults is catalogue-only but takes
+  ACCESS EXCLUSIVE on `Event` and `CheckInList` until the file commits. The
+  CHECKs are added `NOT VALID`, so nothing scans `CheckInListRecord`,
+  `CheckInListEvent` or `CheckInList` under that lock. The two index builds
+  and the foreign key validation read `CheckInList` only (at most 30 open
+  lists per event). Sub-second on a normal installation; like every
+  migration touching `Event`, run it outside doors-open hours.
+- **Mixed releases.** The previous release never reads the new columns and
+  never writes `venue-station`. While both run, the old release would show
+  session lists as ordinary lists on its desk (named after their sessions,
+  allowing rename and archive there), and its station has no list access.
+  Its list cap counts every list of the event, session lists included, so it
+  refuses new organiser lists on an event with 30 or more lists in all. Its
+  undo of a removed registration fails ("Could not restore this RSVP
+  safely.") when the guest has a `venue-station` list check-in or more than
+  30 list check-ins. Keep session check-in and station list access off until
+  the old release is gone.
+- **Rollback.** An image-only rollback is safe while no event has turned
+  session check-in on: `SELECT count(*) FROM "Event" WHERE "sessionCheckIn";`
+  and `SELECT count(*) FROM "CheckInList" WHERE "sessionId" IS NOT NULL;`. With
+  session lists in place the old release still works but shows them among
+  the organiser's lists; turn tracking off first (which archives them) to
+  hide them from its desk. Archived session lists still count towards its
+  30-list cap, so it may refuse new organiser lists on those events. Its undo
+  snapshots accept only the old sources and at most 30 list check-ins, so
+  Undo fails for a removed registration with a `venue-station` list check-in
+  or more than 30 list check-ins (the snapshot holds the source as it was);
+  restore such registrations before rolling back. To remove the change: drop the
+  foreign key, the `sessionId` unique index and the four columns, restore the
+  two source CHECKs without `venue-station` (after deleting or relabelling
+  those rows), and re-create the active-name index without the `sessionId`
+  condition (it fails while two open lists of one event share a name).
+- **Check.** `npm run db:verify` reports the columns, the station CHECK, the
+  cascading foreign key, the `sessionId` index, the narrowed name index and
+  the `venue-station` source.
+
+### `20270207160100_agenda_switch`
+
+- **What it adds.** The organiser's personal agenda switch
+  ([Features](FEATURES.md#personal-agenda)): `EventPage.agendaEnabled BOOLEAN
+  NOT NULL DEFAULT false`. Agendas are off on every existing event until an
+  organiser turns them on. No enum values, no backfill, no existing row
+  change.
+- **Locks.** `ADD COLUMN` with a constant default is catalogue-only (no
+  rewrite, no scan) but takes ACCESS EXCLUSIVE on `EventPage` until the file
+  commits; the wait is sub-second.
+- **Mixed releases.** The previous release never reads the column. While both
+  run, the old release shows no agenda at all (it predates it) and the new one
+  shows agendas only where turned on. An image-only rollback is safe.
+- **Rollback.** To remove it: `ALTER TABLE "EventPage" DROP COLUMN
+  "agendaEnabled";` (organisers' choices are lost; guests' stars stay in
+  `AgendaItem`).
+- **Check.** `npm run db:verify` reports the column.
+
+### `20270207160000_personal_agenda`
+
+- **What it adds.** The personal agenda ([Features](FEATURES.md#personal-agenda)):
+  the `AgendaItem` table (one row per starred session: registration id,
+  session id, creation time; primary key `(rsvpId, sessionId)`, an index on
+  `sessionId`, and foreign keys `ON DELETE CASCADE` to `RSVP` and
+  `EventSession`). No enum values, no backfill, no change to an existing
+  column, row or outbox kind.
+- **Locks.** `CREATE TABLE` and its index touch no existing table. Each
+  foreign key takes SHARE ROW EXCLUSIVE on `RSVP` and on `EventSession` while
+  it validates the new, empty table, held until the file commits: reads
+  continue, registrations, check-ins and programme edits wait a sub-second
+  moment. Run it outside doors-open hours, like every migration that touches
+  `RSVP`.
+- **Mixed releases.** The previous release never reads the table; while both
+  run, stars made on the new release are simply not shown by the old one, and
+  deleting a registration or a session on either release still cascades. An
+  image-only rollback is safe.
+- **Rollback.** To remove it: `DROP TABLE "AgendaItem";` (every guest's
+  starred sessions are lost; subscribed calendars drop the session entries at
+  their next refresh).
+- **Check.** `npm run db:verify` reports the table, its primary key, the
+  session index and both cascading foreign keys.
+
+### `20270204150000_standalone_walk_ins`
+
+- **What it adds.** On-the-spot registration
+  ([Features](FEATURES.md#on-the-spot-registration)): the
+  `EventDoorRegistration` table (one row per event with a door registration
+  link: key SHA-256 digest with a 64-hex CHECK and a unique index, minutes
+  before the start it opens with a 0–1,440 CHECK, creation times;
+  `ON DELETE CASCADE` to `Event`), `RSVP.registeredAtDoor BOOLEAN NOT NULL
+  DEFAULT false`, and a relaxed walk-in rule: `RSVP_walk_in_needs_pass` (a
+  walk-in is always a pass registration) is dropped and replaced by
+  `RSVP_walk_in_shape` (a pass registration, or an event registration that is
+  not crew and not a child) plus `RSVP_door_registration_shape`
+  (`registeredAtDoor` only on a walk-in without a pass). Both new CHECKs are
+  added `NOT VALID` and deliberately not validated: every existing row
+  satisfies them already, and validating inside the migration's transaction
+  would scan `RSVP` under ACCESS EXCLUSIVE. It also resets the walk-in
+  settings (`entryMode`, `walkInPlaces`, both station switches) of events
+  outside a group that kept them after leaving one; until now they were
+  ignored there, and from this release they would apply. No enum values.
+- **Locks.** The `UPDATE` takes row locks on those few events only. `ADD
+  COLUMN` with a constant default and the CHECK changes take ACCESS
+  EXCLUSIVE on `RSVP` until the file commits, without a rewrite or a scan.
+  The foreign key takes SHARE ROW EXCLUSIVE on `Event` while it validates the
+  new, empty table. All of it is sub-second; run it outside doors-open hours
+  like every migration that touches `RSVP`.
+- **Mixed releases.** The previous release never reads the table or the
+  column and keeps refusing walk-in settings outside a group. Its
+  `effectiveEntryMode` ignores the entry mode of events outside a group, so
+  while both releases run an event with walk-ins on this release looks
+  registration only to the old one (online registration stays open there,
+  and its desks don't offer Add walk-in). Turn walk-ins on outside a group
+  only after every replica runs this release.
+- **Rollback.** An image-only rollback is safe as above. To remove the schema:
+  set walk-ins back to registration only on events outside a group first
+  (`UPDATE "Event" SET "entryMode" = 'REGISTRATION_ONLY', "walkInPlaces" = NULL,
+  "stationCanAdmitWalkIns" = false, "stationCanOverrideCapacity" = false WHERE
+  "eventGroupId" IS NULL;`), then `DROP TABLE "EventDoorRegistration"; ALTER
+  TABLE "RSVP" DROP CONSTRAINT "RSVP_door_registration_shape", DROP
+  CONSTRAINT "RSVP_walk_in_shape", DROP COLUMN "registeredAtDoor";`.
+  Restoring `RSVP_walk_in_needs_pass` (`CHECK (NOT "isWalkIn" OR "passId" IS
+  NOT NULL)`) fails while walk-ins outside a group exist: clear their
+  `isWalkIn` flag first (`UPDATE "RSVP" SET "isWalkIn" = false WHERE
+  "isWalkIn" AND "passId" IS NULL;`; they stay ordinary registrations).
+- **Check.** `npm run db:verify` reports the table, its CHECKs, the unique
+  index, the cascading foreign key, the column and both walk-in CHECKs.
+
+### `20270204120000_calendar_feeds`
+
+- **What it adds.** Calendar feeds ([Features](FEATURES.md#calendar-feeds)):
+  `Event.calendarSequence INTEGER NOT NULL DEFAULT 0`, the
+  `PersonalCalendarFeed` table (one row per account that made a personal
+  feed link: user id, token SHA-256 digest with a 64-hex CHECK, creation and
+  last-read times; unique on `userId` and `tokenHash`; `ON DELETE CASCADE`
+  to `User`), and the `BEFORE UPDATE` trigger `Event_calendar_sequence`
+  (function `bump_event_calendar_sequence`), which adds 1 to
+  `calendarSequence` when an event's start, end, location, online flag or
+  status changes. No enum values, no backfill, no existing value changes.
+- **Locks.** `ADD COLUMN` with a constant default changes the catalogue only
+  (no table rewrite) but takes ACCESS EXCLUSIVE on `Event` until the file
+  commits; `CREATE TRIGGER` takes SHARE ROW EXCLUSIVE on `Event`, already
+  covered by that lock. The foreign key takes SHARE ROW EXCLUSIVE on `User`
+  while it validates the new, empty table. All of it is sub-second; run it
+  outside doors-open hours like every migration that touches `Event`.
+- **Mixed releases.** The previous release never reads the column or the
+  table. The trigger keeps working under it (it only touches
+  `calendarSequence` on that release's own event updates), so an image-only
+  rollback is safe; the feed addresses simply 404 there.
+- **Rollback.** To remove it: `DROP TRIGGER "Event_calendar_sequence" ON
+  "Event"; DROP FUNCTION "bump_event_calendar_sequence"(); DROP TABLE
+  "PersonalCalendarFeed"; ALTER TABLE "Event" DROP COLUMN
+  "calendarSequence";` (people's feed links stop working; subscribed
+  calendars keep their last copy).
+- **Check.** `npm run db:verify` reports the column, the trigger, the table,
+  its CHECK, both unique indexes and the cascading foreign key.
+
+### `20270201141300_event_now_screen`
+
+- **What it adds.** "Now and next" screen settings ([Features](FEATURES.md#now-and-next-screen)):
+  the table `EventNowScreen` (primary key `eventId`, unique
+  `displayTokenHash`, CHECKs `EventNowScreen_notice_length`,
+  `_notice_single_line` and `_display_token_shape`), with an `ON DELETE
+  CASCADE` foreign key to `Event`. No enum changes and no existing row
+  changes; rows appear only when an organiser sets a notice or a display link.
+- **Locks.** The table is empty; adding the foreign key takes a brief SHARE
+  ROW EXCLUSIVE lock on `Event` (reads go on; writes wait for the catalogue
+  change only).
+- **Rollback.** The previous release ignores the table, so an image-only
+  rollback keeps working: `/now` and `/display/` are not found while it runs
+  and come back, with the saved notice and display link, after the
+  roll-forward. Remove it with `DROP TABLE "EventNowScreen";` (display links
+  are lost and must be created again).
+- **Before deploying.** The new `/display/{token}` route takes over the
+  path `/display/…`: an organisation whose slug is exactly `display` loses
+  its event pages there (they answer "not found"); its `/display` home page
+  keeps working. New slugs can't be `display` any more, but check existing
+  data first. Organisers can't change a slug themselves, so if a row comes
+  back, agree a new slug with the organisation's owner and rename it before
+  deploying (links that used the old slug stop working either way):
+
+  ```sql
+  SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'display';
+  -- Only if a row came back, with the agreed slug:
+  -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'display';
+  ```
+
+### `20270208070000_google_sheets_sync`
+
+- **What it adds.** Google Sheets sync ([Integrations](INTEGRATIONS.md#google-sheets);
+  roadmap 7.2, second PR): the column
+  `InstanceSetting.googleSheetsSyncEnabled BOOLEAN NOT NULL DEFAULT false`,
+  the super admin's switch. No enum change, no new table, no new outbox kind;
+  existing instances keep Google Sheets sync off. `npm run db:verify` checks
+  the column.
+- **Locks.** Adding a column with a constant default changes only the
+  catalogue (no rewrite); it takes a brief ACCESS EXCLUSIVE lock on the
+  single-row `InstanceSetting` table.
+- **Operator steps (only to turn it on).** Enable the Google Sheets API (and
+  optionally the Google Drive API) on the Google client's project, add
+  `<NEXT_PUBLIC_BASE_URL>/api/integrations/google-sheets/callback` as an
+  authorised redirect URI, publish the project's OAuth consent screen
+  (**In production**; in **Testing** Google expires refresh tokens after
+  7 days, so connections would need connecting again weekly), then turn on
+  **Super admin → Settings → Google Sheets sync**.
+- **Rollback.** An image-only rollback ignores the column: Google Sheets
+  connections and syncs stay in the integrations tables and simply wait (the
+  previous image ships no Google adapter), resuming after the roll-forward.
+  To remove the column: `ALTER TABLE "InstanceSetting" DROP COLUMN
+  "googleSheetsSyncEnabled";`.
+
+### `20270206180000_integrations_framework`
+
+- **What it adds.** The integrations framework ([Integrations](INTEGRATIONS.md);
+  roadmap 7.2, first PR): the tables `IntegrationConnection`,
+  `IntegrationSync`, `IntegrationSyncRow` and `IntegrationQuotaWindow`, with
+  CHECKs `IntegrationConnection_account_label_length`,
+  `IntegrationConnection_last_error_length`, `IntegrationSync_columns_count`,
+  `IntegrationSync_last_error_length`, `IntegrationSync_failures_nonnegative`,
+  `IntegrationSyncRow_version_positive` and
+  `IntegrationQuotaWindow_used_nonnegative`; foreign keys to `Organisation`
+  (cascade), `User` (set null), `Event` (cascade) and `RSVP`
+  (`IntegrationSyncRow.rsvpId`, set null, indexed). Three **new enum types**:
+  `IntegrationProvider` (`GOOGLE_SHEETS`, `NOTION`),
+  `IntegrationConnectionStatus` (`ACTIVE`, `NEEDS_RECONNECT`) and
+  `IntegrationSyncStatus` (`ACTIVE`, `ERROR`). No value is added to an existing
+  enum, no existing row changes, and no new outbox kind. `npm run db:verify`
+  checks the tables, the CHECKs, the two row-map indexes and the three
+  foreign-key actions that matter.
+- **Locks.** The tables are empty; adding the foreign keys takes a brief SHARE
+  ROW EXCLUSIVE lock on `Organisation`, `User`, `Event` and `RSVP`. Reads
+  continue, but inserts, updates and deletes on those tables wait while it is
+  held, and the lock itself queues behind any long-running transaction, so
+  migrate with a lock timeout (step 2 of the release checklist above).
+  After the deploy, every registration delete also checks
+  `IntegrationSyncRow` through the `rsvpId` index (an empty index until an
+  organisation adds a sync).
+- **Rollback.** The previous release never reads these tables or enum types,
+  so an image-only rollback keeps working: syncs simply stop while it runs
+  and resume, from the changes marked since, after the roll-forward (changes
+  made while the older image runs are not marked; **Resync** catches them up).
+  The new enum types are only used by the new tables, so no row an older
+  image reads holds one of their values. To remove the schema:
+  `DROP TABLE "IntegrationSyncRow", "IntegrationSync", "IntegrationConnection",
+  "IntegrationQuotaWindow"; DROP TYPE "IntegrationSyncStatus",
+  "IntegrationConnectionStatus", "IntegrationProvider";` (this deletes
+  connected accounts' encrypted credentials and every sync; outside copies are
+  untouched, and grants at the providers stay until revoked there).
+
+### `20270207200400_notion_integration`
+
+- **What it adds.** Notion sync ([Integrations](INTEGRATIONS.md#notion);
+  roadmap 7.2): the nullable columns `InstanceSetting.notionClientId` and
+  `InstanceSetting.notionClientSecretEncrypted` (the instance's Notion app,
+  set in **Super admin → Settings → Notion app**), and the nullable
+  `IntegrationSync.targetState` (what a sync's adapter keeps about its target,
+  for Notion the ids of the properties Yuyu manages) with the CHECK
+  `IntegrationSync_target_state_length` (at most 8,000 characters). No
+  default, no backfill, no enum value. `npm run db:verify` checks the
+  InstanceSetting columns and the CHECK.
+- **Locks.** `ADD COLUMN` without a default changes only the catalogue: a
+  brief ACCESS EXCLUSIVE lock on the one-row `InstanceSetting` table and on
+  `IntegrationSync`, each waiting behind any open transaction on it. The
+  CHECK scans `IntegrationSync` (one row per configured sync, all NULL) once
+  under that lock. Migrate with the usual lock timeout.
+- **Rollback.** An image-only rollback is safe: the previous release ignores
+  the columns. Notion connections stay in `IntegrationConnection` and their
+  syncs wait (the previous release has no Notion adapter) until the
+  roll-forward. To remove the schema:
+  `ALTER TABLE "InstanceSetting" DROP COLUMN "notionClientId", DROP COLUMN "notionClientSecretEncrypted";`
+  and `ALTER TABLE "IntegrationSync" DROP COLUMN "targetState";`
+  (this forgets the Notion app; connections made with it keep their tokens
+  but can no longer be refreshed or revoked from Yuyu).
+- **Outbound network.** Syncing to Notion needs outbound HTTPS from the app
+  to `api.notion.com`. For **Connect with Notion**, register
+  `NEXT_PUBLIC_BASE_URL/api/integrations/notion/callback` as the redirect URI
+  of the Notion integration.
+
+### `20270201141800_email_preferences`
+
+- **What it adds.** Unsubscribe and email preferences, part 1
+  ([Email preferences](EMAIL_PREFERENCES.md)): the table `EmailPreference`
+  (HMAC email key, organisation, optional event, category, time) with CHECKs
+  `EmailPreference_email_key_shape`, `_known_category` and
+  `_announcements_organisation_wide`, the partial unique indexes
+  `EmailPreference_organisation_scope_key` and `EmailPreference_event_scope_key`,
+  three plain indexes (one on `emailKey`, for the personal export), and
+  `ON DELETE CASCADE` foreign keys to `Organisation` and `Event`; and the
+  column `EventBroadcast.essentialNotice BOOLEAN NOT NULL DEFAULT false` (an
+  organiser-marked cancellation or move, delivered as essential mail). No enum
+  values (the category is a string), no backfill. No new outbox kind; `OUTBOX_KINDS_ADDED_AFTER_1_1` is
+  created empty for later roadmap kinds.
+- **Locks.** The table is empty; adding the two foreign keys takes a brief
+  SHARE ROW EXCLUSIVE lock on `Organisation` and `Event` for the catalogue
+  change only, which blocks writes to those tables (event edits, not
+  registrations or check-ins) for that moment. The new column has a constant
+  default, so PostgreSQL 11+ adds it without rewriting `EventBroadcast`; the
+  ACCESS EXCLUSIVE lock lasts only for the catalogue change.
+- **Configuration.** Unsubscribe links need `NEXT_PUBLIC_BASE_URL` and
+  `MFA_ENCRYPTION_KEY`, both already required in production. The email keys
+  and tokens derive from `MFA_ENCRYPTION_KEY`: rotating it voids every stored
+  opt-out and every unsubscribe link already sent.
+- **Rollback.** The previous release ignores the table, so an image-only
+  rollback keeps working. While it runs, its worker neither adds unsubscribe
+  links and headers nor enforces opt-outs, so guests who unsubscribed may get
+  organiser emails it delivers; their opt-outs apply again after the
+  roll-forward. Recorded opt-outs are never lost by a rollback. The previous
+  release ignores `essentialNotice` (it sends every broadcast to everyone
+  anyway) and the `eventId` in invitation payloads.
+
+### `20270206180100_organisation_followers`
+
+- **What it adds.** Follow an organisation ([Followers](FOLLOWERS.md)): the
+  table `OrganisationFollower` (organisation, optional account, normalised
+  address, HMAC email key, confirmation time, source, confirmation token
+  digest and expiry) with CHECKs `OrganisationFollower_known_source`,
+  `_email_key_shape`, `_token_hash_shape` and `_email_trimmed`, unique indexes
+  on `(organisationId, email)` and `confirmTokenHash`, four plain indexes, and
+  `ON DELETE CASCADE` foreign keys to `Organisation` and `User`; and the
+  nullable columns `Event.followersNotifiedAt` and
+  `Event.followersNotifiedCount` (no default). No enum values (the source is
+  text), no backfill. Two new outbox kinds, `follower-confirm` and
+  `follower-new-event`, listed in `OUTBOX_KINDS_ADDED_AFTER_1_1`.
+- **Locks.** The table is empty; the two foreign keys take a brief SHARE ROW
+  EXCLUSIVE lock on `Organisation` and `User` for the catalogue change only.
+  The two `Event` columns are nullable without a default, so PostgreSQL adds
+  them without rewriting `Event`; the ACCESS EXCLUSIVE lock lasts only for
+  the catalogue change.
+- **Configuration.** None. Follower email keys derive from
+  `MFA_ENCRYPTION_KEY` like email preferences; rotating it means an
+  unsubscribe no longer finds the follow to end (the opt-out itself still
+  stops the emails at delivery).
+- **Rollback.** No enum values, so an image-only rollback keeps working: the
+  previous release ignores the table and columns. A previous-release worker
+  fails any `follower-confirm` or `follower-new-event` row it claims; this
+  release requeues them once after the roll-forward. To remove the feature's
+  data entirely (not needed for a rollback): `DROP TABLE "OrganisationFollower";`
+  and `ALTER TABLE "Event" DROP COLUMN "followersNotifiedAt", DROP COLUMN "followersNotifiedCount";`.
+- **Before deploying.** The new `/follow/confirm/{token}` route takes over
+  only `/follow/confirm/…`: an organisation whose slug is exactly `follow`
+  keeps its home page and event pages, and loses only the sub-pages of an
+  event whose slug is `confirm`. New slugs can't be `follow` any more; check
+  existing data first:
+
+  ```sql
+  SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'follow';
+  ```
+
+### `20270205020000_speaker_call`
+
+- **What it adds.** [Call for speakers](SPEAKER_CALL.md), part 1 (roadmap 4.4):
+  the enums `SpeakerCallStatus`, `SpeakerProposalStatus`, `ProposalLevel` and
+  `ProposalRecommendation`; the **new `EventPermission` value
+  `REVIEW_PROPOSALS`**; and the tables `SpeakerCall` (unique `eventId`, CHECKs
+  `SpeakerCall_intro_length`, `_max_proposals_range`, `_window_order`),
+  `SpeakerCallFormat` (CHECKs `_name_length`, `_duration_range`,
+  `_description_length`), `SpeakerCallField` (unique `(callId, key)`),
+  `SpeakerProposal` (unique `manageTokenHash`, `eventSpeakerId` and
+  `eventSessionId`; CHECKs `_title_length`, `_text_length`,
+  `_submitter_shape`, `_manage_token_hash_shape`), `ProposalSpeaker` (CHECK
+  `ProposalSpeaker_shape`), `ProposalAnswer` and `ProposalReview` (unique
+  `(proposalId, reviewerUserId)`, CHECKs `_score_range`, `_comment_length`).
+  Foreign keys cascade from `Event` and `User` (reviews), set null from
+  `User` (proposals), `EventSpeaker` and `EventSession`, and use `NO ACTION`
+  from a proposal to its format (formats in use are archived, never
+  deleted). No existing column and no existing row changes; no backfill. The
+  release also adds the outbox kind `proposal-received` (listed in
+  `OUTBOX_KINDS_ADDED_AFTER_1_1`, so a receipt an older worker failed is
+  requeued once). `npm run db:verify` checks the tables, the main CHECKs and
+  unique indexes.
+- **Locks.** The tables are empty, so their indexes and CHECKs cost nothing.
+  `ALTER TYPE "EventPermission" ADD VALUE` changes the catalogue only.
+  Adding the foreign keys takes a brief SHARE ROW EXCLUSIVE lock on `Event`,
+  `User`, `EventSpeaker` and `EventSession` (reads go on; writes to those
+  tables wait for the catalogue change). No registration or check-in table
+  is touched.
+- **Ordering.** Named to sort after every migration on the base branch
+  when it was written (`20270204120100_badge_print_runs`,
+  `scripts/check-migration-order.mjs`); it depends on none of them.
+- **Rollback (new enum value).** The previous release's Prisma client cannot
+  read `REVIEW_PROPOSALS`. This release never lets anyone assign it (invites,
+  grant changes and presets refuse it), so no row should hold it; check
+  before an image-only rollback:
+
+  ```sql
+  SELECT count(*) FROM "EventCollaborator" WHERE 'REVIEW_PROPOSALS' = ANY(permissions);
+  SELECT count(*) FROM "EventCollaboratorInvite" WHERE 'REVIEW_PROPOSALS' = ANY(permissions);
+  SELECT count(*) FROM "CollaboratorPreset" WHERE 'REVIEW_PROPOSALS' = ANY(permissions);
+  ```
+
+  When all are 0, the previous release keeps working on the migrated schema
+  and ignores the new tables: call pages and `/proposal/` links are not found
+  while it runs, its worker fails a queued `proposal-received` receipt (this
+  release requeues it once after the roll-forward, within seven days), and
+  calls and proposals come back unchanged after the roll-forward. If a row
+  does hold the value (only possible once a later release makes it
+  assignable), remove it first:
+
+  ```sql
+  BEGIN;
+  DELETE FROM "EventCollaborator" WHERE permissions = ARRAY['REVIEW_PROPOSALS']::"EventPermission"[];
+  UPDATE "EventCollaborator" SET permissions = array_remove(permissions, 'REVIEW_PROPOSALS'::"EventPermission") WHERE 'REVIEW_PROPOSALS' = ANY(permissions);
+  DELETE FROM "EventCollaboratorInvite" WHERE permissions = ARRAY['REVIEW_PROPOSALS']::"EventPermission"[];
+  UPDATE "EventCollaboratorInvite" SET permissions = array_remove(permissions, 'REVIEW_PROPOSALS'::"EventPermission") WHERE 'REVIEW_PROPOSALS' = ANY(permissions);
+  DELETE FROM "CollaboratorPreset" WHERE permissions = ARRAY['REVIEW_PROPOSALS']::"EventPermission"[];
+  UPDATE "CollaboratorPreset" SET permissions = array_remove(permissions, 'REVIEW_PROPOSALS'::"EventPermission") WHERE 'REVIEW_PROPOSALS' = ANY(permissions);
+  COMMIT;
+  ```
+
+  PostgreSQL cannot drop an enum value; the value and tables can stay.
+- **Proposal review (call for speakers, part 2; no migration).** The
+  release with proposal review makes `REVIEW_PROPOSALS` assignable (the
+  **Review proposals** co-organiser grant, invites and presets) and starts
+  writing `ProposalReview` rows. It adds no schema change. Rolling back to
+  the part 1 release keeps working: that release reads the value, treats it
+  as an isolated grant that opens nothing (reviewers lose access until the
+  roll-forward) and ignores the reviews, which come back unchanged. While it
+  runs, an owner who edits such a co-organiser's grants must leave out
+  **Review proposals** (the older release refuses it). Rolling back further,
+  to a release without the enum value, needs the counts above to be 0 first:
+  run the removal block, which now finds rows.
+- **Before deploying.** The new `/proposal/{token}` route takes over the
+  path `/proposal/…`: an organisation whose slug is exactly `proposal` loses
+  its event pages there (they show "This link is no longer valid"); its
+  `/proposal` home page keeps working. New slugs can't be `proposal` any
+  more, but check existing data first. Organisers can't change a slug
+  themselves, so if a row comes back, agree a new slug with the
+  organisation's owner and rename it before deploying (links that used the
+  old slug stop working either way):
+
+  ```sql
+  SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'proposal';
+  -- Only if a row came back, with the agreed slug:
+  -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'proposal';
+  ```
+
+### `20270209060000_proposal_decisions`
+
+- **What it adds.** [Call for speakers](SPEAKER_CALL.md#decisions), part 3:
+  a new enum type `ProposalDecision` (`ACCEPTED`, `WAITLISTED`, `REJECTED`)
+  and four nullable columns on `SpeakerProposal`: `decision`,
+  `decisionSentAt`, `respondedAt` and `responseTokenHash` (unique index
+  `SpeakerProposal_responseTokenHash_key`, CHECK
+  `SpeakerProposal_response_token_hash_shape`), plus CHECK
+  `SpeakerProposal_decision_pending_only` (a decision only while the status
+  is `SUBMITTED` or `WAITLISTED`). It also swaps the unique index
+  `SpeakerProposal_eventSpeakerId_key` for the plain index
+  `SpeakerProposal_eventSpeakerId_idx`: one submitter's confirmed proposals
+  in a call now share one programme speaker. No backfill; no existing row
+  changes. The release also adds the outbox kinds `proposal-accepted`,
+  `proposal-waitlisted` and `proposal-rejected` (essential, listed in
+  `OUTBOX_KINDS_ADDED_AFTER_1_1`). `npm run db:verify` checks the two CHECKs
+  and the index.
+- **Locks.** `ADD COLUMN` without a default is a catalogue change (a brief
+  ACCESS EXCLUSIVE lock on `SpeakerProposal` only). Both CHECKs are added
+  `NOT VALID` and then validated (SHARE UPDATE EXCLUSIVE: reads and writes
+  go on). The unique index is built in the migration transaction (SHARE
+  lock on `SpeakerProposal`, so proposal writes wait while it builds; the
+  table holds hundreds of rows per call, so milliseconds); the plain
+  `eventSpeakerId` index is built the same way before the unique one is
+  dropped. No registration, check-in or event table is touched.
+- **Ordering.** Named to sort after every migration on the integration
+  branch and the open pull requests when it was written
+  (`scripts/check-migration-order.mjs`); it depends only on
+  `20270205020000_speaker_call`.
+- **Rollback.** No existing enum gains a value: the `SpeakerProposalStatus`
+  values this release starts writing (`ACCEPTED`, `WAITLISTED`, `REJECTED`,
+  `CONFIRMED`, `DECLINED`) already exist since `20270205020000_speaker_call`,
+  and the previous release's Prisma client never selects the new columns.
+  An image-only rollback therefore keeps working: proposals show their
+  status, an unsent decision waits unseen, the acceptance link
+  (`responseTokenHash`) is not recognised (the speaker's original manage
+  link still works, and signed-in speakers find the proposal on the call
+  page, though the older release has no Confirm button), and a queued
+  decision email fails once in the older worker and is requeued after the
+  roll-forward (within seven days). The columns, enum and constraints can
+  stay. Don't recreate the unique `eventSpeakerId` index once two proposals
+  share a speaker; the older release never relies on it.
+
+### `20270204100000_custom_roles`
+
+- **What it adds.** [Custom roles](PERMISSIONS.md#custom-roles): the tables
+  `OrganisationRole` (CHECKs `OrganisationRole_name_length`,
+  `_description_length`, `_permissions_count`; partial unique index
+  `OrganisationRole_organisationId_active_name_key` on
+  `(organisationId, lower(name))` for active roles) and `CollaboratorPreset`
+  (unique `(organisationId, name)`, CHECKs `CollaboratorPreset_name_length`
+  and `_permissions_count`), both `ON DELETE CASCADE` from `Organisation`;
+  nullable `Membership.customRoleId` and `OrganisationInvite.customRoleId`
+  (`ON DELETE SET NULL`) with the CHECKs `Membership_custom_role_member_only`
+  and `OrganisationInvite_custom_role_member_only`, and the index
+  `Membership_customRoleId_idx`. No enum values and no backfill: every
+  existing membership keeps `customRoleId` NULL and exactly its access.
+- **Locks.** `ALTER TABLE` on `Membership` and `OrganisationInvite` takes a
+  brief ACCESS EXCLUSIVE lock each (no default, no rewrite); the two CHECKs
+  are added `NOT VALID` and validated in the same transaction, a scan of
+  those small tables under that lock. The foreign keys take a SHARE ROW
+  EXCLUSIVE lock on `Organisation`, `OrganisationRole`, `Membership` and
+  `OrganisationInvite` until commit. No registration or check-in table is
+  touched.
+- **Rollback.** The previous release ignores the tables and columns, so an
+  image-only rollback keeps working, but **members with a custom role fall
+  back to the plain Member role** while it runs (the old checks look at the
+  role only), and the old checks still treat owners and admins as before.
+  Nothing is lost: the roles and assignments apply again after the
+  roll-forward. Roles archived or changed meanwhile cannot be changed from
+  the old release, which has no screen for them.
+
+### `20270204120100_badge_print_runs`
+
+- **What it adds.** Bulk badge printing ([Features](FEATURES.md), "Bulk badge
+  printing"; roadmap 5.2, steps 2 to 4): the tables `BadgePrint` (CHECKs
+  `BadgePrint_badge_count_range`, `_known_layout` and `_known_sort`; index on
+  `eventId, createdAt`) and `BadgePrintItem` (primary key on run and place,
+  unique run and registration, index on `rsvpId`, CHECK
+  `BadgePrintItem_position_range`), with `ON DELETE CASCADE` keys to `Event`,
+  `RSVP` and the run and an `ON DELETE SET NULL` key to `User`. No enum
+  values, no existing row changes and no tokens. `npm run db:verify` checks
+  the tables, CHECKs, indexes and keys.
+- **Locks.** Both tables are new and empty; adding the four foreign keys takes
+  a brief SHARE ROW EXCLUSIVE lock on `Event`, `User` and `RSVP` for the
+  catalogue change only, which does not block reads or writes of those rows.
+- **Rollback.** The previous release ignores both tables, so an image-only
+  rollback keeps working: the Print badges page and its runs are gone while
+  it runs (badges still print one at a time at the desk), and the recorded
+  runs are there again after the roll-forward. Nothing needs to be removed.
+
+### `20270204130000_volunteer_shifts`
+
+- **What it adds.** [Volunteer shifts](VOLUNTEER_SHIFTS.md): the enum
+  `CrewShiftAssignmentStatus` (`ASSIGNED`, `SIGNED_UP`, `CANCELLED`), the
+  value `MANAGE_VOLUNTEERS` on `EventPermission`, the boolean
+  `Event.crewShiftSignupEnabled` (`NOT NULL DEFAULT false`, a catalogue-only
+  change with no rewrite), the tables `CrewShift` and `CrewShiftAssignment`
+  (CHECKs `CrewShift_times`, `CrewShift_people_needed`,
+  `CrewShiftAssignment_check_out`, `CrewShiftAssignment_hours_override`,
+  `CrewShiftAssignment_removed`; composite foreign keys that carry
+  `eventId`), and a unique index on
+  `EventCrewMember(id, eventId)`. No backfill. New outbox kinds
+  `crew-shift-schedule` and `crew-shift-change` (in
+  `OUTBOX_KINDS_ADDED_AFTER_1_1`, so this release requeues them once if an
+  older worker failed them; both are opt-out-able `event_messages`).
+- **Locks.** The enum value takes a brief lock on the type. `ALTER TABLE
+  "Event"` takes ACCESS EXCLUSIVE until commit (no scan or rewrite).
+  `CREATE UNIQUE INDEX` on `EventCrewMember` takes SHARE while it builds, so
+  crew edits wait for a moment. The new tables start empty. Run it outside
+  doors-open hours like any migration that touches `Event`.
+- **Rollback.** The previous release cannot read an `EventCollaborator` row
+  whose permissions include `MANAGE_VOLUNTEERS` (its Prisma client fails on
+  the unknown enum value, so that co-organiser's dashboards throw). Before an
+  image-only rollback, check:
+
+  ```sql
+  SELECT count(*) FROM "EventCollaborator" WHERE 'MANAGE_VOLUNTEERS' = ANY(permissions);
+  ```
+
+  When it is 0, an image-only rollback is safe: the older release ignores
+  the shift tables and the new column, and its outbox worker fails any
+  queued shift email (requeued once after the roll-forward). Otherwise
+  remove the grant first, accepting that those co-organisers lose shift
+  access:
+
+  ```sql
+  BEGIN;
+  DELETE FROM "EventCollaborator" WHERE permissions = ARRAY['MANAGE_VOLUNTEERS']::"EventPermission"[];
+  UPDATE "EventCollaborator"
+  SET permissions = array_remove(permissions, 'MANAGE_VOLUNTEERS'::"EventPermission")
+  WHERE 'MANAGE_VOLUNTEERS' = ANY(permissions);
+  COMMIT;
+  ```
+
+  To remove the schema entirely (this deletes every shift and assignment):
+  `DROP TABLE "CrewShiftAssignment"; DROP TABLE "CrewShift"; DROP TYPE
+  "CrewShiftAssignmentStatus"; DROP INDEX "EventCrewMember_id_eventId_key";
+  ALTER TABLE "Event" DROP COLUMN "crewShiftSignupEnabled";`. PostgreSQL
+  cannot drop an enum value, so `MANAGE_VOLUNTEERS` stays in the type
+  (unused once the grants are removed).
+
+### `20270204130100_retention_policies`
+
+- **What it adds.** [Retention policies](RETENTION.md) (roadmap 2.3, off by
+  default): nullable `Organisation.retentionGuestMonths`,
+  `retentionAnswerMonths` and `retentionFeedbackTextMonths` (CHECK
+  `Organisation_retention_months_offered`), `Event.retentionMonths` (CHECK
+  `Event_retention_months_offered`), `InstanceSetting.retentionMaxGuestMonths`
+  and `auditLogRetentionMonths` (CHECKs `InstanceSetting_retention_max_offered`
+  and `InstanceSetting_audit_retention_offered`), and the table
+  `RetentionState` (CHECK `RetentionState_one_target`; unique `eventId`,
+  `eventGroupId` and `eventInstanceId`; index `RetentionState_noticeBatch_idx`;
+  every foreign key `ON DELETE CASCADE`), and the nullable
+  `OperationalHeartbeat.resumeAfter` (the retention job's hand-over cursor;
+  older releases never read it). No enum values, no backfill and no existing row changes. The
+  release also adds the outbox kind `retention-notice` (listed in
+  `OUTBOX_KINDS_ADDED_AFTER_1_1`) and the `OperationalHeartbeat` row
+  `retention-policies`, written on the first scheduler pass. `npm run
+  db:verify` checks the columns, the table, its CHECKs, indexes and keys.
+- **Locks.** Each `ALTER TABLE` takes a brief ACCESS EXCLUSIVE lock on
+  `Event`, `Organisation` or the one-row `InstanceSetting` until commit; the
+  `Event` and `Organisation` CHECKs are added `NOT VALID` and validated in the
+  same transaction over all-NULL columns, so registration waits only for the
+  scan of `Event` (run it outside doors-open hours on a very large instance).
+  The new table's foreign keys take a brief SHARE ROW EXCLUSIVE lock on
+  `Organisation`, `Event`, `EventGroup` and `EventInstance`. Adding
+  `OperationalHeartbeat.resumeAfter` is a catalogue change on a table of a
+  few rows.
+- **After the upgrade.** Nothing changes until an owner or the super-admin
+  chooses a period. The first daily run happens on the first scheduler pass;
+  Super admin → Operations shows when it last completed.
+- **Rollback.** The previous release ignores the columns and the table, so an
+  image-only rollback keeps working (no retention runs while it is in place).
+  Remove the schema only if you must, after rolling back the image:
+  `DROP TABLE "RetentionState"; ALTER TABLE "OperationalHeartbeat" DROP COLUMN "resumeAfter";
+  ALTER TABLE "Event" DROP COLUMN "retentionMonths";
+  ALTER TABLE "Organisation" DROP COLUMN "retentionGuestMonths", DROP COLUMN
+  "retentionAnswerMonths", DROP COLUMN "retentionFeedbackTextMonths"; ALTER
+  TABLE "InstanceSetting" DROP COLUMN "retentionMaxGuestMonths", DROP COLUMN
+  "auditLogRetentionMonths";` and delete the migration's row from
+  `_prisma_migrations`. Removed personal details cannot be restored except
+  from a backup.
+### `20270204130200_sponsor_portal`
+
+- **What it adds.** [Sponsor portal](SPONSOR_PORTAL.md), part 1: the
+  `EventPermission` value `MANAGE_SPONSORS`, the enum types
+  `SponsorRevisionStatus` and `SponsorDeliverableStatus`, and the tables
+  `EventSponsorContact` (unique `portalTokenHash` and `(sponsorId, email)`;
+  CHECKs `EventSponsorContact_token_digest_shape` and `_email_lower`),
+  `EventSponsorRevision` (CHECK `EventSponsorRevision_review_shape`; partial
+  unique index `EventSponsorRevision_one_pending`), `EventSponsorDeliverable`
+  and `EventSponsorDeliverableSubmission` (unique `(deliverableId,
+  sponsorId)`; CHECK `EventSponsorDeliverableSubmission_file_shape`), with
+  `ON DELETE CASCADE` keys to `EventSponsor`, `Event` and
+  `EventSponsorDeliverable` and `ON DELETE SET NULL` keys to
+  `EventSponsorContact` and `User`. No existing row changes and no backfill.
+  New outbox kinds `sponsor-portal-invite` and `sponsor-share-kit` (listed
+  for the once-only requeue).
+- **Locks.** The tables are new and empty. Adding their foreign keys takes a
+  brief SHARE ROW EXCLUSIVE lock on `EventSponsor`, `Event`,
+  `EventSponsorContact` and `User` for the catalogue change only, which does
+  not block reads or writes of those rows. `ALTER TYPE "EventPermission" ADD
+  VALUE` takes a brief lock on the type; the value is not used inside the
+  migration, so it runs in the migration transaction on PostgreSQL 12 and
+  later.
+- **Rollback.** The previous release ignores the tables, but its Prisma
+  client cannot read `MANAGE_SPONSORS`: once that grant is saved on any
+  co-organiser or pending invitation, the previous release's dashboards and
+  invitation pages fail for them. Before an image-only rollback, check
+  `SELECT count(*) FROM "EventCollaborator" WHERE 'MANAGE_SPONSORS' =
+  ANY(permissions);` and the same for `"EventCollaboratorInvite"`. If either
+  is not 0, remove the value (co-organisers keep their other grants; one whose
+  only grant it was loses access):
+
+  ```sql
+  BEGIN;
+  DELETE FROM "EventCollaborator" WHERE permissions = ARRAY['MANAGE_SPONSORS']::"EventPermission"[];
+  UPDATE "EventCollaborator" SET permissions = array_remove(permissions, 'MANAGE_SPONSORS'::"EventPermission") WHERE 'MANAGE_SPONSORS' = ANY(permissions);
+  DELETE FROM "EventCollaboratorInvite" WHERE permissions = ARRAY['MANAGE_SPONSORS']::"EventPermission"[];
+  UPDATE "EventCollaboratorInvite" SET permissions = array_remove(permissions, 'MANAGE_SPONSORS'::"EventPermission") WHERE 'MANAGE_SPONSORS' = ANY(permissions);
+  COMMIT;
+  ```
+
+  Portal links stop working while the previous release runs (it has no
+  `/sponsor` route) and work again after the roll-forward; a queued portal
+  or share kit email the previous worker fails is requeued once by this
+  release. To remove the schema: drop the four tables, then the two enum
+  types (the enum value itself cannot be dropped in place; it is harmless
+  once no row uses it). This deletes contacts, proposed changes,
+  deliverables and the records of sent files; delete the objects under
+  `organisations/*/sponsor-files/` as well.
+- **Before deploying.** The new `/sponsor/{token}` route takes over the
+  path `/sponsor/…`: an organisation whose slug is exactly `sponsor` loses
+  its event pages there (they answer "not found"); its `/sponsor` home page
+  keeps working. New slugs can't be `sponsor` any more, but check existing
+  data first and, if a row comes back, agree a new slug with the
+  organisation's owner and rename it before deploying:
+
+  ```sql
+  SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'sponsor';
+  -- Only if a row came back, with the agreed slug:
+  -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'sponsor';
+  ```
+### `20270209070000_api_idempotency_keys`
+
+- **What it adds.** [Machine API writes](API.md#idempotency): the
+  `ApiIdempotencyKey` table (SHA-256 digests of a client's key and request,
+  the stored response, created and expiry times) with the CHECKs
+  `ApiIdempotencyKey_digest_length`, `ApiIdempotencyKey_response_shape` and
+  `ApiIdempotencyKey_expiry_after_creation`, the unique index
+  `ApiIdempotencyKey_apiClientId_keyHash_key`, the index
+  `ApiIdempotencyKey_expiresAt_idx` and the foreign key
+  `ApiIdempotencyKey_apiClientId_fkey` to `ApiClient` (`ON DELETE CASCADE`).
+  No enum values, no backfill, no new outbox kind, no existing row changes.
+- **Locks.** Only the new, empty table is created and indexed; the foreign
+  key takes a brief SHARE ROW EXCLUSIVE lock on `ApiClient` (client edits
+  wait an instant; API reads only select it). Safe at any time.
+- **Rollback.** The previous release has no write routes and never reads the
+  table, so an image-only rollback keeps working; clients then get `404` or
+  `405` for writes. Rows expire within 24 hours, and the previous release's
+  retention pass does not remove them: drop the table once it is no longer
+  needed (`DROP TABLE "ApiIdempotencyKey";`). API check-ins already in the
+  door log keep source `'api'`, which the previous release reads (it is a
+  CHECK value, not an enum value). Clients that hold the new write scopes
+  keep them as stored strings, which the previous release ignores.
+
+### `20270208040000_api_client_actor`
+
+- **What it adds.** Groundwork for machine API writes ([API](API.md#writes)):
+  nullable `CheckInEvent.actorApiClientId` (no default) with the index
+  `CheckInEvent_actorApiClientId_idx` and the foreign key
+  `CheckInEvent_actorApiClientId_fkey` to `ApiClient` (`ON DELETE SET
+  NULL`); the value `'api'` in the `CheckInEvent_known_source` and
+  `RsvpDayCheckIn_known_source` CHECKs (both dropped and re-added with the
+  longer list); and the CHECK `CheckInEvent_api_actor_source` (only an `'api'`
+  row names an API client). No enum values, no backfill, no new outbox kind.
+  No route writes these values yet.
+- **Locks.** `ALTER TABLE "CheckInEvent"` and `ALTER TABLE "RsvpDayCheckIn"`
+  take ACCESS EXCLUSIVE on each until commit. The index build and the three
+  CHECK validations each scan `CheckInEvent` (or `RsvpDayCheckIn`) once under
+  that lock, and the foreign key briefly locks `ApiClient`; nothing is
+  rewritten. Check-ins and undos wait until it commits: quick, but run it
+  outside doors-open hours. On a large instance, pre-build the index first:
+  `CREATE INDEX CONCURRENTLY IF NOT EXISTS "CheckInEvent_actorApiClientId_idx"
+  ON "CheckInEvent"("actorApiClientId");` (the migration then skips it).
+- **Rollback.** The previous release ignores the column and never writes
+  `'api'`, so an image-only rollback keeps working. The new CHECK value is not
+  an enum value, so no row stops the previous release from reading the door
+  log; while no write routes exist there are no `'api'` rows. To remove the
+  schema once no `'api'` row exists: `ALTER TABLE "CheckInEvent" DROP
+  CONSTRAINT "CheckInEvent_api_actor_source", DROP CONSTRAINT
+  "CheckInEvent_actorApiClientId_fkey", DROP COLUMN "actorApiClientId";` and
+  re-add both known-source CHECKs without `'api'`.
+
+### `20270208030000_sponsor_staff_passes`
+
+- **What it adds.** [Sponsor portal](SPONSOR_PORTAL.md#staff-passes), part
+  2: `EventSponsor.staffPassLimit INTEGER NOT NULL DEFAULT 0` (CHECK
+  `EventSponsor_staff_pass_limit_range`, 0..100) and nullable
+  `RSVP.sponsorId` (index `RSVP_sponsorId_idx`; foreign key
+  `RSVP_sponsorId_fkey` to `EventSponsor`, `ON DELETE CASCADE`), with the
+  CHECKs `RSVP_sponsor_staff_shape` (a staff pass is a confirmed one-off
+  registration, not crew, a team member, a pass, a walk-in or a child, keyed
+  `sponsor:…` or `removed:…`) and `RSVP_sponsor_key` (only staff passes use a
+  `sponsor:` key). No enum values, no backfill, no new outbox kind (a staff
+  pass's ticket is an `rsvp-confirmation`).
+- **Locks.** One transaction. `ADD COLUMN` on `EventSponsor` and `RSVP` is
+  stored without a rewrite but takes ACCESS EXCLUSIVE on each, held until
+  commit, so every later step runs with both tables fully locked (adding the
+  foreign key and CHECKs `NOT VALID` and validating them afterwards gives no
+  lighter lock inside one transaction). The foreign key validation, the
+  CHECK validations (one scan of `EventSponsor` and of `RSVP` each) and the
+  index build (one scan of `RSVP`) all happen under that lock. Registration
+  and check-in wait for the migration: run it in a quiet window on large
+  instances.
+- **Rollback.** The previous release ignores both columns, so an image-only
+  rollback runs, with these effects while it runs: staff passes count against
+  capacity again (an event can show as full or over its limit; nobody is
+  moved or waitlisted), their guests can cancel them and organisers can edit
+  or remove them in Guests · People (an edit that changes the status or the
+  email fails on the CHECK: an email edit rewrites the key to `guest:…`),
+  they are worded as ordinary confirmations, and the portal shows
+  no staff section. Rolling forward restores everything. To remove the
+  schema:
+
+  ```sql
+  BEGIN;
+  DELETE FROM "RSVP" WHERE "sponsorId" IS NOT NULL; -- cancels every staff pass
+  ALTER TABLE "RSVP" DROP CONSTRAINT "RSVP_sponsor_key", DROP CONSTRAINT "RSVP_sponsor_staff_shape", DROP CONSTRAINT "RSVP_sponsorId_fkey";
+  DROP INDEX "RSVP_sponsorId_idx";
+  ALTER TABLE "RSVP" DROP COLUMN "sponsorId";
+  ALTER TABLE "EventSponsor" DROP CONSTRAINT "EventSponsor_staff_pass_limit_range", DROP COLUMN "staffPassLimit";
+  COMMIT;
+  ```
+
+### `20270209100000_sponsor_report`
+
+- **What it adds.** [Sponsor portal](SPONSOR_PORTAL.md#report), part 4:
+  `EventSponsor.reportShared` (boolean, default false),
+  `EventPageDailyStat.sponsorSectionViews` (integer, default 0; CHECK
+  `EventPageDailyStat_sponsor_section_views_non_negative`, added `NOT VALID`
+  and then validated) and the table `EventSponsorDailyStat` (primary key
+  `(sponsorId, day)`, CHECK `EventSponsorDailyStat_counts_non_negative`,
+  foreign key to `EventSponsor` `ON DELETE CASCADE`). No enum values, no
+  backfill, no new outbox kind; no sponsor's portal changes until an
+  organiser shares its report.
+- **Locks.** One transaction. Both `ADD COLUMN`s have constant defaults, so
+  neither rewrites its table, but each takes ACCESS EXCLUSIVE on
+  `EventPageDailyStat` and `EventSponsor` until commit: the scheduler's page
+  count flush and sponsor edits wait for the (short) commit. The CHECK
+  validation scans `EventPageDailyStat` (one row per event and day) once under
+  that lock. The new table's foreign key takes SHARE ROW EXCLUSIVE on
+  `EventSponsor` with nothing to validate.
+- **Rolling update.** The previous release's flush inserts page counts
+  without the new column (the default applies); a Partners section view
+  counter it takes from Redis during the overlap is dropped (a few
+  best-effort counts). Its `POST /api/visits` refuses the new section view
+  body with the usual empty 204, and its event page links sponsors straight
+  to their websites, so `/out/sponsor/:id` is only requested by pages the new
+  release rendered (an old replica that receives one answers its 404).
+- **Rollback.** The previous release ignores the columns and the table, so an
+  image-only rollback runs: while it runs, sponsor links go straight to the
+  websites, nothing new is counted for the report and the portal shows no
+  report; counts and sharing choices stay and reappear when rolling forward.
+  To remove the schema (deletes every count and sharing choice):
+
+  ```sql
+  BEGIN;
+  DROP TABLE "EventSponsorDailyStat";
+  ALTER TABLE "EventPageDailyStat" DROP CONSTRAINT "EventPageDailyStat_sponsor_section_views_non_negative", DROP COLUMN "sponsorSectionViews";
+  ALTER TABLE "EventSponsor" DROP COLUMN "reportShared";
+  COMMIT;
+  ```
+
+### `20270208060000_sponsor_leads`
+
+- **What it adds.** [Sponsor portal](SPONSOR_PORTAL.md#leads), part 3:
+  nullable `EventSponsor.boothCode` (unique index `EventSponsor_boothCode_key`;
+  CHECK `EventSponsor_booth_code_shape`, 22 base64url characters) and the table
+  `SponsorLead` (unique `(sponsorId, rsvpId)`, indexes on `rsvpId` and
+  `(sponsorId, consentAt)`; CHECKs `SponsorLead_shares_something` and
+  `SponsorLead_consent_version_shape`; foreign keys to `EventSponsor` and
+  `RSVP`, both `ON DELETE CASCADE`). No enum values, no backfill, no new
+  outbox kind; every existing sponsor keeps lead capture off.
+- **Locks.** One transaction. `ADD COLUMN` on `EventSponsor` (nullable, no
+  default) is stored without a rewrite but takes ACCESS EXCLUSIVE on
+  `EventSponsor` until commit; the unique index and the CHECK validation each
+  scan that small table once under it. The new table's foreign keys take SHARE
+  ROW EXCLUSIVE on `EventSponsor` and `RSVP` until commit: reads continue,
+  registration and check-in writes wait for the (short) commit, and nothing is
+  validated because `SponsorLead` is empty.
+- **Rollback.** The previous release ignores the column and the table, so an
+  image-only rollback runs: while it runs, the booth page is a 404, tickets
+  show no **Share with sponsors**, the portal shows no **Leads** card and no
+  one can withdraw (withdrawals wait for the roll forward); leads stay and
+  reappear when rolling forward. To remove the schema (deletes every lead):
+
+  ```sql
+  BEGIN;
+  DROP TABLE "SponsorLead";
+  ALTER TABLE "EventSponsor" DROP CONSTRAINT "EventSponsor_booth_code_shape";
+  DROP INDEX "EventSponsor_boothCode_key";
+  ALTER TABLE "EventSponsor" DROP COLUMN "boothCode";
+  COMMIT;
+  ```
+
+### `20270204150100_email_bounces`
+
+- **What it adds.** Bounce and complaint handling, part 1
+  ([Bounce handling](EMAIL_BOUNCES.md)): the tables `EmailSuppression` (HMAC
+  email key, reason, source, organisation for complaints, expiry for soft
+  bounces; CHECKs `EmailSuppression_email_key_shape`,
+  `_complaint_organisation` and `_soft_bounce_expiry`; partial unique indexes
+  `EmailSuppression_instance_key` and `EmailSuppression_organisation_key`),
+  `EmailSoftBounce` (one row per message, unique `outboxMessageId`) and
+  `EmailDeliveryDay` (daily counts; partial unique indexes
+  `EmailDeliveryDay_instance_key` and `_organisation_key`), with
+  `ON DELETE CASCADE` foreign keys to `Organisation`; the column
+  `EventBroadcast.bouncedCount INTEGER NOT NULL DEFAULT 0` (CHECK
+  `EventBroadcast_bounced_count_shape`); and the nullable columns
+  `InstanceSetting.bounceAlertBasisPoints` and `complaintAlertBasisPoints`
+  (CHECK `InstanceSetting_email_alert_thresholds`). No backfill, no new
+  outbox kind.
+- **New enum values (rollback note).** Two new enum types,
+  `EmailSuppressionReason` (`HARD_BOUNCE`, `SOFT_BOUNCE`, `COMPLAINT`,
+  `MANUAL`) and `EmailSuppressionSource` (`SMTP`, `BOUNCE_MAILBOX`,
+  `PROVIDER_WEBHOOK`, `SUPER_ADMIN`). Only the new `EmailSuppression` table
+  uses them, so the previous release never reads a row holding one and an
+  image-only rollback is safe. To remove them after rolling back for good:
+  `DROP TABLE "EmailSuppression"; DROP TYPE "EmailSuppressionReason"; DROP TYPE "EmailSuppressionSource";`
+  (and `DROP TABLE "EmailSoftBounce", "EmailDeliveryDay";`,
+  `ALTER TABLE "EventBroadcast" DROP CONSTRAINT "EventBroadcast_bounced_count_shape", DROP COLUMN "bouncedCount";`,
+  `ALTER TABLE "InstanceSetting" DROP CONSTRAINT "InstanceSetting_email_alert_thresholds", DROP COLUMN "bounceAlertBasisPoints", DROP COLUMN "complaintAlertBasisPoints";`).
+  Dropping the tables forgets every recorded bounce and complaint.
+- **Locks.** The new tables are empty; adding the two foreign keys takes a
+  brief SHARE ROW EXCLUSIVE lock on `Organisation` for the catalogue change
+  only. The new columns have a constant default or none, so PostgreSQL 11+
+  adds them without rewriting `EventBroadcast` or `InstanceSetting`; their
+  CHECKs are added `NOT VALID` (no scan under the ACCESS EXCLUSIVE lock) and
+  validated separately under SHARE UPDATE EXCLUSIVE, which blocks no reads or
+  writes.
+- **Configuration.** None. Classification needs no setup; suppressions are
+  keyed from `MFA_ENCRYPTION_KEY`, already required in production (rotating
+  it voids stored suppressions like stored opt-outs). The alert thresholds
+  default to 5% and 0.3% and are set on Super admin → Email; alerts go to the
+  existing alerts webhook.
+- **Rollback.** The previous release ignores the tables and columns. While
+  it runs, its worker retries hard bounces up to eight times, sends
+  non-essential mail to suppressed addresses and does not count sent mail;
+  recorded suppressions are kept and apply again after the roll-forward.
+
+### `20270205153140_wallet_pass_updates`
+
+- **What it adds.** [Wallet pass live updates](WALLET_PASSES.md#live-updates):
+  `InstanceSetting.walletLiveUpdatesEnabled` (boolean, `NOT NULL DEFAULT
+  false`, catalogue-only, no rewrite); new tables `WalletPass`,
+  `WalletPassToken` and `WalletDeviceRegistration` (foreign keys to
+  `Organisation` cascade, to `RSVP` and `Pass` `ON DELETE SET NULL`); the
+  trigger function `wallet_pass_mark_changed()` with triggers on `RSVP`,
+  `Event`, `EventPage`, `EventInstance`, `EventSeries`, `EventGroup`,
+  `Organisation` and `Pass`, and `wallet_pass_source_removed()` on
+  `WalletPass`. No enum values, no backfill, no new outbox kind. Nothing
+  happens until a super admin turns live updates on; the triggers write only
+  the (empty) `WalletPass` table and catch their own errors.
+- **Locks.** One transaction. `ALTER TABLE "InstanceSetting"` (one row) takes
+  ACCESS EXCLUSIVE briefly; the new tables' foreign keys take SHARE ROW
+  EXCLUSIVE on `Organisation`, `RSVP` and `Pass`, and each `CREATE TRIGGER`
+  takes SHARE ROW EXCLUSIVE on its table until commit, so registrations,
+  check-ins and event edits wait. Nothing is scanned: sub-second, but run it
+  outside doors-open hours.
+- **Rolling deploy.** The previous release never reads the new tables; while
+  both run, its writes still fire the triggers (harmless marks on an empty or
+  unused table). A pass downloaded from the new release during the rollout
+  may call the web service on an old replica, which answers 404: Wallet
+  retries later.
+- **Rollback.** Image-only rollback is safe: the old release ignores the
+  column and tables, and live passes simply stop updating (their QR codes
+  keep working). To remove the schema: drop the eleven `wallet_pass_*`
+  triggers, the two functions, the three tables and the column (this forgets
+  which passes were live; they stay static on guests' phones).
+
+### Guests' data requests (no migration)
+
+- **What it adds.** `/my-data` and `/my-data/:token`
+  ([Account deletion](ACCOUNT_DELETION.md#guests-without-an-account)): guests
+  who registered without an account get a one-hour link to cancel or remove
+  their registrations. No schema change: links are `VerificationToken` rows
+  (`guest-data:<address>`, purged hourly like the others). New outbox kind
+  `guest-data-link` (essential, account-access tier), listed in
+  `OUTBOX_KINDS_ADDED_AFTER_1_1`.
+- **Configuration.** None. The link needs `NEXT_PUBLIC_BASE_URL`, already
+  required, and the rate limits use the shared Redis like the others.
+- **Rollback.** Image-only rollback is safe. The previous release ignores the
+  `guest-data:` rows (they expire within the hour) and its worker fails a
+  queued `guest-data-link` once; this release requeues it after the
+  roll-forward, and the delivery check drops it if the link has expired by
+  then. Registrations already cancelled or anonymised stay so.
+- **Before deploying.** The new route takes over `/my-data` and
+  `/my-data/…`: an organisation whose slug is exactly `my-data` would lose its
+  home and event pages. New slugs can't be `my-data` any more; check existing
+  data first and rename such an organisation before deploying:
+
+  ```sql
+  SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'my-data';
+  ```
+
+### `20270207200300_account_deletion`
+
+- **What it adds.** Self-service account deletion and email change
+  ([Account deletion](ACCOUNT_DELETION.md)): nullable `User.deleteRequestedAt`,
+  `User.deleteScheduledAt`, `User.deleteAttemptedAt` and `User.pendingEmail`
+  (no defaults) and the index
+  `User_deleteScheduledAt_idx`. No enum values, no backfill. New outbox kinds
+  `account-deletion-scheduled`, `email-change-verification`,
+  `email-changed-notice` and `crew-removed-notice`, listed in
+  `OUTBOX_KINDS_ADDED_AFTER_1_1`.
+- **Locks.** Each `ADD COLUMN` is a catalogue change under a brief ACCESS
+  EXCLUSIVE lock on `User` (no rewrite). `CREATE INDEX` takes a SHARE lock on
+  `User` for one pass over the table: sign-ups, profile and security changes
+  wait for it; reads (sign-in checks, sessions) continue. On a large instance,
+  run it in a quiet window.
+- **Configuration.** None. The links need `NEXT_PUBLIC_BASE_URL`, already
+  required. Deletions run in the existing outbox scheduler pass (the worker or
+  `POST /api/internal/outbox`).
+- **Rollback.** The previous release ignores the columns. While it runs, a
+  pending deletion does not run, an account pending deletion can sign in again
+  (its sessions were already revoked), a pending email change cannot be
+  confirmed, and its worker fails the new email kinds once; this release
+  requeues them after the roll-forward. Deletions due during the rollback run
+  on the first pass after the roll-forward.
+
+### `20270207200000_email_provider_events`
+
+- **What it adds.** Bounce and complaint handling, part 3
+  ([Provider webhooks](EMAIL_BOUNCES.md#provider-webhooks)): the tables
+  `EmailFeedbackReceipt` (outbox message id and reason, primary key on both;
+  CHECKs `EmailFeedbackReceipt_reason_shape` and `_outbox_id_shape`) and
+  `EmailProviderWebhook` (one row per provider turned on; CHECK
+  `EmailProviderWebhook_value_shape`). No foreign key, no backfill, no new
+  outbox kind.
+- **New enum values (rollback note).** One new enum type,
+  `EmailEventProvider` (`SES`, `POSTMARK`, `SENDGRID`, `MAILGUN`, `BREVO`),
+  used only by `EmailProviderWebhook`, so the previous release never reads a
+  row holding one and an image-only rollback is safe. To remove it after
+  rolling back for good:
+  `DROP TABLE "EmailProviderWebhook", "EmailFeedbackReceipt"; DROP TYPE "EmailEventProvider";`
+  (this forgets the saved provider settings, which must be entered again).
+- **Locks.** Two new, empty tables and a type; no existing table is altered
+  and nothing references an existing table, so no lock is taken on one.
+- **Configuration.** None by default: every provider webhook is off. To use
+  one, the super-admin saves its topic, key or secret on Super admin → Email
+  and configures the provider with the URL shown there (an absolute
+  `NEXT_PUBLIC_BASE_URL` is needed for the URL to be complete). SES identity
+  notifications need "Include original headers" on (or configuration-set
+  event publishing, which returns the reference as tags).
+- **Rollback.** The previous release ignores both tables; its route table
+  has no `/api/email-events`, so providers get 404s and retry or drop the
+  reports for a while. Its worker sends mail without the `X-Yuyu-Ref`
+  header, so reports about mail it sent are recorded without an
+  organisation or broadcast after the roll-forward (a hard bounce still
+  suppresses the address).
+
+### `20270207200100_check_in_recorded_at`
+
+- **What it adds.** The machine API check-in feed ([API](API.md),
+  `checkins:read`): nullable `CheckInEvent.recordedAt TIMESTAMP(3)`, added
+  without a default, then given the default `timezone('UTC'::text, now())`
+  (the UTC start time of the writing transaction). Existing rows keep NULL,
+  and the feed falls back to their `occurredAt`. No enum values, no backfill,
+  no new outbox kind. `npm run db:verify` checks the column and its default.
+- **Locks.** Both statements change the catalogue only (no table rewrite, no
+  row updated), but `ALTER TABLE "CheckInEvent"` takes ACCESS EXCLUSIVE until
+  the migration commits, so check-in writes wait for that moment. It is
+  quick; run it outside doors-open hours anyway.
+- **Rollback.** The previous release never names the column, so its inserts
+  get the database default and an image-only rollback keeps working; the
+  `/api/v1/events/:eventId/check-ins` route does not exist there. To remove
+  the column for good (only together with the release that added it):
+  `ALTER TABLE "CheckInEvent" DROP COLUMN "recordedAt";`.
+
+### `20270207200110_check_in_recorded_at_index`
+
+- **What it adds.** `CheckInEvent_recordedAt_occurredAt_idx` on
+  `CheckInEvent("recordedAt", "occurredAt")`. The check-in feed bounds each
+  poll by the client's cursor, so a caught-up client reads only the rows
+  recorded since then (and older rows without a `recordedAt` by their
+  `occurredAt`) instead of every registration of the event. Additive only.
+- **Locks.** A plain `CREATE INDEX IF NOT EXISTS` (Prisma runs migrations in
+  a transaction): it takes a SHARE lock on `CheckInEvent`, so check-in writes
+  wait while it builds. Run it outside doors-open hours; on a large instance
+  create it first with
+  `CREATE INDEX CONCURRENTLY IF NOT EXISTS "CheckInEvent_recordedAt_occurredAt_idx" ON "CheckInEvent"("recordedAt", "occurredAt");`,
+  which makes the migration a no-op.
+- **Rollback.** The previous release never uses it; image-only rollback is
+  safe. To remove it: `DROP INDEX "CheckInEvent_recordedAt_occurredAt_idx";`.
+
+### `20270208050000_email_bounce_mailbox`
+
+- **What it adds.** Bounce handling, part 2, the bounce mailbox
+  ([Bounce handling](EMAIL_BOUNCES.md#the-bounce-mailbox)): the
+  `InstanceSetting` columns `bounceMailboxEnabled BOOLEAN NOT NULL DEFAULT
+  false`, `bounceMailboxAddress`, `bounceImapHost`, `bounceImapPort`
+  (CHECK `InstanceSetting_bounce_imap_port`, 1..65535),
+  `bounceImapSecure BOOLEAN NOT NULL DEFAULT true`, `bounceImapUser`,
+  `bounceImapPasswordEncrypted`, `bounceImapFolder` and
+  `bounceMailboxDeleteReports BOOLEAN NOT NULL DEFAULT true`, with CHECK
+  `InstanceSetting_bounce_mailbox_complete` (on only with an address, host,
+  user and password); the tables `EmailSendRecord` (outbox id, HMAC email
+  key with CHECK `EmailSendRecord_email_key_shape`, organisation, broadcast,
+  times; index on `createdAt`) and `EmailBounceMailboxState` (one row, CHECKs
+  `_single_row` and `_last_error_shape`). No foreign keys, no backfill, no
+  new outbox kind.
+- **New enum values.** None (`BOUNCE_MAILBOX` exists since
+  `20270204150100_email_bounces`).
+- **Locks.** `InstanceSetting` is one row: the new columns are nullable or
+  have a constant default, so PostgreSQL 11+ adds them under a brief ACCESS
+  EXCLUSIVE lock without a rewrite; the CHECKs are added `NOT VALID` and
+  validated separately under SHARE UPDATE EXCLUSIVE. The two new tables have
+  no foreign keys, so no other table is locked.
+- **Configuration.** None required: the mailbox is off until a super-admin
+  sets it up on Super admin → Email. It needs `MFA_ENCRYPTION_KEY` (already
+  required in production) for the VERP mac and the encrypted password;
+  rotating the key makes VERP addresses on mail already sent stop matching.
+  IMAP uses verified TLS 1.2+ in production (implicit TLS on 993, or STARTTLS
+  required), with the existing transport relaxations. The scheduler must
+  allow outbound IMAP from the app servers.
+- **Rollback.** The previous release ignores the columns and tables. While
+  it runs, its worker sends with the plain envelope sender and never polls;
+  reports about those messages are not matched. To remove everything after
+  rolling back for good:
+  `DROP TABLE "EmailSendRecord", "EmailBounceMailboxState";` and
+  `ALTER TABLE "InstanceSetting" DROP CONSTRAINT "InstanceSetting_bounce_imap_port", DROP CONSTRAINT "InstanceSetting_bounce_mailbox_complete", DROP COLUMN "bounceMailboxEnabled", DROP COLUMN "bounceMailboxAddress", DROP COLUMN "bounceImapHost", DROP COLUMN "bounceImapPort", DROP COLUMN "bounceImapSecure", DROP COLUMN "bounceImapUser", DROP COLUMN "bounceImapPasswordEncrypted", DROP COLUMN "bounceImapFolder", DROP COLUMN "bounceMailboxDeleteReports";`.
+
+### `20270209110000_mcp_oauth`
+
+- **What it adds.** [OAuth for hosted AI assistants](MCP.md#oauth-for-hosted-assistants-part-c)
+  (roadmap 8.2, part C): four new tables. `McpOAuthClient` (dynamically
+  registered clients: public `clientId`, an optional client secret digest,
+  the authentication method, declared name and home page, redirect URIs;
+  CHECKs on the method, the secret matching the method and 1 to 10 redirect
+  URIs), `McpOAuthAuthorizationCode` (single-use code digests with the PKCE
+  challenge, cascading from `McpOAuthClient`, `User` and `Organisation`;
+  `grantId` set null), `McpOAuthGrant` (a member's connection: scopes, access
+  and refresh token digests with unique indexes, expiries, revocation;
+  cascading from `McpOAuthClient`, `User` and `Organisation`) and
+  `McpOAuthRefreshTokenHistory` (rotated refresh-token digests, cascading
+  from the grant). No enum values, no backfill, no change to an existing
+  table. Nothing happens until an organisation has MCP on and a member
+  connects an assistant.
+- **Locks.** The tables are empty; their foreign keys take a brief SHARE ROW
+  EXCLUSIVE lock on `User` and `Organisation` for the catalogue change only,
+  and the CHECKs scan nothing.
+- **Configuration.** None new. OAuth uses `NEXT_PUBLIC_BASE_URL` as its
+  issuer and resource origin; production without it answers the discovery
+  and token endpoints with `503`. A proxy or CDN in front of the app must
+  pass `/.well-known/oauth-protected-resource`,
+  `/.well-known/oauth-protected-resource/api/mcp`,
+  `/.well-known/oauth-authorization-server`, `/oauth/authorize` and
+  `/api/mcp/oauth/*` through unchanged.
+- **Before deploying: an organisation with the slug `oauth`.** This release
+  adds `oauth` to the reserved slugs and a top-level `/oauth/authorize` page.
+  The reserved list only stops new organisations, and the `/oauth` route
+  takes precedence over organisation pages, so an existing organisation with
+  that slug would lose its public pages. Check first:
+  `SELECT "id", "name" FROM "Organisation" WHERE lower("slug") = 'oauth';`.
+  If a row comes back, agree a new slug with its owner, change it with an
+  `UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "id" = '<id>';`
+  before deploying, and tell the owner that old links change.
+- **Rollback.** No enum values, so an image-only rollback keeps working: the
+  previous release has no OAuth routes (they answer 404), ignores the four
+  tables and refuses OAuth access tokens at `/api/mcp` with its usual `401`;
+  assistants connected by API credential keep working. The previous
+  release's "sign out everywhere" does not revoke grants, which no longer
+  work there anyway. To remove the data:
+  `DROP TABLE "McpOAuthRefreshTokenHistory", "McpOAuthAuthorizationCode", "McpOAuthGrant", "McpOAuthClient";`.
+
+### `20270208190000_mcp_server`
+
+- **What it adds.** The [MCP server](MCP.md) for AI assistants (roadmap 8.2,
+  part A): the table `OrganisationMcpSettings` (organisation id as primary
+  key, `enabled` default false, `toolGroups` text array with a CHECK of at
+  most 16 entries) and the table `McpUsageDay` (organisation, UTC day, tool
+  name, call count; primary key on the three, CHECKs on the tool name's shape
+  and a non-negative count, an index on `day`), both with `ON DELETE CASCADE`
+  foreign keys to `Organisation`. No enum values, no backfill, no change to an
+  existing table. MCP stays off for every organisation until its owner turns
+  it on.
+- **Locks.** The tables are empty; the two foreign keys take a brief SHARE
+  ROW EXCLUSIVE lock on `Organisation` for the catalogue change only.
+- **Configuration.** None. The standalone build ships
+  `docs/agents/email-templates.md` for the MCP guide resource
+  (`outputFileTracingIncludes` in `next.config.ts`); a custom image that
+  copies only `.next/standalone` keeps it.
+- **Rollback.** No enum values, so an image-only rollback keeps working: the
+  previous release has no `/api/mcp` route and ignores both tables (MCP calls
+  then answer 404). The `mcp:use` scope stays on API clients and grants
+  nothing on the previous release. To remove the feature's data:
+  `DROP TABLE "McpUsageDay"; DROP TABLE "OrganisationMcpSettings";`.
+
+### `20270209080000_push_notifications`
+
+- **What it adds.** Push notifications, part 1 ([Push notifications](PUSH_NOTIFICATIONS.md)):
+  the tables `PushSubscription` (one browser or app per account or guest
+  registration; CHECKs `PushSubscription_one_owner`, `_known_platform`,
+  `_app_session`, `_endpoint_hash_shape`, `_known_categories`,
+  `_label_length`, `_failure_count`; unique `(endpointHash, userId)` and
+  `(endpointHash, rsvpId)`; cascading foreign keys to `User`, `RSVP` and
+  `MobileSession`) and `PushMessage` (the queue; CHECKs
+  `PushMessage_known_category`, `_site_path`, `_text_length`, `_kind_shape`;
+  unique `(subscriptionId, dedupeKey)`; cascading key to `PushSubscription`),
+  and four columns on `InstanceSetting` (`webPushEnabled` default false,
+  `webPushPublicKey`, `webPushPrivateKeyEncrypted`, `webPushSubject`). No
+  enum values (the queue reuses `OutboxStatus`), no backfill, no outbox kind.
+- **Locks.** The `ALTER TABLE` on the one-row `InstanceSetting` adds columns
+  with constant defaults: a catalogue change under a brief ACCESS EXCLUSIVE
+  lock. The four foreign keys take a brief SHARE ROW EXCLUSIVE lock on
+  `User`, `RSVP`, `MobileSession` and the new `PushSubscription` while the
+  catalogue changes; the new tables are empty, so nothing is validated. Reads
+  continue; writes to those tables wait only for that moment.
+- **Configuration.** None by default: push is off. To use it, a super admin
+  generates a key pair and turns it on in Super admin → Settings → Push
+  notifications (optionally with a `mailto:` or `https:` contact; blank uses
+  `NEXT_PUBLIC_BASE_URL`). The instance must reach the browsers' push
+  services over HTTPS (`fcm.googleapis.com`, `updates.push.services.mozilla.com`,
+  `web.push.apple.com` and `*.push.apple.com`, `*.notify.windows.com`);
+  allow them in an egress firewall. The private key is encrypted with
+  `MFA_ENCRYPTION_KEY`; rotating that key makes it unreadable (generate a new
+  pair; browsers turn notifications on again). Delivery runs in the existing
+  scheduler pass (the worker or `POST /api/internal/outbox`).
+- **Rollback.** The previous release ignores both tables and the columns:
+  nothing is pushed while it runs, and notifications queued before the
+  rollback expire unsent (the clean-up drops them after the roll-forward).
+  An image-only rollback is safe. To remove everything after rolling back for
+  good: `DROP TABLE "PushMessage", "PushSubscription"; ALTER TABLE "InstanceSetting" DROP COLUMN "webPushEnabled", DROP COLUMN "webPushPublicKey", DROP COLUMN "webPushPrivateKeyEncrypted", DROP COLUMN "webPushSubject";`.
+
+### `20270210040000_email_template_drafts`
+
+- **What it adds.** Email template drafts saved by AI assistants through MCP
+  (roadmap 8.2, part B; [Email templates](EMAIL_TEMPLATES.md#drafts-from-ai-assistants)):
+  the table `OrganisationEmailTemplateDraft` (one row per organisation and
+  kind, with the saved templates' CHECKs on kind shape, HTML length, subject
+  length and colour), a unique `(organisationId, kind)` index, an index on
+  `savedByApiClientId`, a foreign key cascading on `Organisation` and one
+  setting null on `ApiClient`. No enum values, no backfill, no change to an
+  existing table. Delivery never reads the table.
+- **Locks.** The table is empty; the two foreign keys take a brief SHARE ROW
+  EXCLUSIVE lock on `Organisation` and `ApiClient` for the catalogue change
+  only.
+- **Configuration.** None. The new scopes `email_templates:read` and
+  `email_templates:write` are plain strings on `ApiClientScope`; the new MCP
+  tool groups are strings in `OrganisationMcpSettings.toolGroups`.
+- **Rollback.** No enum values, so an image-only rollback keeps working: the
+  previous release ignores the table, lists no write tools, and treats the new
+  scopes and group names as unknown (they grant nothing). Drafts are not
+  sent by either release. To remove the feature's data:
+  `DROP TABLE "OrganisationEmailTemplateDraft";`.
+
+### `20270210050000_speaker_portal`
+
+- **What it adds.** [Speaker portal](SPEAKER_PORTAL.md) (roadmap 4.5): the
+  `EventPermission` value `MANAGE_SPEAKERS`, the enum type
+  `SpeakerRevisionStatus`, the tables `EventSpeakerRevision` (CHECK
+  `EventSpeakerRevision_review_shape`; partial unique index
+  `EventSpeakerRevision_one_pending`), `EventSpeakerQuestion` (unique
+  `(eventId, key)`) and `EventSpeakerAnswer` (unique `(speakerId,
+  questionId)`), and nullable columns `EventSpeaker.email`, `portalTokenHash`
+  (unique), `invitedAt`, `lastOpenedAt` (CHECKs `EventSpeaker_email_lower`
+  and `EventSpeaker_portal_token_hash_shape`; index on `email`),
+  `EventSessionSpeaker.confirmedAt`, `EventResource.speakerId`, `fileName`,
+  `fileSize` (CHECK `EventResource_speaker_slides_shape`; unique
+  `(eventSessionId, speakerId)`; `ON DELETE CASCADE` to `EventSpeaker`) and
+  `RSVP.speakerId` (CHECKs `RSVP_speaker_ticket_shape` and `RSVP_speaker_key`;
+  index; `ON DELETE CASCADE` to `EventSpeaker`), and `EventPage.speakerEditsLive`
+  (`NOT NULL DEFAULT false`) and `EventPage.speakerTickets` (`NOT NULL DEFAULT
+  true`). No backfill: every speaker keeps a null address and no link, so
+  nothing changes until an organiser invites one. New outbox kinds
+  `speaker-portal-invite` and `speaker-share-kit` (listed for the once-only
+  requeue).
+- **Locks.** Prisma applies the file in one transaction. The `ADD COLUMN`s on
+  `EventPage`, `EventResource`, `EventSessionSpeaker`, `EventSpeaker` and
+  `RSVP` are catalogue-only (nullable, or a constant default) but take ACCESS
+  EXCLUSIVE on each table until commit, so the CHECK validations (one scan of
+  `EventSpeaker`, `EventResource` and `RSVP` each), the foreign key
+  validations and the new indexes (one scan each) run while reads and writes
+  of those tables wait. Registration and check-in wait for the migration:
+  run it in a quiet window on large instances. `ALTER TYPE "EventPermission"
+  ADD VALUE` takes a brief lock on the type; the value is not used inside the
+  migration, so it runs in the migration transaction on PostgreSQL 12 and
+  later.
+- **Rollback.** The previous release ignores the new tables and columns, but
+  its Prisma client cannot read `MANAGE_SPEAKERS`: once that grant is saved on
+  any co-organiser or pending invitation, the previous release's dashboards
+  and invitation pages fail for them. Before an image-only rollback, check
+  `SELECT count(*) FROM "EventCollaborator" WHERE 'MANAGE_SPEAKERS' =
+  ANY(permissions);` and the same for `"EventCollaboratorInvite"`. If either
+  is not 0, remove the value (co-organisers keep their other grants; one whose
+  only grant it was loses access):
+
+  ```sql
+  BEGIN;
+  DELETE FROM "EventCollaborator" WHERE permissions = ARRAY['MANAGE_SPEAKERS']::"EventPermission"[];
+  UPDATE "EventCollaborator" SET permissions = array_remove(permissions, 'MANAGE_SPEAKERS'::"EventPermission") WHERE 'MANAGE_SPEAKERS' = ANY(permissions);
+  DELETE FROM "EventCollaboratorInvite" WHERE permissions = ARRAY['MANAGE_SPEAKERS']::"EventPermission"[];
+  UPDATE "EventCollaboratorInvite" SET permissions = array_remove(permissions, 'MANAGE_SPEAKERS'::"EventPermission") WHERE 'MANAGE_SPEAKERS' = ANY(permissions);
+  COMMIT;
+  ```
+
+  While the previous release runs, portal links and Account → Speaking answer
+  404 (it has no routes for them), and speaker tickets are ordinary confirmed
+  registrations it counts against capacity and lets the speaker cancel; they
+  are left out of capacity again after the roll-forward. A queued portal or
+  share kit email the previous worker fails is requeued once by this
+  release. To remove the schema: drop the three tables, the new columns
+  (removing speaker tickets first: `DELETE FROM "RSVP" WHERE "speakerId" IS
+  NOT NULL;`) and the enum type (the enum value itself cannot be dropped in
+  place; it is harmless once no row uses it); delete the objects under
+  `organisations/*/speaker-slides/` as well.
+- **Before deploying.** The new `/speaker/{token}` route takes over the path
+  `/speaker/…`: an organisation whose slug is exactly `speaker` loses its
+  event pages there (they answer "not found"); its `/speaker` home page keeps
+  working. New slugs can't be `speaker` any more, but check existing data
+  first and, if a row comes back, agree a new slug with the organisation's
+  owner and rename it before deploying:
+
+  ```sql
+  SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'speaker';
+  -- Only if a row came back, with the agreed slug:
+  -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'speaker';
+  ```
+
+### `20270210180000_push_app_channels`
+
+- **What it adds.** Push notifications, part 2 ([Push notifications](PUSH_NOTIFICATIONS.md#the-app-channels)):
+  nine columns on `InstanceSetting` for the app channels: `fcmEnabled`
+  (default false), `fcmProjectId`, `fcmServiceAccountEncrypted`,
+  `apnsEnabled` (default false), `apnsTeamId`, `apnsKeyId`, `apnsBundleId`,
+  `apnsPrivateKeyEncrypted` and `apnsSandbox` (default false). No new table,
+  constraint or enum value; app devices use the existing `PushSubscription`
+  rows (`platform` `android` or `ios`, with `mobileSessionId`).
+- **Locks.** One `ALTER TABLE` on the one-row `InstanceSetting` adding
+  nullable columns and constant defaults: a catalogue-only change under a
+  brief ACCESS EXCLUSIVE lock on that table alone. Nothing else is locked or
+  scanned.
+- **Configuration.** None by default: both app channels are off. To use
+  them, a super admin saves the Firebase project's service account key file
+  (Android) and the APNs Team ID, Key ID, bundle ID and `.p8` signing key
+  (iOS) in Super admin → Settings → Push notifications and turns each on. The
+  instance must reach `oauth2.googleapis.com` and `fcm.googleapis.com`
+  (Android) and `api.push.apple.com` over HTTP/2 (iOS; or
+  `api.sandbox.push.apple.com` for development builds) over HTTPS; allow
+  them in an egress firewall. The secrets are encrypted with
+  `MFA_ENCRYPTION_KEY`; rotating that key makes them unreadable (paste them
+  again). Delivery runs in the existing scheduler pass.
+- **Mobile API.** Contract 1.10.0 adds `/api/mobile/v1/me/push-devices`
+  (new paths only). Apps that do not call it are unaffected.
+- **Rollback.** The previous release ignores the columns. While web push is
+  on, its worker fails queued notifications for `android` and `ios` devices
+  (it has no app channel) and, after five, deletes the phone; its mobile API
+  has no route to register one. Phones get nothing until the roll-forward,
+  and the app registers again then. An image-only
+  rollback is safe. To remove the columns after rolling back for good:
+  `ALTER TABLE "InstanceSetting" DROP COLUMN "fcmEnabled", DROP COLUMN "fcmProjectId", DROP COLUMN "fcmServiceAccountEncrypted", DROP COLUMN "apnsEnabled", DROP COLUMN "apnsTeamId", DROP COLUMN "apnsKeyId", DROP COLUMN "apnsBundleId", DROP COLUMN "apnsPrivateKeyEncrypted", DROP COLUMN "apnsSandbox"; DELETE FROM "PushSubscription" WHERE "platform" IN ('android', 'ios');`.

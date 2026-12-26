@@ -10,7 +10,7 @@ import { cachedDateTimeFormat } from "@/lib/format/intlCache";
  */
 
 /** Shown as "Last updated" while nothing is saved. */
-export const BASE_PRIVACY_UPDATED = "25 December 2026";
+export const BASE_PRIVACY_UPDATED = "26 December 2026";
 
 export const BASE_PRIVACY_NOTICE =
   "This policy describes how Yuyu handles personal information. Each operator must add its own name, contact details, hosting providers, retention periods and the laws that apply to it, and should have it reviewed by a lawyer. It is not legal advice.";
@@ -34,10 +34,10 @@ export const BASE_PRIVACY_SECTIONS: readonly LegalSection[] = [
     title: "Information we collect",
     body: [
       "Account details. If you create an account, we store your name, email address and whether it has been verified, your password as a one-way hash, an optional profile picture, and your multi-factor authentication settings. If you sign in with Google, we receive your name, email address, profile picture and Google account identifier. We do not keep Google access tokens for new sign-ins.",
-      "Registrations. When you register for an event, with or without an account, we store your name, email address, registration status (such as confirmed, waitlisted, pending approval or rejected), your answers to the organiser’s questions, your ticket and when you checked in. Organisers choose their own questions, which can include a phone number, dietary or accessibility needs, and similar details.",
+      "Registrations. When you register for an event, with or without an account, we store your name, email address, registration status (such as confirmed, waitlisted, pending approval or rejected), your answers to the organiser’s questions, your ticket and when you checked in. If you choose to share your details with one of an event’s sponsors, we record which sponsor, whether you shared your name, your email address or both, when you agreed and which wording you saw. Organisers choose their own questions, which can include a phone number, dietary or accessibility needs, and similar details.",
       "Organisations and teams. We store who belongs to each organisation and their role, event co-organisers and their permissions, invitations including the invited email address, and who checked each guest in.",
       "Feedback and certificates. If you answer a feedback form, we store your answers. Organisers can make feedback anonymous. When a form also issues certificates, your answers are linked to your registration if you open the form from your personal link or while signed in; otherwise you give the email address you registered with, we email the certificate link to that address, and your answers are linked to your registration only if you open that link and confirm.",
-      "Information about other people. Organisers can publish speaker profiles with a name, photo, headline, biography and links, and can add guests to a list by hand. Organisers must have permission to share that information.",
+      "Information about other people. Organisers can publish speaker profiles with a name, photo, headline, biography and links, and can add guests to a list by hand. They can add a speaker’s email address, which is never published, so the speaker can use a private speaker portal to update their profile, confirm their sessions, upload slides and answer the organiser’s questions (such as travel or dietary needs, seen only by the organisers); we record when each speaker was invited and last opened it, and a speaker who confirms a session can receive a ticket for the event. They can also add people at their sponsors, with a name and email address, so those people can use a private sponsor portal; we record when each was invited and last opened it. Through that portal, sponsors can name their staff, with a name and email address, so those people receive a ticket for the event. Organisers must have permission to share that information.",
       "Uploads. Event covers, logos, speaker photos and profile pictures are checked, resized and re-encoded, and hidden metadata such as camera details and location is removed before they are stored.",
       "Technical and security information. Your IP address is used briefly to limit repeated requests and prevent abuse. It is not stored in our database. We keep an activity log of important actions, such as sign-ins, role changes, exports and check-ins, recording who did what and when.",
     ],
@@ -47,7 +47,7 @@ export const BASE_PRIVACY_SECTIONS: readonly LegalSection[] = [
     title: "How we use it",
     body: [
       "We use this information to run the service: to create and secure your account, publish events, take registrations, manage capacity and waitlists, issue tickets, check guests in, send event emails, collect feedback, issue certificates, and investigate security or technical problems.",
-      "We process it because it is needed to provide the service you asked for, because we and the organiser have a legitimate interest in running safe and well-organised events, because you gave your consent (for example, to an optional registration question), or because the law requires it.",
+      "We process it because it is needed to provide the service you asked for, because we and the organiser have a legitimate interest in running safe and well-organised events, because you gave your consent (for example, to an optional registration question, or to sharing your details with a sponsor), or because the law requires it.",
       "Yuyu does not sell personal information, does not show ads, does not take payments and does not build advertising profiles. Waitlists are handled automatically in the order people registered, but no decision with legal or similarly significant effects is made about you by automated means.",
     ],
   },
@@ -57,6 +57,7 @@ export const BASE_PRIVACY_SECTIONS: readonly LegalSection[] = [
     body: [
       "Organisers. People with the right role in the organisation hosting an event can see its guest list, registration answers, check-in records and feedback, and can download them as spreadsheets. Organisers decide who on their team has that access. Any member of an organisation may see the first names of recent guests on its dashboard.",
       "Door volunteers. Volunteers using a PIN-locked door station can look up and check in guests for that one event. They cannot download the guest list.",
+      "Sponsors. If an organiser turns this on for a sponsor, you can choose to share your name, your email address or both with that sponsor, by scanning the code at its stand or from your ticket page. Nothing is shared unless you confirm, and a sponsor never receives your ticket, its code or your registration answers. That sponsor can see and download what you chose while its sponsor portal works, and may contact you about its organisation or the event; it is responsible for how it uses your details, under its own privacy policy. You can withdraw from your ticket page at any time: the sponsor then stops seeing your details here, but a copy it already downloaded stays with it, so ask it directly to delete that copy.",
       "Connected tools. An organisation can connect its own tools through the Yuyu API. These can read event details and, if allowed, the display names, registration times and check-in times of confirmed guests. They never receive email addresses or registration answers.",
       "The operator. The operator’s administrators can see account and organisation details to support and protect the instance. Registration answers, passwords and tickets are not shown in these tools.",
       "The public. Public event pages show only what the organiser publishes, such as event details, speakers and, if the organiser chooses, the number of people registered. Guest names are not shown publicly, with one exception: when a hackathon organiser publishes the project gallery or results, a project entered by one person without a team is shown with that person's first name and the initial of their last name. Public organisation pages show a member count, not member names. Ticket, invitation and password-reset pages are not listed in search engines.",
@@ -67,7 +68,8 @@ export const BASE_PRIVACY_SECTIONS: readonly LegalSection[] = [
     title: "Service providers and third parties",
     body: [
       "The operator uses providers to run this instance, such as a hosting provider, file storage, a database, a cache used for rate limiting, an email provider and backups. These providers handle information only to provide their service.",
-      "Google. If you sign in with Google, Google shares your basic profile with us. Event pages with a venue show an embedded Google Map, and confirmation emails include an “Add to Google Calendar” link. When these load or are used, Google receives your IP address and the venue or event details under its own privacy policy.",
+      "Google. If you sign in with Google, Google shares your basic profile with us. Event pages with a venue show an embedded Google Map, and confirmation emails include an “Add to Google Calendar” link. When these load or are used, Google receives your IP address and the venue or event details under its own privacy policy. If an organisation offers wallet passes and you choose “Save to Google Wallet”, Google receives your name, the event details and your ticket’s QR code so it can keep the pass in your Google account. If this instance keeps passes up to date, later changes to the event or your ticket (a new time or place, a cancellation, a check-in) are sent to Google for that pass too.",
+      "Apple Wallet. If you choose “Add to Apple Wallet”, the pass file is downloaded to your device and holds your name, the event details and your ticket’s QR code. Apple Wallet keeps it on your device and may sync it through your iCloud account under Apple’s privacy policy. If this instance keeps passes up to date, your device registers the pass with this instance, and Apple’s push service tells the device when the pass has changed; that notice carries no details, and the device then downloads the new pass from this instance.",
       "Gravatar. Your account page may show your Gravatar picture. To do this, your browser sends Gravatar a one-way hash of your email address.",
       "We may also share information where the law requires it, or to protect the safety and rights of people using the service.",
     ],
@@ -96,7 +98,7 @@ export const BASE_PRIVACY_SECTIONS: readonly LegalSection[] = [
     id: "emails",
     title: "Emails we send",
     body: [
-      "We send emails needed for the service: registration confirmations with your ticket and a calendar file, updates when your registration is approved, rejected or moved off the waitlist, event invitations, co-organiser invitations, password resets and email verification.",
+      "We send emails needed for the service: registration confirmations with your ticket and a calendar file, updates when your registration is approved, rejected or moved off the waitlist, event invitations, co-organiser invitations, sponsor and speaker portal links and share kits that an organiser sends to sponsor contacts and speakers, password resets and email verification.",
       "Organisers can also email the people registered for their events, for example reminders, schedule changes, a thank-you note or a link to slides. These emails are about events you registered for. To stop receiving them, cancel your registration or contact the organiser.",
     ],
   },
@@ -113,7 +115,8 @@ export const BASE_PRIVACY_SECTIONS: readonly LegalSection[] = [
     title: "How long we keep it",
     body: [
       "Password-reset and email-verification links expire after one hour. Unused invitations to join an organisation expire after seven days. Requests to join a hackathon team have no expiry date; they are kept with the event's registrations until the team answers them or they are deleted. Copies of sent emails are deleted after 30 days by default, and those containing ticket or sign-in links are deleted as soon as they are sent.",
-      "Accounts, registrations, feedback and activity logs are kept until they are deleted by you, the organiser or the operator. If you cancel a registration before checking in, it is deleted. If an organisation is deleted, its events, guest lists, feedback and uploaded images are deleted with it. When you replace or remove a picture, such as a profile photo, logo or speaker photo, the old file is deleted; uploaded files that nothing uses any more are deleted within about a day.",
+      "Accounts, registrations, feedback and activity logs are kept until they are deleted by you, the organiser or the operator, or until a retention period described below ends. If you cancel a registration before checking in, it is deleted. A choice to share your details with a sponsor is deleted when you withdraw it, and with your registration. If an organisation is deleted, its events, guest lists, feedback and uploaded images are deleted with it. When you replace or remove a picture, such as a profile photo, logo or speaker photo, the old file is deleted; uploaded files that nothing uses any more are deleted within about a day.",
+      "An organisation may set a retention period: that long after each of its events ends, guests’ names, contact details and answers are anonymised or deleted, while counts and check-in totals are kept. The organisation’s owners are told 14 days before anything is removed. The operator may also limit how long any organisation keeps these details, and how long activity logs are kept.",
       "Backups may hold copies of deleted information for a limited time, as set by the operator. Ask the operator or organiser about their retention schedule.",
     ],
   },
@@ -235,7 +238,7 @@ function effectiveSettings(row: PrivacySettingsRow) {
 }
 
 /** The built-in policy's date; a saved change shows its own date only when later. */
-export const BASE_PRIVACY_UPDATED_AT = Date.UTC(2026, 11, 25);
+export const BASE_PRIVACY_UPDATED_AT = Date.UTC(2026, 11, 26);
 
 function paragraphsOf(section: LegalSection) {
   return Array.isArray(section.body) ? [...section.body] : [section.body];

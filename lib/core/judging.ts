@@ -12,11 +12,13 @@ import {
   SubmissionStatus,
 } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { guestRegistration } from "@/lib/registrationKinds";
 import { sqlUtcTimestamp, SQL_UTC_NOW } from "@/lib/sqlTimestamp";
 import { flattenZodErrors } from "@/app/actions/utils";
 import type { ActionErrorCode } from "@/app/actions/org";
 import { recordAuditEvent } from "@/lib/audit";
-import { isOrgAdmin } from "@/lib/permissions";
+import { hasOrgPermission, membershipsHoldingWhere } from "@/lib/permissions";
+import { CUSTOM_ROLE_GRANT_SELECT } from "@/lib/permissionCatalogue";
 import { escapeLikePattern, resolveTeamByManageToken } from "@/lib/core/teams";
 import {
   clampPage,
@@ -300,7 +302,7 @@ export async function resolveEntrantByTeamManageToken(rawToken: string): Promise
 export async function resolveEntrantForUser(userId: string, eventId: string): Promise<EntrantAuth | null> {
   if (!isId(userId) || !isId(eventId)) return null;
   // Crew tickets (docs/CREW.md) run the event; they never enter a project.
-  const rsvp = await prisma.rSVP.findFirst({ where: { eventId, userId, isCrew: false }, select: { id: true, teamId: true } });
+  const rsvp = await prisma.rSVP.findFirst({ where: { eventId, userId, ...guestRegistration }, select: { id: true, teamId: true } });
   if (!rsvp) return null;
   return rsvp.teamId
     ? { kind: "team-member", eventId, teamId: rsvp.teamId, userId }
@@ -363,7 +365,7 @@ async function lockedEntrant(tx: Prisma.TransactionClient, auth: EntrantAuth): P
       id: auth.rsvpId,
       eventId: auth.eventId,
       teamId: null,
-      isCrew: false,
+      ...guestRegistration,
       ...(auth.kind === "solo-owner" ? { userId: auth.userId } : { submissionLink: { is: { tokenHash: auth.tokenHash } } }),
     },
     select: { id: true, status: true, ...personSelect },
@@ -563,7 +565,7 @@ export async function requestSubmissionLink(holder: { rsvpId: string; eventId: s
       const event = await lockEventShared(tx, holder.eventId);
       if (!event?.submissionsEnabled || event.status !== EventStatus.PUBLISHED) return fail("This event is not taking project submissions.");
       const rsvp = await tx.rSVP.findFirst({
-        where: { id: holder.rsvpId, eventId: event.id, isCrew: false },
+        where: { id: holder.rsvpId, eventId: event.id, ...guestRegistration },
         select: { id: true, teamId: true, status: true, ...personSelect, submissionLink: { select: { createdAt: true } } },
       });
       if (!rsvp) return fail(NOT_FOUND);
@@ -922,13 +924,13 @@ export async function reinstateSubmission(ctx: JudgingOrganiserContext, submissi
 // Judges: eligibility, assignment, conflict of interest
 // ---------------------------------------------------------------------------
 
-/** Org OWNER/ADMIN or a JUDGE collaborator on this event, read inside the caller's transaction. */
+/** `events.manage` or a JUDGE collaborator on this event, read inside the caller's transaction. */
 async function isEligibleJudge(tx: Prisma.TransactionClient, organisationId: string, eventId: string, userId: string): Promise<boolean> {
   const [membership, grant] = await Promise.all([
-    tx.membership.findUnique({ where: { userId_organisationId: { userId, organisationId } }, select: { role: true } }),
+    tx.membership.findUnique({ where: { userId_organisationId: { userId, organisationId } }, select: { role: true, organisationId: true, customRole: CUSTOM_ROLE_GRANT_SELECT } }),
     tx.eventCollaborator.findFirst({ where: { eventId, userId, permissions: { has: EventPermission.JUDGE } }, select: { id: true } }),
   ]);
-  return Boolean((membership && isOrgAdmin(membership.role)) || grant);
+  return Boolean(hasOrgPermission(membership, "events.manage") || grant);
 }
 
 export type ConflictKeys = {
@@ -1038,18 +1040,20 @@ export function hasConflictOfInterest(submission: { teamId: string | null; rsvpI
 
 export type EligibleJudgeDto = { userId: string; name: string; email: string | null; kind: "admin" | "judge" };
 
-/** Organisation owners/admins and this event's JUDGE collaborators (organiser view). */
+/** Members holding `events.manage` and this event's JUDGE collaborators (organiser view). */
 export async function listEligibleJudges(ctx: JudgingOrganiserContext): Promise<EligibleJudgeDto[]> {
   const [admins, grants] = await Promise.all([
     prisma.membership.findMany({
-      where: { organisationId: ctx.organisationId, role: { in: ["OWNER", "ADMIN"] } },
+      where: membershipsHoldingWhere(ctx.organisationId, "events.manage"),
       select: { user: { select: { id: true, name: true, email: true } } },
-      orderBy: { createdAt: "asc" },
+      // The id breaks createdAt ties (rows made in one statement share it), so the
+      // order, and with it the judging cache key (judgingPanel), never changes between reads.
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     }),
     prisma.eventCollaborator.findMany({
       where: { eventId: ctx.eventId, event: { organisationId: ctx.organisationId }, permissions: { has: EventPermission.JUDGE } },
       select: { user: { select: { id: true, name: true, email: true } } },
-      orderBy: { createdAt: "asc" },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     }),
   ]);
   const seen = new Map<string, EligibleJudgeDto>();

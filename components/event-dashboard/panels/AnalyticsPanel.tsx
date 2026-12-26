@@ -6,7 +6,9 @@ import { loadCapacityUsed, loadRsvpStatusCounts } from "@/lib/eventDashboard/dat
 import { teamCapacityLabel } from "@/lib/teamCapacityDisplay";
 import { loadFeedbackCount } from "@/lib/eventDashboard/overview";
 import { loadSignupDays } from "@/lib/eventDashboard/timing";
-import { loadCheckInLists } from "@/lib/eventDashboard/checkInLists";
+import { isCustomList, loadCheckInLists } from "@/lib/eventDashboard/checkInLists";
+import { loadSessionAttendance } from "@/lib/eventDashboard/sessionAttendance";
+import { SessionAttendanceCard } from "../analytics/SessionAttendanceCard";
 import {
   loadArrivalQuarters,
   loadAttendanceOutcome,
@@ -38,6 +40,7 @@ import { loadEventPageVisits } from "@/lib/pageAnalytics/read";
 import { isPageAnalyticsEnabled } from "@/lib/pageAnalytics/record";
 import { StatusHistorySection } from "../analytics/StatusHistorySection";
 import { EmailReachCard } from "../analytics/EmailReachCard";
+import { ShareKitReachCard } from "../analytics/ShareKitReachCard";
 import { EventFormFunnelCard } from "@/components/analytics/FormFunnelCard";
 import { EventFieldDropOffCard } from "@/components/analytics/FieldDropOffCard";
 
@@ -51,13 +54,15 @@ export async function AnalyticsPanel({ ctx }: { ctx: EventDashboardContext }) {
   const ended = event.endDateTime < now;
   // Sign-ups are counted per local day in the database, up to now (or the event's end).
   const until = ended ? event.endDateTime : now;
-  const [counts, feedback, signupDays, units, visits, countingOn] = await Promise.all([
+  const [counts, feedback, signupDays, units, visits, countingOn, sessionRows] = await Promise.all([
     loadRsvpStatusCounts(event.id),
     loadFeedbackCount(event.id),
     loadSignupDays(event.id, until, event.timezone),
     teamMode ? loadCapacityUsed(event.id, event.registrationMode) : null,
     loadEventPageVisits(event.id, now),
     isPageAnalyticsEnabled(),
+    // Session check-in (docs/SESSION_CHECK_IN.md): attendance per session, against stars.
+    loadSessionAttendance(event.id, Boolean(event.page?.agendaEnabled)),
   ]);
   // The deeper sections are counts only (lib/eventDashboard/analytics.ts); the door ones load once check-in has started.
   const checkInStarted = counts.checkedIn > 0;
@@ -74,7 +79,7 @@ export async function AnalyticsPanel({ ctx }: { ctx: EventDashboardContext }) {
         loadRegistrationChoiceSummary(event.id),
       ]);
   const arrivals = arrivalWindowsFromQuarters(checkInQuarters, event.timezone);
-  const openLists = lists.filter((list) => !list.archived);
+  const openLists = lists.filter((list) => !list.archived && isCustomList(list));
   const steps = funnelSteps({ responded: counts.total, going: counts.confirmed, checkedIn: counts.checkedIn, feedback, ended });
   const checkedIn = steps.find((step) => step.key === "checkedIn")!.value;
   const summary = funnelSentence({ responded: counts.total, going: counts.confirmed, checkedIn, ended });
@@ -167,12 +172,14 @@ export async function AnalyticsPanel({ ctx }: { ctx: EventDashboardContext }) {
               {teams ? <TeamsCard teams={teams} /> : null}
             </div>
           ) : null}
+          {sessionRows.length > 0 ? <SessionAttendanceCard rows={sessionRows} timeZone={event.timezone} /> : null}
           {questions.length > 0 ? <RegistrationAnswersCard questions={questions} /> : null}
         </>
       )}
       <StatusHistorySection ctx={ctx} />
       {visits ? <PageVisitsCard visits={visits} scope="event" countingOff={!countingOn} /> : null}
       <EmailReachCard ctx={ctx} />
+      <ShareKitReachCard ctx={ctx} />
       {event.eventGroupId ? (
         // A grouped event registers only through its group's form, counted for the whole group (docs/EVENT_GROUPS.md).
         <section aria-labelledby="event-form-group-note-title" className="flex flex-col gap-1 rounded-xl border border-line bg-canvas p-5 sm:p-6">

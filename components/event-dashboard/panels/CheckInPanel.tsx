@@ -9,9 +9,13 @@ import { doorsStatus, seatDots, stationAutoOffNotice, type DoorsTone } from "@/c
 import { DoorStationControls } from "@/components/event-dashboard/check-in/DoorStationControls";
 import { DailyCheckInSettings } from "@/components/event-dashboard/check-in/DailyCheckInSettings";
 import { WalkInSettings } from "@/components/event-dashboard/check-in/WalkInSettings";
+import { DoorRegistrationLink } from "@/components/event-dashboard/check-in/DoorRegistrationLink";
+import { prisma } from "@/lib/db";
+import { DEFAULT_DOOR_OPENS_MINUTES, takesStandaloneWalkIns } from "@/lib/walkInRules";
 import { dailyCheckInIneligibility, formatCheckInDate } from "@/lib/checkInDays";
 import { NoPermission } from "./shared";
-import { loadCheckInLists, type CheckInListView } from "@/lib/eventDashboard/checkInLists";
+import { isCustomList, loadCheckInLists, type CheckInListView } from "@/lib/eventDashboard/checkInLists";
+import { SessionCheckInSettings } from "@/components/event-dashboard/check-in/SessionCheckInSettings";
 import { ManageCheckInListsDialog } from "@/components/checkin/ManageCheckInListsDialog";
 import { HelpLink } from "@/components/help/HelpLink";
 
@@ -36,17 +40,19 @@ export async function CheckInPanel({ ctx }: { ctx: EventDashboardContext }) {
   if (!permissions.canCheckIn) {
     if (!permissions.canManageCheckInLists) return <NoPermission>You do not have permission to operate check-in.</NoPermission>;
     // EDIT_DETAILS co-organisers set up the lists; scanning stays with CHECK_IN.
-    const lists = await loadCheckInLists(event.id);
+    const lists = (await loadCheckInLists(event.id)).filter(isCustomList);
     return (
       <div className="flex flex-col gap-5">
         <CheckInSettingsCard ctx={ctx} />
-        <CheckInListsCard organisationSlug={organisation.slug} eventId={event.id} lists={lists} checkInHref={null} canManage dailyCheckIn={event.dailyCheckIn} />
+        <CheckInListsCard organisationSlug={organisation.slug} eventId={event.id} lists={lists} checkInHref={null} canManage dailyCheckIn={event.dailyCheckIn} canManageStation={permissions.canManageCheckInStation} />
         <NoPermission>Checking guests in needs the check-in permission.</NoPermission>
       </div>
     );
   }
 
-  const [desk, lists] = await Promise.all([loadCheckInDesk(ctx), loadCheckInLists(event.id)]);
+  const [desk, allLists] = await Promise.all([loadCheckInDesk(ctx), loadCheckInLists(event.id)]);
+  // Session lists (docs/SESSION_CHECK_IN.md) live in the desk's session picker, not here.
+  const lists = allLists.filter(isCustomList);
   const doors = doorsStatus({ start: event.startDateTime, end: event.endDateTime, timezone: event.timezone, now, cancelled: event.status === "CANCELLED" });
   const { seats, lit } = seatDots(desk.checkedIn, desk.confirmed);
   const autoOffNotice = stationAutoOffNotice({ pinSet: desk.stationPinSet, expired: desk.stationExpired, offAt: desk.stationAutoOffAt, end: event.endDateTime, timezone: event.timezone, now });
@@ -118,7 +124,7 @@ export async function CheckInPanel({ ctx }: { ctx: EventDashboardContext }) {
           {desk.canManageStation ? (
             <DoorStationControls organisationSlug={organisation.slug} eventId={event.id} stationUrl={desk.stationUrl} enabled={desk.stationEnabled} expired={desk.stationExpired} pinSet={desk.stationPinSet} />
           ) : (
-            <p className="text-sm text-ink-muted">Only organisation admins can turn the station on, show its PIN, or change it.</p>
+            <p className="text-sm text-ink-muted">Only owners, admins and roles that manage every event can turn the station on, show its PIN, or change it.</p>
           )}
         </section>
 
@@ -138,7 +144,7 @@ export async function CheckInPanel({ ctx }: { ctx: EventDashboardContext }) {
 
         <CheckInSettingsCard ctx={ctx} />
 
-        <CheckInListsCard organisationSlug={organisation.slug} eventId={event.id} lists={lists} checkInHref={checkInHref} canManage={permissions.canManageCheckInLists} dailyCheckIn={event.dailyCheckIn} className="md:col-span-2 xl:col-span-3" />
+        <CheckInListsCard organisationSlug={organisation.slug} eventId={event.id} lists={lists} checkInHref={checkInHref} canManage={permissions.canManageCheckInLists} dailyCheckIn={event.dailyCheckIn} canManageStation={permissions.canManageCheckInStation} className="md:col-span-2 xl:col-span-3" />
 
         <section aria-labelledby="checkin-attendance-title" className={cn(cardClass, "md:col-span-2 xl:col-span-1")}>
           <h2 id="checkin-attendance-title" className="text-h4 text-ink">Attendance</h2>
@@ -169,22 +175,31 @@ export async function CheckInPanel({ ctx }: { ctx: EventDashboardContext }) {
 }
 
 /**
- * "Check-in settings": separate check-in for each day (docs/DAILY_CHECK_IN.md).
- * Shown only on events that run on several days, or that already have it on,
- * to people who can edit the event.
+ * "Check-in settings": separate check-in for each day (docs/DAILY_CHECK_IN.md)
+ * on events that run on several days, or that already have it on, and walk-in
+ * entry: by pass scan in an event group (docs/EVENT_GROUPS.md), or at the desk
+ * and through the door registration link for individual events outside a
+ * group (docs/FEATURES.md, "On-the-spot registration"), and session
+ * check-in (docs/SESSION_CHECK_IN.md). Shown to people who can edit the event.
  */
-function CheckInSettingsCard({ ctx }: { ctx: EventDashboardContext }) {
+async function CheckInSettingsCard({ ctx }: { ctx: EventDashboardContext }) {
   const { event, permissions, organisation } = ctx;
   const ineligible = dailyCheckInIneligibility(event);
   const showDaily = !ineligible || event.dailyCheckIn;
-  // Walk-in entry: only events in an event group, where people carry a pass (docs/EVENT_GROUPS.md).
-  const showWalkIns = Boolean(event.eventGroupId);
-  if (!permissions.canManageCheckInLists || (!showDaily && !showWalkIns)) return null;
+  // Team events stay registration only.
+  const standalone = !event.eventGroupId && event.registrationMode === "INDIVIDUAL";
+  const showWalkIns = Boolean(event.eventGroupId) || standalone;
+  if (!permissions.canManageCheckInLists) return null;
+  const publishedSessions = event.sessions.filter((session) => session.visibility === "PUBLISHED").length;
+  // Session check-in is offered once the event has a programme, or while it is on.
+  const showSessions = publishedSessions > 0 || event.sessionCheckIn;
+  if (!showDaily && !showWalkIns && !showSessions) return null;
+  const door = standalone && takesStandaloneWalkIns(event) ? await prisma.eventDoorRegistration.findUnique({ where: { eventId: event.id }, select: { opensMinutesBefore: true, keyCreatedAt: true } }) : null;
   return (
     <section aria-labelledby="checkin-settings-title" className={cardClass}>
       <div className="flex items-center gap-1">
         <h2 id="checkin-settings-title" className="text-h4 text-ink">Check-in settings</h2>
-        <HelpLink article={showWalkIns ? "check-in/walk-ins" : "check-in/daily-check-in"} />
+        <HelpLink article={standalone ? "check-in/on-the-spot-registration" : showWalkIns ? "check-in/walk-ins" : showDaily ? "check-in/daily-check-in" : "check-in/session-check-in"} />
       </div>
       {showWalkIns ? (
         <WalkInSettings
@@ -196,14 +211,37 @@ function CheckInSettingsCard({ ctx }: { ctx: EventDashboardContext }) {
           stationCanAdmitWalkIns={event.stationCanAdmitWalkIns}
           stationCanOverrideCapacity={event.stationCanOverrideCapacity}
           canManage={permissions.canManageCheckInStation}
+          standalone={standalone}
+        />
+      ) : null}
+      {standalone && takesStandaloneWalkIns(event) ? (
+        <DoorRegistrationLink
+          organisationSlug={organisation.slug}
+          eventId={event.id}
+          eventSlug={event.slug}
+          on={door != null}
+          opensMinutesBefore={door?.opensMinutesBefore ?? DEFAULT_DOOR_OPENS_MINUTES}
+          keyCreatedAt={door?.keyCreatedAt.toISOString() ?? null}
+          timeZone={event.timezone}
+          canManage={permissions.canManageCheckInStation}
         />
       ) : null}
       {showDaily ? <DailyCheckInSettings organisationSlug={organisation.slug} eventId={event.id} enabled={event.dailyCheckIn} dayStartMinute={event.checkInDayStartMinute} ineligibleReason={ineligible} /> : null}
+      {showSessions ? (
+        <SessionCheckInSettings
+          organisationSlug={organisation.slug}
+          eventId={event.id}
+          enabled={event.sessionCheckIn}
+          stationEnabled={event.stationSessionCheckIn}
+          publishedSessions={publishedSessions}
+          canManageStation={permissions.canManageCheckInStation}
+        />
+      ) : null}
     </section>
   );
 }
 
-function CheckInListsCard({ organisationSlug, eventId, lists, checkInHref, canManage, dailyCheckIn = false, className }: {
+function CheckInListsCard({ organisationSlug, eventId, lists, checkInHref, canManage, dailyCheckIn = false, canManageStation = false, className }: {
   organisationSlug: string;
   eventId: string;
   lists: CheckInListView[];
@@ -212,6 +250,8 @@ function CheckInListsCard({ organisationSlug, eventId, lists, checkInHref, canMa
   /** The desk link, or null when the viewer cannot scan. */
   checkInHref: string | null;
   canManage: boolean;
+  /** Organisation `events.manage`: may allow lists at the door station. */
+  canManageStation?: boolean;
   className?: string;
 }) {
   const open = lists.filter((list) => !list.archived);
@@ -222,7 +262,7 @@ function CheckInListsCard({ organisationSlug, eventId, lists, checkInHref, canMa
           <h2 id="checkin-lists-title" className="text-h4 text-ink">Check-in lists</h2>
           <HelpLink article="check-in/check-in-lists" />
         </div>
-        {canManage ? <ManageCheckInListsDialog organisationSlug={organisationSlug} eventId={eventId} lists={lists} perDayAvailable={dailyCheckIn} /> : null}
+        {canManage ? <ManageCheckInListsDialog organisationSlug={organisationSlug} eventId={eventId} lists={lists} perDayAvailable={dailyCheckIn} canManageStation={canManageStation} /> : null}
       </div>
       <p className="text-sm text-ink-secondary">
         Track more than the door: swag, meals or workshops. Each list counts who has collected it, separately from entry check-in.
@@ -239,6 +279,7 @@ function CheckInListsCard({ organisationSlug, eventId, lists, checkInHref, canMa
                   <span className="font-semibold text-ink">{list.collected}</span> / {list.eligible} collected
                   {list.requiresEntryCheckIn ? " · after entry check-in" : ""}
                   {list.eventDay ? ` · ${formatCheckInDate(list.eventDay)} only` : ""}
+                  {list.stationEnabled ? " · at the door station" : ""}
                 </p>
               </div>
               {checkInHref ? (

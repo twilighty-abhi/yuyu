@@ -76,8 +76,12 @@ export function StatusMixCard({ status }: { status: StatusMix }) {
 }
 
 export function AudienceMixCard({ mix, crewIncluded }: { mix: AudienceMix; crewIncluded: boolean }) {
-  const labels = ["Signed-in accounts", "Guests without an account", "Group passes", "Children", "Walk-ins at the door", ...(crewIncluded ? ["Crew"] : [])];
-  const values = [mix.accounts, mix.guests, mix.passes, mix.children, mix.walkins, ...(crewIncluded ? [mix.crew] : [])];
+  // Sponsor staff passes (docs/SPONSOR_PORTAL.md) and speaker tickets
+  // (docs/SPEAKER_PORTAL.md) are opt-in, so their bars show only when there are some.
+  const staff = mix.sponsorStaff > 0;
+  const speakers = mix.speakers > 0;
+  const labels = ["Signed-in accounts", "Guests without an account", "Group passes", "Children", "Walk-ins at the door", ...(staff ? ["Sponsor staff passes"] : []), ...(speakers ? ["Speaker tickets"] : []), ...(crewIncluded ? ["Crew"] : [])];
+  const values = [mix.accounts, mix.guests, mix.passes, mix.children, mix.walkins, ...(staff ? [mix.sponsorStaff] : []), ...(speakers ? [mix.speakers] : []), ...(crewIncluded ? [mix.crew] : [])];
   const masked = suppressSplit(values);
   return (
     <Section id="org-analytics-mix-title" title="Who took a place" caption="Confirmed places by kind of registration. A group pass is one place per pass; walk-ins are counted once, as walk-ins.">

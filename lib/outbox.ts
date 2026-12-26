@@ -2,9 +2,11 @@ import "server-only";
 
 import { EventStatus, OutboxStatus, Prisma, RsvpStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { sendApprovalNotification, sendAttendanceCheckEmail, sendEmailTemplateTest, sendCollaboratorInvitation, sendEventBroadcast, sendEventInvitation, sendGroupBookingEmail, sendResultsPublishedEmail, sendRSVPConfirmation, sendSubmissionLinkEmail, sendSubmissionReceivedEmail, sendTeamCreatedEmail, sendTeamMemberAddedEmail } from "@/lib/email";
+import { sendApprovalNotification, sendAttendanceCheckEmail, sendEmailTemplateTest, sendCollaboratorInvitation, sendEventBroadcast, sendEventInvitation, sendGroupBookingEmail, sendProposalReceivedEmail, sendResultsPublishedEmail, sendRSVPConfirmation, sendSubmissionLinkEmail, sendSubmissionReceivedEmail, sendTeamCreatedEmail, sendTeamMemberAddedEmail } from "@/lib/email";
 import { hashSubmissionLinkToken, isSubmissionTokenShape, resultsPath, submissionLinkPath } from "@/lib/submissionToken";
 import { deliverFeedbackCertificateMail, FEEDBACK_CERTIFICATE_OUTBOX_KIND } from "@/lib/feedbackCertificateMail";
+import { SPONSOR_PORTAL_INVITE_KIND, SPONSOR_PORTAL_OUTBOX_KINDS, deliverSponsorPortalMessage, isSponsorPortalOutboxKind } from "@/lib/sponsorPortalOutbox";
+import { SPEAKER_PORTAL_INVITE_KIND, SPEAKER_PORTAL_OUTBOX_KINDS, deliverSpeakerPortalMessage, isSpeakerPortalOutboxKind } from "@/lib/speakerPortalOutbox";
 import { hashTeamManageToken, isTeamTokenShape, teamJoinPath, teamManagePath } from "@/lib/teamToken";
 import { hashPassManageToken, isPassTokenShape, passManagePath, passPrintPath, passViewPath } from "@/lib/passTokens";
 import { formatDayTime } from "@/lib/format/datetime";
@@ -19,10 +21,34 @@ import { sendEmailVerificationEmail } from "@/lib/email/emailVerification";
 import { sendRegistrationSignInEmail } from "@/lib/email/registrationSignIn";
 import { isMfaLockoutSurface, sendMfaLockoutNoticeEmail, type MfaLockoutSurface } from "@/lib/email/securityNotice";
 import { describeOperationalError } from "@/lib/redactSensitiveText";
-import { reportOpsAlert } from "@/lib/opsAlerts";
+import { logOpsError, reportOpsAlert } from "@/lib/opsAlerts";
 import { isSmtpConnectionError, isSmtpErrorBeforeMessage } from "@/lib/email/sendRate";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { markOrganisationsServed } from "@/lib/deliveryTurn";
+import { queueRegistrationApprovedPush } from "@/lib/push/notify";
+import { deliveryPreference } from "@/lib/email/preferences";
+import { isAnonymisedEmail } from "@/lib/personalData/placeholder";
+import { ACCOUNT_DELETION_SCHEDULED_KIND, ACCOUNT_LIFECYCLE_CAPABILITY_KINDS, ACCOUNT_LIFECYCLE_OUTBOX_KINDS, deliverAccountLifecycleMessage, EMAIL_CHANGE_VERIFICATION_KIND, GUEST_DATA_LINK_KIND } from "@/lib/accountLifecycleMail";
+import { hashProposalManageToken, isProposalTokenShape, proposalManagePath } from "@/lib/speakerCallTokens";
+import { speakerCallPath } from "@/lib/speakerCall";
+import { classifySmtpRejection, HARD_BOUNCE_LAST_ERROR_PREFIX, hardBounceLastError } from "@/lib/email/bounceClassification";
+import { emailKey, emailKeysConfigured } from "@/lib/email/emailKey";
+import { recordHardBounce, recordSoftBounce } from "@/lib/core/emailSuppressions";
+import { recordSentForBounceMailbox } from "@/lib/core/bounceMailboxReports";
+import { getBounceEnvelopeAddress } from "@/lib/email/bounceMailboxSettings";
+import { isVerpOutboxId } from "@/lib/email/verp";
+import { claimFeedbackReceipt } from "@/lib/core/emailProviderEvents";
+import { outboxMessageIdHeader, setCurrentMessageReference, setReferenceProviders, withMessageReferences } from "@/lib/email/messageReference";
+import { enabledEmailEventProviders } from "@/lib/email/providerWebhookSettings";
+import { addDeliveryCounts, checkEmailRateAlerts, createDeliveryTally } from "@/lib/email/deliveryStats";
+import { announcementStillDeliverable, followConfirmPath, hashFollowToken, isFollowTokenShape } from "@/lib/followers/rules";
+import { sendFollowerConfirmEmail, sendFollowerNewEventEmail } from "@/lib/email/followers";
+import { asRetentionNoticePayload, RETENTION_NOTICE_OUTBOX_KIND, sendRetentionNoticeEmail, type RetentionNoticePayload } from "@/lib/email/retentionNotice";
+import { isRetentionNoticeCurrent, markRetentionNoticeDelivered } from "@/lib/retention/notices";
+import { CREW_SHIFT_CHANGE_KIND, CREW_SHIFT_OUTBOX_KINDS, CREW_SHIFT_SCHEDULE_KIND, deliverCrewShiftEmail } from "@/lib/crewShiftEmails";
+import { calendarUid } from "@/lib/calendarInvite";
+import { deliverProposalDecision, isProposalDecisionKind, proposalDecisionHasCapability } from "@/lib/proposalDecisionMail";
+import { DECISION_OUTBOX_KIND_LIST } from "@/lib/proposalDecisions";
 
 type OutboxClient = Prisma.TransactionClient | typeof prisma;
 
@@ -115,6 +141,15 @@ export type TeamMemberAddedPayload = {
 export type SubmissionReceivedPayload = { to: string; submissionId: string; recipientName?: string };
 
 /**
+ * The receipt for a call-for-speakers proposal (docs/SPEAKER_CALL.md), sent
+ * to the address on the proposal. A proposal sent by email carries its raw
+ * manage token (a capability that exists nowhere else); the message is
+ * dropped when the proposal is gone, withdrawn, or its link was replaced.
+ * A signed-in speaker's receipt links to the call page instead.
+ */
+export type ProposalReceivedPayload = { to: string; proposalId: string; manageToken?: string };
+
+/**
  * A solo registrant's `/submit/{token}` link, sent only to the RSVP's own
  * address. Carries the raw token (a capability), which exists nowhere else;
  * dropped when the link was regenerated or the registration removed.
@@ -145,6 +180,8 @@ type EventInvitePayload = {
   organisationName: string;
   orgSlug: string;
   eventSlug: string;
+  /** The invited event's id; absent from invitations queued before email preferences, which are found by slugs. */
+  eventId?: string;
   expiresAt?: string;
 };
 
@@ -299,13 +336,18 @@ export async function enqueueRsvpStatusNotification(
   client: OutboxClient,
   payload: RsvpStatusPayload,
 ) {
-  return client.outboxMessage.create({
+  const message = await client.outboxMessage.create({
     data: {
       kind: "rsvp-status",
       payload: payload as Prisma.InputJsonValue,
       organisationId: await organisationForTicket(client, payload.checkInToken),
     },
   });
+  // "You're in" on the guest's push devices too (docs/PUSH_NOTIFICATIONS.md),
+  // in the same transaction, wherever a registration is approved or comes off
+  // the waitlist. Nothing is queued while web push is off.
+  if (payload.approved && payload.checkInToken) await queueRegistrationApprovedPush(client, payload.checkInToken);
+  return message;
 }
 
 export async function enqueueGroupBooking(client: OutboxClient, payload: GroupBookingPayload) {
@@ -328,6 +370,11 @@ export async function enqueueTeamMemberAdded(client: OutboxClient, payload: Team
 export async function enqueueSubmissionReceived(client: OutboxClient, payload: SubmissionReceivedPayload) {
   const submission = await client.submission.findUnique({ where: { id: payload.submissionId }, select: { event: { select: { organisationId: true } } } });
   return client.outboxMessage.create({ data: { kind: "submission-received", payload: payload as Prisma.InputJsonValue, organisationId: submission?.event.organisationId ?? null } });
+}
+
+export async function enqueueProposalReceived(client: OutboxClient, payload: ProposalReceivedPayload) {
+  const proposal = await client.speakerProposal.findUnique({ where: { id: payload.proposalId }, select: { call: { select: { event: { select: { organisationId: true } } } } } });
+  return client.outboxMessage.create({ data: { kind: "proposal-received", payload: payload as Prisma.InputJsonValue, organisationId: proposal?.call.event.organisationId ?? null } });
 }
 
 export async function enqueueSubmissionLink(client: OutboxClient, payload: SubmissionLinkPayload) {
@@ -392,6 +439,56 @@ export async function enqueueMfaLockoutNotice(client: OutboxClient, payload: { t
   return client.outboxMessage.create({ data: { kind: "mfa-lockout-notice", payload: payload as Prisma.InputJsonValue } });
 }
 
+/**
+ * Follow an organisation (docs/FOLLOWERS.md). `follower-confirm` carries the
+ * raw confirmation token (a capability, deleted after delivery); delivery
+ * drops it when the link was replaced, used or expired since.
+ * `follower-new-event` carries only the address and the event: the event's
+ * details, and whether the person still follows, are read at send time.
+ */
+export type FollowerConfirmPayload = { to: string; token: string; organisationId: string };
+export type FollowerNewEventPayload = { to: string; eventId: string };
+
+export async function enqueueFollowerConfirm(client: OutboxClient, payload: FollowerConfirmPayload) {
+  return client.outboxMessage.create({ data: { kind: "follower-confirm", payload: payload as Prisma.InputJsonValue, organisationId: payload.organisationId } });
+}
+
+const FOLLOWER_ENQUEUE_CHUNK = 1000;
+
+export async function enqueueFollowerNewEvent(client: OutboxClient, organisationId: string, payloads: FollowerNewEventPayload[]) {
+  let count = 0;
+  for (let index = 0; index < payloads.length; index += FOLLOWER_ENQUEUE_CHUNK) {
+    const chunk = payloads.slice(index, index + FOLLOWER_ENQUEUE_CHUNK);
+    count += (await client.outboxMessage.createMany({
+      data: chunk.map((payload) => ({ kind: "follower-new-event", payload: payload as Prisma.InputJsonValue, organisationId })),
+    })).count;
+  }
+  return { count };
+}
+
+function asFollowerConfirmPayload(value: Prisma.JsonValue): FollowerConfirmPayload | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const p = value as Record<string, unknown>;
+  return isEmail(p.to) && isFollowTokenShape(p.token) && isBoundedString(p.organisationId, 64) ? (p as FollowerConfirmPayload) : null;
+}
+
+function asFollowerNewEventPayload(value: Prisma.JsonValue): FollowerNewEventPayload | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const p = value as Record<string, unknown>;
+  return isEmail(p.to) && isBoundedString(p.eventId, 64) ? (p as FollowerNewEventPayload) : null;
+}
+
+/**
+ * Tells an organisation owner that a retention policy will remove guests'
+ * personal details from some events in 14 days (lib/retention/job.ts). Event
+ * titles and dates only; delivery checks the person is still an owner.
+ */
+export async function enqueueRetentionNotice(client: OutboxClient, payload: RetentionNoticePayload) {
+  return client.outboxMessage.create({
+    data: { kind: RETENTION_NOTICE_OUTBOX_KIND, payload: payload as Prisma.InputJsonValue, organisationId: payload.organisationId },
+  });
+}
+
 function isBoundedString(value: unknown, max: number): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= max;
 }
@@ -419,12 +516,20 @@ function isExpired(expiresAt: string | undefined, now = new Date()) {
 }
 
 function containsCapability(kind: string, payload: Prisma.JsonValue) {
-  if (["rsvp-confirmation", "password-reset", "email-verification", "collaborator-invite", "team-created", "team-member-added", "submission-link", "attendance-check", "group-booking"].includes(kind)) return true;
-  return kind === "rsvp-status" && Boolean(payload && typeof payload === "object" && !Array.isArray(payload) && typeof (payload as Record<string, unknown>).checkInToken === "string");
+  if (ACCOUNT_LIFECYCLE_CAPABILITY_KINDS.includes(kind)) return true;
+  if (["rsvp-confirmation", "password-reset", "email-verification", "collaborator-invite", "team-created", "team-member-added", "submission-link", "attendance-check", "group-booking", SPONSOR_PORTAL_INVITE_KIND, SPEAKER_PORTAL_INVITE_KIND, "follower-confirm"].includes(kind)) return true;
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
+  const fields = payload as Record<string, unknown>;
+  if (kind === "rsvp-status") return typeof fields.checkInToken === "string";
+  // A receipt for a proposal sent by email carries the raw manage link.
+  if (kind === "proposal-received") return typeof fields.manageToken === "string";
+  // An acceptance for a proposal sent by email carries its response link.
+  if (isProposalDecisionKind(kind)) return proposalDecisionHasCapability(kind, payload);
+  return false;
 }
 
 function messageId(id: string) {
-  return `<yuyu-${id}@outbox.invalid>`;
+  return outboxMessageIdHeader(id);
 }
 
 function retryDelayMs(kind: string, attempts: number) {
@@ -432,7 +537,7 @@ function retryDelayMs(kind: string, attempts: number) {
   // Verification and reset capabilities expire after one hour. Retrying them
   // on the normal 32/60-minute cadence can leave most of the configured
   // attempts unusable, so keep their retries within the capability lifetime.
-  const maximumDelay = kind === "password-reset" || kind === "email-verification"
+  const maximumDelay = kind === "password-reset" || kind === "email-verification" || kind === EMAIL_CHANGE_VERIFICATION_KIND || kind === GUEST_DATA_LINK_KIND
     ? 8 * 60_000
     : 60 * 60_000;
   return Math.min(maximumDelay, exponentialDelay);
@@ -513,6 +618,17 @@ export function asSubmissionReceivedPayload(value: Prisma.JsonValue): Submission
   return payload as SubmissionReceivedPayload;
 }
 
+export function asProposalReceivedPayload(value: Prisma.JsonValue): ProposalReceivedPayload | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const payload = value as Record<string, unknown>;
+  if (
+    !isEmail(payload.to) ||
+    !isBoundedString(payload.proposalId, 64) ||
+    (payload.manageToken !== undefined && !isProposalTokenShape(payload.manageToken))
+  ) return null;
+  return payload as ProposalReceivedPayload;
+}
+
 export function asSubmissionLinkPayload(value: Prisma.JsonValue): SubmissionLinkPayload | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const payload = value as Record<string, unknown>;
@@ -581,6 +697,8 @@ type RsvpAddresses = {
  */
 function stillAddressedTo(rsvp: RsvpAddresses, to: string) {
   const recipient = to.trim().toLowerCase();
+  // An anonymised registration keeps a placeholder address; it is nobody's.
+  if (isAnonymisedEmail(recipient)) return false;
   return [rsvp.user?.email, rsvp.guestEmail, rsvp.crewMember?.email, rsvp.pass?.booking.contactEmail]
     .some((address) => typeof address === "string" && address.trim().toLowerCase() === recipient);
 }
@@ -591,6 +709,8 @@ async function getCurrentRsvp(checkInToken: string) {
     select: {
       status: true,
       isCrew: true,
+      sponsor: { select: { name: true } },
+      speakerId: true,
       guestName: true,
       id: true,
       attendeeKey: true,
@@ -598,21 +718,29 @@ async function getCurrentRsvp(checkInToken: string) {
       guardianRsvpId: true,
       ...rsvpAddressSelect,
       user: { select: { name: true, email: true } },
-      event: { select: { startDateTime: true, endDateTime: true, timezone: true, location: true } },
-      eventInstance: { select: { startDateTime: true, endDateTime: true, series: { select: { timezone: true } } } },
+      event: { select: { id: true, startDateTime: true, endDateTime: true, timezone: true, location: true, calendarSequence: true } },
+      eventInstance: { select: { id: true, startDateTime: true, endDateTime: true, series: { select: { timezone: true } } } },
     },
   });
 }
 
+/**
+ * The attached invite uses the same UID (and, for an event, SEQUENCE) as the
+ * feeds and downloads, so a guest who also subscribes, or gets the
+ * confirmation again, sees one entry that updates (docs/FEATURES.md,
+ * "Calendar feeds").
+ */
 function calendarEvent(rsvp: Awaited<ReturnType<typeof getCurrentRsvp>>) {
   if (rsvp?.event) {
-    return rsvp.event;
+    const { id, calendarSequence, ...times } = rsvp.event;
+    return { ...times, uid: calendarUid("event", id), sequence: calendarSequence };
   }
   if (rsvp?.eventInstance) {
     return {
       startDateTime: rsvp.eventInstance.startDateTime,
       endDateTime: rsvp.eventInstance.endDateTime,
       timezone: rsvp.eventInstance.series.timezone,
+      uid: calendarUid("instance", rsvp.eventInstance.id),
     };
   }
   return undefined;
@@ -670,9 +798,23 @@ function asEventInvitePayload(value: Prisma.JsonValue): EventInvitePayload | nul
     !isBoundedString(payload.organisationName, 120) ||
     !isBoundedString(payload.orgSlug, 64) ||
     !isBoundedString(payload.eventSlug, 64) ||
+    (payload.eventId !== undefined && !isBoundedString(payload.eventId, 128)) ||
     (payload.expiresAt !== undefined && !isIsoDate(payload.expiresAt))
   ) return null;
   return payload as EventInvitePayload;
+}
+
+/**
+ * The event an invitation is about. By id when the payload has one (within the
+ * message's organisation when it has one); otherwise by the slugs it was queued
+ * with. Null when it no longer exists (or was renamed, for older payloads).
+ */
+async function findInvitedEvent(payload: EventInvitePayload, organisationId: string | null) {
+  const select = { id: true, slug: true, organisationId: true, organisation: { select: { slug: true } } } as const;
+  if (payload.eventId) {
+    return prisma.event.findFirst({ where: { id: payload.eventId, ...(organisationId ? { organisationId } : {}) }, select });
+  }
+  return prisma.event.findFirst({ where: { slug: payload.eventSlug, organisation: { slug: payload.orgSlug } }, select });
 }
 
 function asEmailVerificationPayload(value: Prisma.JsonValue): EmailVerificationPayload | null {
@@ -764,15 +906,17 @@ function asCollaboratorInvitePayload(value: Prisma.JsonValue): CollaboratorInvit
 
 /**
  * Which of a broadcast's delivery counts a finished message adds to
- * (EventBroadcast.deliveredCount, failedCount, skippedCount).
+ * (EventBroadcast.deliveredCount, failedCount, skippedCount, bouncedCount).
  */
-type BroadcastTally = "delivered" | "failed" | "skipped";
+type BroadcastTally = "delivered" | "failed" | "skipped" | "bounced";
 
 const BROADCAST_TALLY: Record<BroadcastTally, (id: string) => Prisma.EventBroadcastUpdateManyArgs> = {
   // Null counts mark a broadcast sent before delivery was counted: left alone.
   delivered: (id) => ({ where: { id, deliveredCount: { not: null } }, data: { deliveredCount: { increment: 1 } } }),
   failed: (id) => ({ where: { id, failedCount: { not: null } }, data: { failedCount: { increment: 1 } } }),
   skipped: (id) => ({ where: { id, skippedCount: { not: null } }, data: { skippedCount: { increment: 1 } } }),
+  // A hard bounce (docs/EMAIL_BOUNCES.md), counted only beside tracked counts.
+  bounced: (id) => ({ where: { id, deliveredCount: { not: null } }, data: { bouncedCount: { increment: 1 } } }),
 };
 
 /**
@@ -794,6 +938,11 @@ async function finishMessage(broadcastId: string | null, tally: BroadcastTally, 
   });
 }
 
+/** The `to` address of a queued message's payload, when it has one. */
+function recipientOf(payload: Prisma.JsonValue): unknown {
+  return payload && typeof payload === "object" && !Array.isArray(payload) ? payload.to : undefined;
+}
+
 /** The broadcast a queued message belongs to, if it is a broadcast recipient's message with a valid payload. */
 function broadcastIdOf(message: { kind: string; payload: Prisma.JsonValue }): string | null {
   return message.kind === "event-broadcast" ? (asEventBroadcastPayload(message.payload)?.broadcastId ?? null) : null;
@@ -805,6 +954,9 @@ function broadcastIdOf(message: { kind: string; payload: Prisma.JsonValue }): st
  * statement, takes each requeued broadcast recipient back out of its
  * broadcast's failed count, so the retry's outcome is counted once rather than
  * on top of the earlier failure. Returns how many messages were requeued.
+ * Hard bounces (docs/EMAIL_BOUNCES.md) stay failed: the mailbox does not
+ * exist, so a retry would only bounce again, and they count as bounced, not
+ * failed, on their broadcast.
  */
 export async function requeueFailedOutboxMessages(since: Date): Promise<number> {
   const rows = await prisma.$queryRaw<{ count: number }[]>`
@@ -812,6 +964,7 @@ export async function requeueFailedOutboxMessages(since: Date): Promise<number> 
       UPDATE "OutboxMessage"
       SET "status" = 'PENDING', "availableAt" = ${sqlUtcTimestamp(new Date())}, "attempts" = 0, "lockedAt" = NULL, "lastError" = NULL
       WHERE "status" = 'FAILED' AND "createdAt" >= ${sqlUtcTimestamp(since)}
+        AND ("lastError" IS NULL OR "lastError" NOT LIKE ${`${HARD_BOUNCE_LAST_ERROR_PREFIX} (%`})
       RETURNING "kind", "payload"
     ), "perBroadcast" AS (
       SELECT "payload"->>'broadcastId' AS "id", count(*)::int AS "n"
@@ -834,16 +987,19 @@ export async function requeueFailedOutboxMessages(since: Date): Promise<number> 
  * one click). They wait behind every other kind, so a large send never delays
  * a password reset, verification, ticket, or team email queued after it.
  */
-export const BULK_OUTBOX_KINDS: readonly string[] = ["event-broadcast", "attendance-check", "results-published", "event-invite"];
+export const BULK_OUTBOX_KINDS: readonly string[] = ["event-broadcast", "attendance-check", "results-published", "event-invite", CREW_SHIFT_SCHEDULE_KIND, "follower-new-event"];
 
 /**
  * Kinds that let someone into their account or a dashboard: password reset,
- * email verification and collaborator invitations. They go before every other
+ * email verification, collaborator invitations, a new address's confirmation
+ * link, the Keep my account link of a pending deletion and the one-hour link
+ * a guest asks for at /my-data (lib/accountLifecycleMail.ts).
+ * They go before every other
  * kind, so a burst of sign-up confirmations (a full venue registering at once)
  * can never hold back someone trying to sign in. Reset and verification links
  * also expire within the hour.
  */
-export const ACCOUNT_OUTBOX_KINDS: readonly string[] = ["password-reset", "email-verification", "collaborator-invite"];
+export const ACCOUNT_OUTBOX_KINDS: readonly string[] = ["password-reset", "email-verification", "collaborator-invite", EMAIL_CHANGE_VERIFICATION_KIND, ACCOUNT_DELETION_SCHEDULED_KIND, GUEST_DATA_LINK_KIND];
 
 /**
  * Due messages. Account access kinds go first, oldest first. Everything else
@@ -871,6 +1027,7 @@ async function dueMessages(take: number) {
     WHEN "kind" = 'rsvp-confirmation' AND ("payload"->>'guestInitiated') = 'true' THEN 2
     WHEN "kind" = 'registration-sign-in' THEN 2
     WHEN "kind" = 'feedback-certificate' THEN 2
+    WHEN "kind" = 'follower-confirm' THEN 2
     ELSE 1 END`;
   // Within a turn, the organisation served least recently goes first
   // (DeliveryTurn, lib/deliveryTurn.ts), so with more organisations than one
@@ -906,13 +1063,21 @@ async function dueMessages(take: number) {
  * failed count the way requeueFailedOutboxMessages does.
  */
 export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", "team-member-added", "submission-received", "submission-link", "results-published", "attendance-check", "group-booking", "mfa-lockout-notice", "registration-sign-in", FEEDBACK_CERTIFICATE_OUTBOX_KIND, "email-template-test"];
+/**
+ * Kinds added after the 1.1 release (roadmap 2027, docs/ROADMAP_2027.md
+ * rule 5): a 1.1 worker fails them permanently in the same way, and this
+ * release requeues them once like the list above. Add each new roadmap kind
+ * here, with its category in lib/email/categories.ts. Never list a kind
+ * that already existed in 1.1.
+ */
+export const OUTBOX_KINDS_ADDED_AFTER_1_1: readonly string[] = [RETENTION_NOTICE_OUTBOX_KIND, CREW_SHIFT_SCHEDULE_KIND, CREW_SHIFT_CHANGE_KIND, ...SPONSOR_PORTAL_OUTBOX_KINDS, ...SPEAKER_PORTAL_OUTBOX_KINDS, ...ACCOUNT_LIFECYCLE_OUTBOX_KINDS, "proposal-received", "follower-confirm", "follower-new-event", ...DECISION_OUTBOX_KIND_LIST];
 const OLDER_RELEASE_REQUEUE_WINDOW_MS = 7 * 86_400_000;
 
 async function requeueKindsRejectedByOlderRelease() {
   await prisma.outboxMessage.updateMany({
     where: {
       status: OutboxStatus.FAILED,
-      kind: { in: [...OUTBOX_KINDS_ADDED_AFTER_1_0] },
+      kind: { in: [...OUTBOX_KINDS_ADDED_AFTER_1_0, ...OUTBOX_KINDS_ADDED_AFTER_1_1] },
       attempts: 1,
       lastError: "PermanentOutboxError",
       createdAt: { gte: new Date(Date.now() - OLDER_RELEASE_REQUEUE_WINDOW_MS) },
@@ -944,7 +1109,81 @@ export type OutboxBatchOptions = {
   reserve?: () => Promise<boolean>;
 };
 
-export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBatchOptions = {}): Promise<{ sent: number; failed: number; due: number; stopped: "budget" | "connection" | null }> {
+/**
+ * Finishes a message the mail server refused as a hard bounce
+ * (docs/EMAIL_BOUNCES.md): in one transaction it is marked failed with the
+ * status code only (or deleted, if it carries a link that must not be kept),
+ * the address gets an instance-wide HARD_BOUNCE suppression, and, when this
+ * worker still held the claim, the broadcast's bounced count and the day's
+ * hard-bounce count go up by one. Never retried: the mailbox does not exist.
+ */
+async function finishHardBounce(message: { id: string; kind: string; payload: Prisma.JsonValue; organisationId: string | null }, claimTime: Date, to: string, status: string) {
+  // Without MFA_ENCRYPTION_KEY (development only) no suppression can be keyed; the message still finishes as bounced.
+  const key = emailKeysConfigured() ? emailKey(to) : null;
+  const broadcastId = broadcastIdOf(message);
+  const capability = containsCapability(message.kind, message.payload);
+  await prisma.$transaction(async (tx) => {
+    const where = { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime };
+    const done = capability
+      ? await tx.outboxMessage.deleteMany({ where })
+      : await tx.outboxMessage.updateMany({ where, data: { status: OutboxStatus.FAILED, lockedAt: null, lastError: hardBounceLastError(status) } });
+    if (key) await recordHardBounce(tx, { emailKey: key, source: "SMTP" });
+    if (done.count !== 1) return;
+    // A provider or bounce mailbox may report this bounce again later: it is counted once.
+    if (!(await claimFeedbackReceipt(tx, message.id, "HARD_BOUNCE"))) return;
+    if (broadcastId) await tx.eventBroadcast.updateMany(BROADCAST_TALLY.bounced(broadcastId));
+    await addDeliveryCounts(tx, { organisationId: message.organisationId, counts: { hardBounces: 1 } });
+  });
+}
+
+/**
+ * Counts a soft bounce (mailbox full or not taking mail; docs/EMAIL_BOUNCES.md)
+ * once per message; the message itself is retried as before. Best effort: a
+ * failure here never changes how the message is handled.
+ */
+async function countSoftBounce(message: { id: string; organisationId: string | null }, to: string) {
+  if (!emailKeysConfigured()) return;
+  try {
+    await recordSoftBounce({ emailKey: emailKey(to), source: "SMTP", organisationId: message.organisationId, outboxMessageId: message.id });
+  } catch {
+    console.warn("[outbox] a soft bounce could not be recorded");
+  }
+}
+
+/**
+ * While the bounce mailbox is on (docs/EMAIL_BOUNCES.md, source 2), the
+ * message just went out with a VERP envelope sender (lib/email/transporter.ts):
+ * remember its recipient key, organisation and broadcast for 30 days, so a
+ * report that arrives after the outbox row is gone still finds them. Best
+ * effort: a failure only means a report about this message is not matched.
+ */
+async function rememberSendForBounceMailbox(message: { id: string; kind: string; payload: Prisma.JsonValue; organisationId: string | null }) {
+  const to = recipientOf(message.payload);
+  if (typeof to !== "string" || !isVerpOutboxId(message.id)) return;
+  try {
+    await recordSentForBounceMailbox({ outboxMessageId: message.id, to, organisationId: message.organisationId, broadcastId: broadcastIdOf(message) });
+  } catch {
+    console.warn("[outbox] a sent message could not be recorded for the bounce mailbox");
+  }
+}
+
+/** Writes the batch's sent count and raises any bounce or complaint alert now due. Never throws. */
+async function finishDeliveryCounts(tally: ReturnType<typeof createDeliveryTally>, bouncesRecorded: boolean) {
+  if (tally.total === 0 && !bouncesRecorded) return;
+  try {
+    await tally.flush();
+    await checkEmailRateAlerts();
+  } catch {
+    console.warn("[outbox] daily delivery counts could not be saved");
+  }
+}
+
+export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBatchOptions = {}): Promise<{ sent: number; failed: number; bounced: number; due: number; stopped: "budget" | "connection" | null }> {
+  // Each message carries its signed reference header (lib/email/messageReference.ts).
+  return withMessageReferences(() => deliverBatch(limit, options));
+}
+
+async function deliverBatch(limit: number, options: OutboxBatchOptions): Promise<{ sent: number; failed: number; bounced: number; due: number; stopped: "budget" | "connection" | null }> {
   // A worker may be interrupted after claiming a message. Return a stale claim
   // to the retry queue before processing new work so messages cannot be lost.
   await prisma.outboxMessage.updateMany({
@@ -960,10 +1199,17 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
   // Email templates read the instance name and logo synchronously; load them
   // (cached for a minute, never throws) before rendering this batch.
   if (messages.length > 0) await getInstanceBranding();
+  // Read once per batch, like the transport's own copy of the setting.
+  const bounceMailboxOn = messages.length > 0 && (await getBounceEnvelopeAddress().catch(() => null)) !== null;
+  // Where the turned-on providers echo the reference back; none if this cannot be read.
+  if (messages.length > 0) setReferenceProviders(await enabledEmailEventProviders().catch(() => []));
 
   let sent = 0;
   let failed = 0;
+  let bounced = 0;
   let stopped: "budget" | "connection" | null = null;
+  // Messages handed to the mail server, written to the day's counts once at the end.
+  const tally = createDeliveryTally();
   for (const message of messages) {
     const claimTime = new Date();
     const claim = await prisma.outboxMessage.updateMany({
@@ -972,6 +1218,13 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
     });
     // Another pass or replica took it: no send from this minute's allowance is used.
     if (claim.count !== 1) continue;
+    // A placeholder address left by anonymising (docs/PERSONAL_DATA.md) never
+    // receives mail: drop the message before it uses any of the allowance.
+    if (isAnonymisedEmail(recipientOf(message.payload))) {
+      await finishMessage(broadcastIdOf(message), "skipped", (client) =>
+        client.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } }));
+      continue;
+    }
     if (options.reserve && !(await options.reserve())) {
       // The allowance is spent: hand the message back exactly as it was.
       await prisma.outboxMessage.updateMany({
@@ -986,6 +1239,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
     try {
       const removeAfterDelivery = containsCapability(message.kind, message.payload);
       const stableMessageId = messageId(message.id);
+      setCurrentMessageReference({ outboxMessageId: message.id, organisationId: message.organisationId, broadcastId: broadcastIdOf(message) });
       if (message.kind === "rsvp-confirmation") {
         const payload = asRsvpConfirmationPayload(message.payload);
         if (!payload) throw new PermanentOutboxError();
@@ -997,8 +1251,8 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
         const children = await familyTickets(payload.children, payload.to, (status) => status !== RsvpStatus.REJECTED, rsvp);
         const { children: _childTokens, ...ticket } = payload;
         void _childTokens;
-        // Read from the row, not the payload: a ticket turned into (or out of) a crew ticket after queueing is worded as it is now.
-        await sendRSVPConfirmation({ ...ticket, recipientName: greetingName(rsvp), calendarEvent: calendarEvent(rsvp), crew: rsvp?.isCrew === true, messageId: stableMessageId, organisationId: message.organisationId, ...(children.length > 0 ? { children } : {}) });
+        // Read from the row, not the payload: a ticket turned into (or out of) a crew ticket after queueing is worded as it is now; a sponsor staff pass names its sponsor.
+        await sendRSVPConfirmation({ ...ticket, recipientName: greetingName(rsvp), calendarEvent: calendarEvent(rsvp), crew: rsvp?.isCrew === true, staffPassSponsor: rsvp?.sponsor?.name ?? null, speakerTicket: typeof rsvp?.speakerId === "string", messageId: stableMessageId, organisationId: message.organisationId, ...(children.length > 0 ? { children } : {}) });
       } else if (message.kind === "rsvp-status") {
         const payload = asRsvpStatusPayload(message.payload);
         if (!payload) throw new PermanentOutboxError();
@@ -1161,6 +1415,40 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           messageId: stableMessageId,
           organisationId: message.organisationId,
         });
+      } else if (message.kind === "proposal-received") {
+        const payload = asProposalReceivedPayload(message.payload);
+        if (!payload) throw new PermanentOutboxError();
+        const proposal = await prisma.speakerProposal.findUnique({
+          where: { id: payload.proposalId },
+          select: {
+            status: true,
+            title: true,
+            submitterName: true,
+            manageTokenHash: true,
+            format: { select: { name: true } },
+            call: { select: { event: { select: { title: true, slug: true, organisation: { select: { slug: true } } } } } },
+          },
+        });
+        // Gone, withdrawn before the receipt went, or the manage link was
+        // replaced since: never send a receipt or a link that no longer works.
+        const linkStale = payload.manageToken !== undefined && proposal?.manageTokenHash !== hashProposalManageToken(payload.manageToken);
+        if (!proposal || proposal.status === "WITHDRAWN" || linkStale) {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
+        const event = proposal.call.event;
+        await sendProposalReceivedEmail({
+          to: payload.to,
+          eventTitle: event.title,
+          proposalTitle: proposal.title,
+          formatName: proposal.format?.name ?? "",
+          recipientName: proposal.submitterName,
+          // A proposal sent by email is edited through its private link; a signed-in speaker's on the call page.
+          managePath: payload.manageToken ? proposalManagePath(payload.manageToken) : speakerCallPath(event.organisation.slug, event.slug),
+          privateLink: Boolean(payload.manageToken),
+          messageId: stableMessageId,
+          organisationId: message.organisationId,
+        });
       } else if (message.kind === "submission-link") {
         const payload = asSubmissionLinkPayload(message.payload);
         if (!payload) throw new PermanentOutboxError();
@@ -1185,6 +1473,14 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           messageId: stableMessageId,
           organisationId: message.organisationId,
         });
+      } else if (message.kind === "account-deletion-scheduled" || message.kind === "email-change-verification" || message.kind === "email-changed-notice" || message.kind === "crew-removed-notice" || message.kind === "guest-data-link") {
+        // Account deletion, email change and guests' data links (lib/accountLifecycleMail.ts).
+        const outcome = await deliverAccountLifecycleMessage(message.kind, message.payload, stableMessageId);
+        if (outcome === "invalid") throw new PermanentOutboxError();
+        if (outcome === "drop") {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
       } else if (message.kind === FEEDBACK_CERTIFICATE_OUTBOX_KIND) {
         const outcome = await deliverFeedbackCertificateMail(message.payload, stableMessageId, message.organisationId);
         if (outcome === "invalid") throw new PermanentOutboxError();
@@ -1197,9 +1493,15 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
         if (!payload) throw new PermanentOutboxError();
         const event = await prisma.event.findUnique({
           where: { id: payload.eventId },
-          select: { title: true, slug: true, resultsPublishedAt: true, organisation: { select: { slug: true } } },
+          select: { title: true, slug: true, resultsPublishedAt: true, organisationId: true, organisation: { select: { slug: true } } },
         });
         if (!event?.resultsPublishedAt) {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
+        // The entrant opted out of this event's (or the organisation's) emails since: drop it.
+        const preference = await deliveryPreference({ kind: message.kind, to: payload.to, organisationId: event.organisationId, eventId: payload.eventId });
+        if (preference.optedOut) {
           await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
           continue;
         }
@@ -1210,6 +1512,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           recipientName: payload.recipientName,
           messageId: stableMessageId,
           organisationId: message.organisationId,
+          unsubscribe: preference.unsubscribe,
         });
       } else if (message.kind === "attendance-check") {
         const payload = asAttendanceCheckPayload(message.payload);
@@ -1220,7 +1523,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
             tokenHash: true,
             response: true,
             rsvp: { select: { status: true, eventId: true, guestName: true, user: { select: { name: true } } } },
-            event: { select: { title: true, status: true, startDateTime: true, timezone: true, location: true, isOnline: true, attendanceCheckReleaseOnDecline: true, organisation: { select: { name: true } } } },
+            event: { select: { title: true, status: true, startDateTime: true, timezone: true, location: true, isOnline: true, attendanceCheckReleaseOnDecline: true, organisationId: true, organisation: { select: { name: true } } } },
           },
         });
         // Rotated by a reminder, removed with the registration, already
@@ -1242,6 +1545,11 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           failed += 1;
           continue;
         }
+        const preference = await deliveryPreference({ kind: message.kind, to: payload.to, organisationId: check.event.organisationId, eventId: check.rsvp.eventId });
+        if (preference.optedOut) {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
         await sendAttendanceCheckEmail({
           to: payload.to,
           eventTitle: check.event.title,
@@ -1255,6 +1563,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           releaseOnDecline: check.event.attendanceCheckReleaseOnDecline,
           messageId: stableMessageId,
           organisationId: message.organisationId,
+          unsubscribe: preference.unsubscribe,
         });
       } else if (message.kind === "password-reset") {
         const payload = asPasswordResetPayload(message.payload);
@@ -1287,7 +1596,23 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           failed += 1;
           continue;
         }
-        await sendEventInvitation({ ...payload, messageId: stableMessageId, organisationId: message.organisationId });
+        // The preference is per event, so the invitation needs its event:
+        // by id (slugs can change after queueing), or by slugs for an
+        // invitation queued before the id was stored. An event that cannot
+        // be found is gone or renamed past its link: the invitation is
+        // dropped rather than sent with an organisation-wide unsubscribe.
+        const invited = await findInvitedEvent(payload, message.organisationId);
+        if (!invited) {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
+        const preference = await deliveryPreference({ kind: message.kind, to: payload.to, organisationId: invited.organisationId, eventId: invited.id });
+        if (preference.optedOut) {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
+        // The current slugs, so a renamed event's invitation still links to it.
+        await sendEventInvitation({ ...payload, orgSlug: invited.organisation.slug, eventSlug: invited.slug, messageId: stableMessageId, organisationId: message.organisationId, unsubscribe: preference.unsubscribe });
       } else if (message.kind === "collaborator-invite") {
         const payload = asCollaboratorInvitePayload(message.payload);
         if (!payload) throw new PermanentOutboxError();
@@ -1303,7 +1628,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
         const [broadcast, rsvp] = await Promise.all([
           prisma.eventBroadcast.findUnique({
             where: { id: payload.broadcastId },
-            select: { subject: true, body: true, design: true, statuses: true, attendance: true, eventId: true, event: { select: broadcastEventSelect } },
+            select: { subject: true, body: true, design: true, statuses: true, attendance: true, essentialNotice: true, eventId: true, event: { select: { ...broadcastEventSelect, organisationId: true } } },
           }),
           prisma.rSVP.findUnique({
             where: { id: payload.rsvpId },
@@ -1317,6 +1642,18 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
         // Counted as skipped on the broadcast (a removed broadcast has no row to count on).
         if (!broadcast || !rsvp || rsvp.eventId !== broadcast.eventId || !rsvpMatchesBroadcastAudience(rsvp, broadcast) || !stillAddressedTo(rsvp, payload.to)) {
           await finishMessage(broadcast ? payload.broadcastId : null, "skipped", (client) =>
+            client.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } }));
+          continue;
+        }
+        // The recipient opted out of this event's (or the organisation's)
+        // emails, possibly while this broadcast was draining: skipped too.
+        // An essential notice the organiser marked (cancelled, or a new date,
+        // time or venue) is essential mail: always sent, with no unsubscribe link.
+        const preference = broadcast.essentialNotice
+          ? { optedOut: false, unsubscribe: null }
+          : await deliveryPreference({ kind: message.kind, to: payload.to, organisationId: broadcast.event.organisationId, eventId: broadcast.eventId });
+        if (preference.optedOut) {
+          await finishMessage(payload.broadcastId, "skipped", (client) =>
             client.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } }));
           continue;
         }
@@ -1344,6 +1681,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           design: isBroadcastDesign(broadcast.design) ? broadcast.design : undefined,
           brand: broadcastBrandFor(broadcast.event, payload.broadcastId),
           messageId: stableMessageId,
+          unsubscribe: preference.unsubscribe,
         });
       } else if (message.kind === "event-broadcast-test") {
         const payload = asEventBroadcastTestPayload(message.payload);
@@ -1388,10 +1726,136 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           brand: broadcastBrandFor(event),
           messageId: stableMessageId,
         });
+      } else if (message.kind === "follower-confirm") {
+        const payload = asFollowerConfirmPayload(message.payload);
+        if (!payload) throw new PermanentOutboxError();
+        const follow = await prisma.organisationFollower.findUnique({
+          where: { confirmTokenHash: hashFollowToken(payload.token) },
+          select: { email: true, confirmedAt: true, confirmExpiresAt: true, organisation: { select: { name: true, slug: true } } },
+        });
+        // Replaced by a newer link, already confirmed, expired or unfollowed: never send a stale link.
+        if (!follow || follow.confirmedAt || !follow.confirmExpiresAt || follow.confirmExpiresAt <= new Date() || follow.email !== payload.to) {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
+        await sendFollowerConfirmEmail({
+          to: payload.to,
+          organisationName: follow.organisation.name,
+          organisationPath: `/${follow.organisation.slug}`,
+          confirmPath: followConfirmPath(payload.token),
+          messageId: stableMessageId,
+          organisationId: message.organisationId,
+        });
+      } else if (message.kind === "follower-new-event") {
+        const payload = asFollowerNewEventPayload(message.payload);
+        if (!payload) throw new PermanentOutboxError();
+        const event = await prisma.event.findUnique({
+          where: { id: payload.eventId },
+          select: {
+            title: true,
+            slug: true,
+            status: true,
+            privacyType: true,
+            listedPublicly: true,
+            startDateTime: true,
+            endDateTime: true,
+            timezone: true,
+            location: true,
+            isOnline: true,
+            organisationId: true,
+            page: { select: { isPublished: true } },
+            organisation: { select: { name: true, slug: true } },
+          },
+        });
+        // The event was taken offline, made private, cancelled or has ended
+        // since; or the person stopped following: drop it.
+        const stillFollowing = event
+          ? (await prisma.organisationFollower.count({ where: { organisationId: event.organisationId, email: payload.to, confirmedAt: { not: null } } })) > 0
+          : false;
+        if (!event || !stillFollowing || !announcementStillDeliverable({ ...event, pageReleased: event.page?.isPublished ?? null })) {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
+        const preference = await deliveryPreference({ kind: message.kind, to: payload.to, organisationId: event.organisationId });
+        if (preference.optedOut) {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
+        await sendFollowerNewEventEmail({
+          to: payload.to,
+          organisationName: event.organisation.name,
+          organisationPath: `/${event.organisation.slug}`,
+          eventTitle: event.title,
+          eventPath: `/${event.organisation.slug}/${event.slug}`,
+          startDateTime: event.startDateTime,
+          endDateTime: event.endDateTime,
+          timezone: event.timezone,
+          location: event.isOnline ? "Online" : event.location,
+          messageId: stableMessageId,
+          organisationId: message.organisationId,
+          unsubscribe: preference.unsubscribe,
+        });
+      } else if (message.kind === RETENTION_NOTICE_OUTBOX_KIND) {
+        const payload = asRetentionNoticePayload(message.payload);
+        if (!payload) throw new PermanentOutboxError();
+        // Only to someone who is still an owner, at the address on their account.
+        const owner = await prisma.membership.findFirst({
+          where: { organisationId: payload.organisationId, userId: payload.userId, role: "OWNER" },
+          select: { user: { select: { email: true } }, organisation: { select: { name: true, slug: true } } },
+        });
+        // A notice that a policy change withdrew, or a resend replaced, is not sent.
+        if (!owner || owner.user.email?.toLowerCase() !== payload.to.toLowerCase() || !(await isRetentionNoticeCurrent(payload.noticeBatch))) {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
+        await sendRetentionNoticeEmail({
+          to: payload.to,
+          organisationName: owner.organisation.name,
+          organisationSlug: owner.organisation.slug,
+          items: payload.items,
+          more: payload.more,
+          messageId: stableMessageId,
+        });
+        // The 14 days before any removal start now (lib/retention/notices.ts). Never fail a sent email over this:
+        // an unrecorded delivery only means the notice is sent again later.
+        await markRetentionNoticeDelivered(payload.noticeBatch, new Date()).catch((error) => {
+          logOpsError("[retention] could not record a delivered retention notice", { level: "warning", source: "retention", title: "Retention notice delivery not recorded", error });
+        });
+      } else if (CREW_SHIFT_OUTBOX_KINDS.includes(message.kind)) {
+        // Volunteer shift emails (docs/VOLUNTEER_SHIFTS.md), read fresh at delivery.
+        const outcome = await deliverCrewShiftEmail(message.kind, message.payload, { messageId: stableMessageId, organisationId: message.organisationId });
+        if (outcome === "invalid") throw new PermanentOutboxError();
+        if (outcome === "dropped") {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
       } else if (message.kind === "email-template-test") {
         const payload = asEmailTemplateTestPayload(message.payload);
         if (!payload) throw new PermanentOutboxError();
         await sendEmailTemplateTest({ ...payload, messageId: stableMessageId });
+      } else if (isProposalDecisionKind(message.kind)) {
+        const outcome = await deliverProposalDecision(message.kind, message.payload, { messageId: stableMessageId, organisationId: message.organisationId });
+        if (outcome === "invalid") throw new PermanentOutboxError();
+        if (outcome === "dropped") {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
+      } else if (isSpeakerPortalOutboxKind(message.kind)) {
+        // Speaker portal link and share kit (lib/speakerPortalOutbox.ts).
+        const delivery = await deliverSpeakerPortalMessage(message.kind, message.payload, { messageId: stableMessageId, organisationId: message.organisationId });
+        if (delivery === "invalid") throw new PermanentOutboxError();
+        if (delivery === "dropped") {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
+      } else if (isSponsorPortalOutboxKind(message.kind)) {
+        // Sponsor portal link and share kit (lib/sponsorPortalOutbox.ts).
+        const delivery = await deliverSponsorPortalMessage(message.kind, message.payload, { messageId: stableMessageId, organisationId: message.organisationId });
+        if (delivery === "invalid") throw new PermanentOutboxError();
+        if (delivery === "dropped") {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
       } else {
         throw new PermanentOutboxError();
       }
@@ -1404,6 +1868,8 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
         }));
       }
       sent += 1;
+      tally.sent(message.organisationId);
+      if (bounceMailboxOn) await rememberSendForBounceMailbox(message);
     } catch (error) {
       if (isSmtpConnectionError(error) && isSmtpErrorBeforeMessage(error)) {
         // A login, or a connection that never got as far as this message, says
@@ -1425,6 +1891,20 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
         stopped = "connection";
         break;
       }
+      // A refusal about this recipient's mailbox (docs/EMAIL_BOUNCES.md). A
+      // hard bounce finishes the message now instead of retrying it for hours;
+      // a soft bounce is counted and then retried like any failure. Neither is
+      // an operational problem, so neither raises an alert of its own (the
+      // daily bounce rate does).
+      const bounce = classifySmtpRejection(error);
+      const recipient = recipientOf(message.payload);
+      if (bounce?.kind === "hard" && typeof recipient === "string") {
+        await finishHardBounce(message, claimTime, recipient, bounce.status);
+        tally.sent(message.organisationId);
+        bounced += 1;
+        continue;
+      }
+      if (bounce?.kind === "soft" && typeof recipient === "string") await countSoftBounce(message, recipient);
       // Everything else uses an attempt with the normal backoff. That includes a
       // connection lost or refused (421) while this message was being sent: the
       // message itself may be the cause, or the server may have accepted it
@@ -1449,13 +1929,15 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           },
         }));
       }
-      reportOpsAlert({
-        level: terminal ? "error" : "warning",
-        source: "email",
-        title: terminal ? "Email delivery failed permanently" : "Email delivery failed; will retry",
-        error,
-        context: { kind: message.kind, attempt: attempts },
-      });
+      if (!bounce) {
+        reportOpsAlert({
+          level: terminal ? "error" : "warning",
+          source: "email",
+          title: terminal ? "Email delivery failed permanently" : "Email delivery failed; will retry",
+          error,
+          context: { kind: message.kind, attempt: attempts },
+        });
+      }
       failed += 1;
       if (connectionLost) {
         stopped = "connection";
@@ -1463,5 +1945,6 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
       }
     }
   }
-  return { sent, failed, due: messages.length, stopped };
+  await finishDeliveryCounts(tally, bounced > 0);
+  return { sent, failed, bounced, due: messages.length, stopped };
 }

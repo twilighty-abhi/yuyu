@@ -5,9 +5,21 @@ import { decryptInstanceConfigSecret } from "@/lib/instanceConfigSecrets";
 import { mobileGoogleClientIds } from "@/lib/googleSignIn";
 import { InstanceServiceSettingsForm, type InstanceServiceSettingsFallback } from "@/components/super-admin/InstanceServiceSettingsForm";
 import { OpsWebhookSettingsForm } from "@/components/super-admin/OpsWebhookSettingsForm";
+import { WalletSettingsForm } from "@/components/super-admin/WalletSettingsForm";
+import { WebPushSettingsForm } from "@/components/super-admin/WebPushSettingsForm";
+import { getWebPushStatus } from "@/lib/push/settings";
+import { AppPushSettingsForm } from "@/components/super-admin/AppPushSettingsForm";
+import { getAppPushStatus } from "@/lib/push/appSettings";
+import { NotionAppSettingsForm } from "@/components/super-admin/NotionAppSettingsForm";
+import { getNotionAppStatus, notionRedirectUri } from "@/lib/integrations/notion/settings";
+import { getWalletSettingsStatus } from "@/lib/wallet/settings";
+import { appleWebServiceUrl } from "@/lib/wallet/live";
 import { HostingCreditSettingsForm } from "@/components/super-admin/HostingCreditSettingsForm";
 import { PrivacySettingsForm } from "@/components/super-admin/PrivacySettingsForm";
 import { PageAnalyticsControl } from "@/components/super-admin/PageAnalyticsControl";
+import { GoogleSheetsSyncControl } from "@/components/super-admin/GoogleSheetsSyncControl";
+import { googleSheetsRedirectUri } from "@/lib/integrations/google/config";
+import { RetentionSettingsForm } from "@/components/super-admin/RetentionSettingsForm";
 import { InstanceBrandingSettingsForm } from "@/components/super-admin/InstanceBrandingSettingsForm";
 import { instanceLogoFromKey } from "@/lib/instanceBranding";
 import Link from "next/link";
@@ -34,10 +46,14 @@ function utcInputValue(value: Date | null | undefined) {
 export default async function SuperAdminSettingsPage() {
   // Layout checks don't re-run on client navigation, so every page checks too.
   await requireSuperAdminMfa();
-  const [settings, email, google] = await Promise.all([
+  const [settings, email, google, wallet, notionApp, webPush, appPush] = await Promise.all([
     prisma.instanceSetting.findUnique({ where: { id: INSTANCE_SETTINGS_ID } }),
     getEmailSettingsStatus(),
     getGoogleSsoStatus(),
+    getWalletSettingsStatus(),
+    getNotionAppStatus(),
+    getWebPushStatus(),
+    getAppPushStatus(),
   ]);
   const backup = resolveBackupPosture(settings);
   const sendRate = resolveEmailSendRate(settings?.emailSendRatePerMinute);
@@ -86,7 +102,7 @@ export default async function SuperAdminSettingsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Instance settings" description="Configure branding and the home page, email delivery, Google sign-in, backup status, operational alerts, the public hosting credit, the privacy page and the legal pages for this instance. Secrets are encrypted and never displayed." actions={<HelpLink article="instance/settings" />} />
+      <PageHeader title="Instance settings" description="Configure branding and the home page, email delivery, Google sign-in, Google Sheets sync, backup status, wallet passes, the Notion app, push notifications, operational alerts, the public hosting credit, retention, the privacy page and the legal pages for this instance. Secrets are encrypted and never displayed." actions={<HelpLink article="instance/settings" />} />
       {/* Saved values only; blank fields keep Yuyu's own branding (lib/instanceBranding.ts). */}
       <InstanceBrandingSettingsForm
         initial={{ name: settings?.instanceName ?? "", homePath: settings?.instanceHomePath ?? "" }}
@@ -111,6 +127,22 @@ export default async function SuperAdminSettingsPage() {
           hasGoogleClientSecret: Boolean(settings?.googleClientSecretEncrypted),
         }}
       />
+      {/* Off by default (docs/INTEGRATIONS.md, "Google Sheets"); uses the Google client above. */}
+      <GoogleSheetsSyncControl
+        initial={{
+          enabled: settings?.googleSheetsSyncEnabled ?? false,
+          googleClientConfigured: Boolean(google.clientId && google.hasSecret && !google.secretUnreadable),
+          redirectUri: googleSheetsRedirectUri(),
+        }}
+      />
+      {/* Write-only: identifiers and the certificate expiry only (lib/wallet/settings.ts). */}
+      <WalletSettingsForm initial={{ liveUpdates: wallet.liveUpdates, appleWebServiceReady: appleWebServiceUrl() !== null, apple: { ...wallet.apple, expiresAt: wallet.apple.expiresAt?.toISOString() ?? null }, google: wallet.google }} />
+      {/* Write-only: the client ID only (lib/integrations/notion/settings.ts). */}
+      <NotionAppSettingsForm initial={{ ...notionApp, redirectUri: notionRedirectUri() }} />
+      {/* The public key only; the private key never leaves the server (lib/push/settings.ts). */}
+      <WebPushSettingsForm initial={{ enabled: webPush.enabled, publicKey: webPush.publicKey, keyUnreadable: webPush.keyUnreadable, subject: webPush.subject ?? "", defaultSubject: webPush.defaultSubject }} />
+      {/* Identifiers only; the FCM service account and the APNs key never leave the server (lib/push/appSettings.ts). */}
+      <AppPushSettingsForm initial={appPush} />
       <OpsWebhookSettingsForm initial={{ enabled: settings?.opsWebhookEnabled ?? false, includeWarnings: settings?.opsWebhookIncludeWarnings ?? true, configuredHost: webhookHost(settings?.opsWebhookUrlEncrypted) }} />
       {/* Saved values only; blank fields mean the built-in default (lib/hostingCredit.ts). */}
       <HostingCreditSettingsForm
@@ -123,6 +155,8 @@ export default async function SuperAdminSettingsPage() {
         }}
       />
       <PageAnalyticsControl initialEnabled={settings?.pageAnalyticsEnabled ?? true} />
+      {/* Both off by default (docs/RETENTION.md). */}
+      <RetentionSettingsForm initial={{ retentionMaxGuestMonths: settings?.retentionMaxGuestMonths ?? null, auditLogRetentionMonths: settings?.auditLogRetentionMonths ?? null }} />
       {/* Saved values only; blank fields keep the built-in policy (lib/privacyPolicy.ts). */}
       <PrivacySettingsForm
         initial={{

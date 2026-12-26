@@ -14,5 +14,6 @@ export const POST = eventRoute("POST /api/mobile/v1/orgs/:orgSlug/events/:eventI
   // Field validation happens once, in the shared core (broadcastAudienceSchema).
   const result = await countBroadcastRecipientsForUser(auth.userId, { ...parsed.data, organisationSlug: event.organisation.slug, eventId: event.event.id });
   if (!result.ok) return mobileActionError(result);
-  return result.data ? mobileOk(broadcastCountDtoSchema.parse(result.data)) : mobileError("INTERNAL_ERROR");
+  // The mobile contract carries the count only (docs/mobile-api.openapi.yaml).
+  return result.data ? mobileOk(broadcastCountDtoSchema.parse({ count: result.data.count })) : mobileError("INTERNAL_ERROR");
 });

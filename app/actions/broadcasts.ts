@@ -24,7 +24,7 @@ async function currentUserId() {
   return session?.user?.id ?? null;
 }
 
-export async function countBroadcastRecipients(input: unknown): Promise<ActionResult<{ count: number }>> {
+export async function countBroadcastRecipients(input: unknown): Promise<ActionResult<{ count: number; unsubscribed: number }>> {
   return countBroadcastRecipientsForUser(await currentUserId(), input);
 }
 

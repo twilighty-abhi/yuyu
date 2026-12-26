@@ -24,6 +24,10 @@ const tx = {
   user: { update: vi.fn() },
   session: { deleteMany: vi.fn() },
   mobileSession: { updateMany: vi.fn() },
+  pushSubscription: { deleteMany: vi.fn(async () => ({ count: 0 })) },
+  personalCalendarFeed: { findUnique: vi.fn(), deleteMany: vi.fn() },
+  mcpOAuthGrant: { updateMany: vi.fn(async () => ({ count: 0 })) },
+  mcpOAuthAuthorizationCode: { deleteMany: vi.fn(async () => ({ count: 0 })) },
   auditEvent: { create: vi.fn() },
 };
 

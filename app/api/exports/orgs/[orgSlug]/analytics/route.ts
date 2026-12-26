@@ -2,7 +2,7 @@ import { auth } from "@/lib/auth";
 import { recordAuditEvent } from "@/lib/audit";
 import { csvStreamResponse, EXPORT_NO_STORE_HEADERS, exportNotFound } from "@/lib/csvExport";
 import { prisma } from "@/lib/db";
-import { getMembership, isOrgAdmin } from "@/lib/permissions";
+import { getMembership, hasOrgPermission } from "@/lib/permissions";
 import { checkRateLimitById } from "@/lib/rateLimit";
 import { databaseKnowsTimeZone, loadOrgAnalyticsRows, loadOrgDefaultTimeZone, OrgAnalyticsTimeoutError, resolveGroupFilter, withAnalyticsSnapshot } from "@/lib/orgAnalytics";
 import { activeFilterNames, parseOrgAnalyticsFiltersStrict, resolveWindow } from "@/lib/orgAnalytics/filters";
@@ -46,7 +46,7 @@ export async function GET(request: Request, context: RouteContext) {
   const organisation = await prisma.organisation.findUnique({ where: { slug: orgSlug }, select: { id: true, name: true } });
   if (!organisation) return exportNotFound();
   const membership = await getMembership(userId, organisation.id);
-  if (!membership || !isOrgAdmin(membership.role)) return exportNotFound();
+  if (!hasOrgPermission(membership, "analytics.view")) return exportNotFound();
 
   const now = new Date();
   const orgTimeZone = await loadOrgDefaultTimeZone(organisation.id);

@@ -13,6 +13,7 @@ import {
 import { z } from "@/lib/zod";
 import { dayCheckInSnapshotSchema, dayCheckInSnapshotSelect, restoreDayCheckInsTx, toDayCheckInSnapshot } from "@/lib/dayCheckInSnapshot";
 import { prisma } from "@/lib/db";
+import { guestRegistration } from "@/lib/registrationKinds";
 import { setRsvpChangeReason } from "@/lib/rsvpStatusHistory";
 import type { ActionErrorCode, ActionResult } from "@/app/actions/org";
 import { flattenZodErrors } from "@/app/actions/utils";
@@ -41,9 +42,10 @@ import {
   settleTeamAfterMemberLeft,
 } from "@/lib/teamUnits";
 import type { WebhookEmission } from "@/lib/webhooks/emit";
-import { CHECK_IN_LIST_SOURCES, MAX_CHECK_IN_LISTS } from "@/lib/checkInLists";
+import { CHECK_IN_LIST_SOURCES, MAX_EVENT_CHECK_IN_LISTS } from "@/lib/checkInLists";
 import { decodeKeyCursor, decodeTimeCursor, encodeKeyCursor, encodeTimeCursor } from "@/lib/keysetCursor";
 import { ORGANISER_TEAM_FILTERS, type OrganiserTeamFilter } from "@/lib/organiserTeamFilters";
+import { markIntegrationRowsDirtyLater, markTeamIntegrationRowsDirtyLater } from "@/lib/integrations/dirty";
 import {
   generateTeamManageToken,
   generateTeamToken,
@@ -448,7 +450,7 @@ export async function renameTeam(auth: TeamLeaderAuth, input: unknown): Promise<
   const parsed = renameTeamSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Invalid input.", fieldErrors: flattenZodErrors(parsed.error) };
   try {
-    return await prisma.$transaction(async (tx): Promise<TeamResult<{ name: string }>> => {
+    const result = await prisma.$transaction(async (tx): Promise<TeamResult<{ name: string }>> => {
       const event = await lockEvent(tx, auth.eventId);
       if (!event) return fail(TEAM_NOT_FOUND);
       const team = await lockedLeaderTeam(tx, auth);
@@ -458,6 +460,9 @@ export async function renameTeam(auth: TeamLeaderAuth, input: unknown): Promise<
       if (await teamEntryLockedTx(tx, { eventId: event.id, teamId: team.id })) return fail(TEAM_ENTRY_LOCKED);
       return renameTeamTx(tx, team, parsed.data.name);
     });
+    // Integration syncs show the team name (docs/INTEGRATIONS.md).
+    if (result.ok) markTeamIntegrationRowsDirtyLater(auth.teamId);
+    return result;
   } catch (error) {
     if (isUniqueViolationOn(error, "nameKey")) return fail("That team name is already taken for this event.");
     throw error;
@@ -559,7 +564,7 @@ export async function upsertSeekerProfile(holder: TicketHolder, input: unknown):
   return prisma.$transaction(async (tx): Promise<TeamResult> => {
     const event = await lockEvent(tx, holder.eventId);
     if (!event || !isMatchingEvent(event)) return fail("This event doesn't have a Looking for a team list.");
-    const rsvp = await tx.rSVP.findFirst({ where: { id: holder.rsvpId, eventId: event.id, isCrew: false }, select: { id: true, teamId: true, status: true } });
+    const rsvp = await tx.rSVP.findFirst({ where: { id: holder.rsvpId, eventId: event.id, ...guestRegistration }, select: { id: true, teamId: true, status: true } });
     if (!rsvp) return fail("Registration not found.");
     if (rsvp.teamId) return fail("You're already in a team.");
     if (rsvp.status === RsvpStatus.REJECTED) return fail("This registration was declined.");
@@ -600,7 +605,7 @@ export async function createJoinRequest(
         rsvpId = profile.rsvpId;
       } else {
         const rsvp = await tx.rSVP.findFirst({
-          where: { id: params.seeker.rsvpId, eventId: event.id, isCrew: false },
+          where: { id: params.seeker.rsvpId, eventId: event.id, ...guestRegistration },
           select: { id: true, teamId: true, status: true, seekerProfile: { select: { visible: true } } },
         });
         if (!rsvp) return fail("Registration not found.");
@@ -682,7 +687,7 @@ export async function respondToJoinRequest(params: {
     if (!takesTeamChanges(event)) return fail(NO_TEAM_CHANGES);
     const team = await tx.team.findFirst({ where: { id: request.teamId, eventId: event.id }, select: { id: true, name: true, status: true } });
     if (!team || team.status === RsvpStatus.REJECTED) return fail("This team can no longer take new members.");
-    const rsvp = await tx.rSVP.findFirst({ where: { id: request.rsvpId, eventId: event.id, isCrew: false }, select: soloRsvpSelect });
+    const rsvp = await tx.rSVP.findFirst({ where: { id: request.rsvpId, eventId: event.id, ...guestRegistration }, select: soloRsvpSelect });
     if (!rsvp || rsvp.teamId) return fail("This person is already in a team.");
     if (rsvp.status === RsvpStatus.REJECTED) return fail("This registration was declined.");
     const moved = await moveSoloRsvpIntoTeamTx(tx, event, rsvp, team, webhooks, { acceptedRequestId: request.id });
@@ -787,7 +792,7 @@ export async function joinTeamWithExistingRsvp(
     if (!takesTeamChanges(event)) return fail(NO_TEAM_CHANGES);
     const team = await tx.team.findFirst({ where: { joinToken, eventId: event.id }, select: { id: true, name: true, status: true } });
     if (!team || team.status === RsvpStatus.REJECTED) return fail(JOIN_LINK_INVALID);
-    const rsvp = await tx.rSVP.findFirst({ where: { id: holder.rsvpId, eventId: event.id, isCrew: false }, select: soloRsvpSelect });
+    const rsvp = await tx.rSVP.findFirst({ where: { id: holder.rsvpId, eventId: event.id, ...guestRegistration }, select: soloRsvpSelect });
     if (!rsvp) return fail("Registration not found.");
     if (rsvp.teamId === team.id) return fail("You're already in this team.");
     if (rsvp.teamId) return fail("You're already in a team. Leave it from your ticket page before joining another.");
@@ -872,13 +877,13 @@ export async function organiserMoveMember(
 ): Promise<TeamResult<{ status: RsvpStatus }>> {
   const parsed = moveMemberSchema.safeParse(input);
   if (!parsed.success) return fail("Invalid input.");
-  return teamTransaction(async (tx, webhooks): Promise<TeamResult<{ status: RsvpStatus }>> => {
+  const result = await teamTransaction(async (tx, webhooks): Promise<TeamResult<{ status: RsvpStatus }>> => {
     const event = await lockEvent(tx, ctx.eventId);
     if (!event || event.organisationId !== ctx.organisationId) return fail("Event not found.");
     if (event.registrationMode !== RegistrationMode.TEAM) return fail(NOT_A_TEAM_EVENT);
     const rsvp = await tx.rSVP.findFirst({
       // Crew tickets (docs/CREW.md) never join a team.
-      where: { id: parsed.data.rsvpId, eventId: event.id, isCrew: false },
+      where: { id: parsed.data.rsvpId, eventId: event.id, ...guestRegistration },
       select: { id: true, teamId: true, status: true, checkedInAt: true, checkInToken: true, guestEmail: true, user: { select: { email: true } } },
     });
     if (!rsvp) return fail("RSVP not found.");
@@ -921,6 +926,9 @@ export async function organiserMoveMember(
     if (freedUnit) webhooks.push(...((await promoteOldestWaitlistedUnit(tx, event))?.webhooks ?? []));
     return { ok: true, data: { status: target.status } };
   });
+  // A move changes the Team column even when the status stays (docs/INTEGRATIONS.md).
+  if (result.ok) markIntegrationRowsDirtyLater([parsed.data.rsvpId]);
+  return result;
 }
 
 export async function organiserRenameTeam(ctx: OrganiserEventContext, teamId: string, name: unknown): Promise<TeamResult<{ name: string }>> {
@@ -928,13 +936,16 @@ export async function organiserRenameTeam(ctx: OrganiserEventContext, teamId: st
   if (!parsed.success) return { ok: false, error: "Enter a valid team name.", fieldErrors: { name: parsed.error.issues.map((i) => i.message) } };
   if (!teamId || teamId.length > 128) return fail(TEAM_NOT_FOUND);
   try {
-    return await prisma.$transaction(async (tx): Promise<TeamResult<{ name: string }>> => {
+    const result = await prisma.$transaction(async (tx): Promise<TeamResult<{ name: string }>> => {
       const event = await lockEvent(tx, ctx.eventId);
       if (!event || event.organisationId !== ctx.organisationId) return fail("Event not found.");
       const team = await tx.team.findFirst({ where: { id: teamId, eventId: event.id }, select: { id: true, eventId: true } });
       if (!team) return fail(TEAM_NOT_FOUND);
       return renameTeamTx(tx, team, parsed.data);
     });
+    // Integration syncs show the team name (docs/INTEGRATIONS.md).
+    if (result.ok) markTeamIntegrationRowsDirtyLater(teamId);
+    return result;
   } catch (error) {
     if (isUniqueViolationOn(error, "nameKey")) return fail("That team name is already taken for this event.");
     throw error;
@@ -966,7 +977,7 @@ const teamSnapshotRsvpSchema = z.object({
     listId: z.string().min(1).max(128),
     checkedInAt: z.string().datetime(),
     source: z.enum(CHECK_IN_LIST_SOURCES),
-  })).max(MAX_CHECK_IN_LISTS).optional(),
+  })).max(MAX_EVENT_CHECK_IN_LISTS).optional(),
 });
 
 const teamDeletionSnapshotSchema = z.object({

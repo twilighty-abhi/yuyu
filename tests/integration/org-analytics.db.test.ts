@@ -417,7 +417,7 @@ describe("filters, basis and people", () => {
       const scope = buildScope(orgs.c.id, filters, range);
       return { mix: await loadAudienceMix(db, scope, rows), days: await loadDailyActivity(db, scope, rows), heatmap: await loadSignupHeatmap(db, scope, rows), lead: await loadLeadTime(db, scope, rows) };
     });
-    expect(result.mix).toEqual({ accounts: 3, guests: 4, passes: 0, children: 1, walkins: 0, crew: 0 });
+    expect(result.mix).toEqual({ accounts: 3, guests: 4, passes: 0, children: 1, walkins: 0, sponsorStaff: 0, speakers: 0, crew: 0 });
     expect(result.days.reduce((sum, day) => sum + day.registrations, 0)).toBe(8);
     expect(result.days.reduce((sum, day) => sum + day.checkedIn, 0)).toBe(3);
     expect(result.heatmap.reduce((sum, cell) => sum + cell.count, 0)).toBe(8);

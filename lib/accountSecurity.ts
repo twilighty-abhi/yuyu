@@ -16,6 +16,17 @@ export const SECURITY_ACTIVITY_LABELS = {
   MFA_RECOVERY_CODE_USED: "Recovery code used",
   MFA_RECOVERY_CODES_REGENERATED: "Recovery codes replaced",
   GOOGLE_ACCOUNT_LINKED: "Google sign-in linked",
+  ACCOUNT_EMAIL_CHANGE_REQUESTED: "Email change requested",
+  ACCOUNT_EMAIL_CHANGED: "Email address changed",
+  ACCOUNT_DELETION_CANCELLED: "Account deletion cancelled",
+  // Personal calendar feed links (lib/core/calendarFeeds.ts): a link anyone holding it can read.
+  CALENDAR_FEED_CREATED: "Calendar feed link made",
+  CALENDAR_FEED_REPLACED: "Calendar feed link replaced",
+  CALENDAR_FEED_TURNED_OFF: "Calendar feed link turned off",
+  // AI assistants connected through OAuth (lib/core/mcpOAuth.ts, docs/MCP.md).
+  MCP_CONNECTOR_AUTHORIZED: "AI assistant connected",
+  MCP_CONNECTOR_REVOKED: "AI assistant disconnected",
+  MCP_CONNECTOR_TOKEN_REUSED: "AI assistant disconnected after a reused sign-in token",
 } as const satisfies Record<string, string>;
 
 export type SecurityActivityAction = keyof typeof SECURITY_ACTIVITY_LABELS;

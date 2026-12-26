@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft, ChevronRight, LayoutTemplate } from "lucide-react";
-import { requireOrgRole } from "@/lib/permissions";
+import { requireOrgPermission } from "@/lib/permissions";
 import { Chip, PageHeader } from "@/components/ui/display";
 import { HelpLink } from "@/components/help/HelpLink";
 import { EMAIL_LAYOUT, EMAIL_LAYOUT_KIND, EMAIL_TEMPLATE_GROUPS, EMAIL_TEMPLATE_KINDS } from "@/lib/emailTemplates/catalog";
-import { listOrganisationEmailTemplates } from "@/lib/emailTemplates/management";
+import { listOrganisationEmailTemplateDrafts, listOrganisationEmailTemplates } from "@/lib/emailTemplates/management";
 import { formatRelativeTime } from "@/lib/format/datetime";
 
 export const metadata: Metadata = { title: "Email templates", description: "Design the emails Yuyu sends for your organisation." };
@@ -13,19 +13,42 @@ export const metadata: Metadata = { title: "Email templates", description: "Desi
 export default async function EmailTemplatesPage({ params }: { params: Promise<{ orgSlug: string }> }) {
   const { orgSlug } = await params;
   // Owners and admins only; members and co-organisers are redirected away.
-  const { organisation } = await requireOrgRole(orgSlug, "ADMIN");
-  const saved = new Map((await listOrganisationEmailTemplates(organisation.id)).map((row) => [row.id, row]));
+  const { organisation } = await requireOrgPermission(orgSlug, "emailTemplates.manage");
+  const [savedRows, draftRows] = await Promise.all([listOrganisationEmailTemplates(organisation.id), listOrganisationEmailTemplateDrafts(organisation.id)]);
+  const saved = new Map(savedRows.map((row) => [row.id, row]));
+  // Drafts AI assistants saved through MCP, waiting for review in the editor.
+  const drafts = new Set<string>(draftRows.map((row) => row.id));
   const now = new Date();
   const base = `/dashboard/${organisation.slug}/settings/email-templates`;
   const layout = saved.get(EMAIL_LAYOUT_KIND);
 
   const status = (id: string) => {
     const row = saved.get(id as never);
-    if (!row) return <Chip tone="neutral" size="sm">Yuyu&apos;s design</Chip>;
+    const draft = drafts.has(id) ? <Chip tone="accent" size="sm">Draft to review</Chip> : null;
+    if (!row) return <><Chip tone="neutral" size="sm">Yuyu&apos;s design</Chip>{draft}</>;
     return (
-      <Chip tone="success" size="sm">
-        {row.fullDocument ? "Custom HTML" : "Customised"}
-      </Chip>
+      <>
+        {row.needsAttention ? (
+          <Chip tone="warning" size="sm">Needs attention</Chip>
+        ) : (
+          <Chip tone="success" size="sm">
+            {row.fullDocument ? "Custom HTML" : "Customised"}
+          </Chip>
+        )}
+        {draft}
+      </>
+    );
+  };
+  // A saved template that no longer passes its checks is not used until it is fixed.
+  const attention = (id: string) => {
+    const row = saved.get(id as never);
+    if (!row?.needsAttention) return null;
+    return (
+      <span className="mt-0.5 block text-caption text-warning-fg">
+        {id === EMAIL_LAYOUT_KIND
+          ? "Not in use: it no longer passes the checks, so emails go out in Yuyu's design. Open it to see what to fix."
+          : "Not in use: it no longer passes the checks, so Yuyu sends its own email. Open it to see what to fix."}
+      </span>
     );
   };
   const updated = (id: string) => {
@@ -62,6 +85,7 @@ export default async function EmailTemplatesPage({ params }: { params: Promise<{
             The header, brand colour and footer around every email below. Start here: one layout restyles them all.
           </span>
           {layout ? <span className="mt-1 block text-caption text-ink-muted">{updated(EMAIL_LAYOUT_KIND)}</span> : null}
+          {attention(EMAIL_LAYOUT_KIND)}
         </span>
         <ChevronRight aria-hidden className="hidden size-5 text-ink-muted group-hover:text-ink sm:block" />
       </Link>
@@ -85,6 +109,7 @@ export default async function EmailTemplatesPage({ params }: { params: Promise<{
                       </span>
                       <span className="mt-0.5 block text-caption text-ink-muted">{kind.description}</span>
                       {saved.has(kind.id) ? <span className="mt-0.5 block text-caption text-ink-muted">{updated(kind.id)}</span> : null}
+                      {attention(kind.id)}
                     </span>
                     <ChevronRight aria-hidden className="size-4 shrink-0 text-ink-muted group-hover:text-ink" />
                   </Link>

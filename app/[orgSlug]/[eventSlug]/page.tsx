@@ -1,4 +1,6 @@
 import { notFound } from "next/navigation";
+import { auth } from "@/lib/auth";
+import { followStateForUser } from "@/lib/core/followers";
 import type { Metadata } from "next";
 import { ContentVisibility, EventPageSectionType, EventPrivacyType, RegistrationMode, RsvpStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
@@ -8,6 +10,7 @@ import {
 } from "@/lib/eventVisibility";
 import { resolvePublicEventAccess } from "@/lib/publicEventAccess";
 import { countConfirmedForEvent } from "@/lib/rsvpCapacity";
+import { publicRegistrationFull } from "@/lib/eventPlaces";
 import { EventWebsiteShell } from "@/components/event/EventWebsiteShell";
 import { PageVisitBeacon } from "@/components/analytics/PageVisitBeacon";
 import { effectiveEventProgram } from "@/lib/eventProgram";
@@ -20,6 +23,12 @@ import { listPublicCrew } from "@/lib/core/crew";
 import { projectGalleryPath, resultsPath } from "@/lib/submissionToken";
 import { normalizeSections } from "@/components/event-dashboard/event-page/summary";
 import { groupPagePath } from "@/lib/passPaths";
+import { addToCalendarLinks, publicEventLocation } from "@/lib/calendarLinks";
+import { eventCalendarPath, programmeFeedPath } from "@/lib/calendarPaths";
+import { getRequestOrigin } from "@/lib/publicUrl";
+import { JsonLd } from "@/components/seo/JsonLd";
+import { EVENT_META_DESCRIPTION_MAX, eventJsonLd, eventPageDescriptionSource, eventPageEmitsStructuredData, eventPageTakesRegistration } from "@/lib/structuredData";
+import { richTextSummarySource } from "@/lib/structuredDataPages";
 
 type Props = { params: Promise<{ orgSlug: string; eventSlug: string }> };
 
@@ -48,7 +57,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     event.privacyType === EventPrivacyType.INVITE_ONLY
   )
     return { title: "Event", robots: { index: false, follow: false } };
-  const description = event.description.slice(0, 160) || event.title;
+  const description = event.description.slice(0, EVENT_META_DESCRIPTION_MAX) || event.title;
   return {
     title: event.title,
     description,
@@ -116,7 +125,7 @@ export default async function EventPage({ params }: Props) {
         track: true,
         speakers: {
           where: { speaker: { visibility: ContentVisibility.PUBLISHED } },
-          include: { speaker: true },
+          include: { speaker: { select: { slug: true, name: true } } },
         },
       },
       orderBy: [{ startDateTime: "asc" }, { sortOrder: "asc" }],
@@ -124,6 +133,8 @@ export default async function EventPage({ params }: Props) {
     prisma.eventSpeaker.findMany({
       where: { eventId: event.id, ...published },
       orderBy: { sortOrder: "asc" },
+      // Public fields only: never the speaker portal's private address or link digest (docs/SPEAKER_PORTAL.md).
+      select: { id: true, slug: true, name: true, photoUrl: true, websiteUrl: true, headline: true, organisation: true },
     }),
     prisma.eventSponsor.findMany({
       where: { eventId: event.id, ...published },
@@ -163,10 +174,88 @@ export default async function EventPage({ params }: Props) {
       ? prisma.rSVP.count({ where: { eventId: event.id, isCrew: true, status: RsvpStatus.CONFIRMED } })
       : Promise.resolve(null),
   ]);
+  // Follow the organisation (docs/FOLLOWERS.md): not in an organiser's preview.
+  const viewerId = preview ? null : (await auth())?.user?.id ?? null;
+  const follow = preview ? null : { signedIn: Boolean(viewerId), following: viewerId ? (await followStateForUser(viewerId, org.id)) === "following" : false };
   // Page visits (docs/FEATURES.md): live pages only, never an organiser's own preview.
   const countVisit = !preview && event.status === "PUBLISHED" && release?.isPublished === true;
+  // Add to calendar and the programme feed (docs/FEATURES.md, "Calendar
+  // feeds"): live, upcoming events only. The programme feed is public, so an
+  // invite-only event never offers it.
+  const origin = await getRequestOrigin();
+  const live = event.status === "PUBLISHED" && release?.isPublished === true && event.endDateTime > new Date();
+  const calendarLinks = live
+    ? addToCalendarLinks(
+        {
+          title: event.title,
+          startDateTime: event.startDateTime,
+          endDateTime: event.endDateTime,
+          timezone: event.timezone,
+          location: publicEventLocation(event),
+          details: `${origin}/${org.slug}/${event.slug}`,
+        },
+        eventCalendarPath(org.slug, event.slug),
+      )
+    : null;
+  const programmeFeedUrl =
+    event.status === "PUBLISHED" && release?.isPublished === true && event.privacyType !== EventPrivacyType.INVITE_ONLY && sessions.length > 0
+      ? `${origin}${programmeFeedPath(org.slug, event.slug)}`
+      : null;
+  const sections = normalizeSections(page?.sections);
+  // "Registration and walk-in" events stop online registration at their online share (docs/FEATURES.md, "On-the-spot registration").
+  const registrationFull = event.registrationMode === RegistrationMode.TEAM ? event.capacity != null && confirmed >= event.capacity : await publicRegistrationFull(event, confirmed);
+  const walkInOnly = !event.eventGroupId && event.entryMode === "WALK_IN";
+  const ended = event.endDateTime <= new Date();
+  const signUpsClosed = isRegistrationClosed(event);
+  const registrationOpen =
+    event.status === "PUBLISHED" &&
+    !ended &&
+    // Events in an event group register only through the group (docs/EVENT_GROUPS.md).
+    !event.eventGroupId &&
+    // A walk-in only event takes people at the door, never online.
+    !walkInOnly &&
+    !signUpsClosed;
+  // Structured data (docs/FEATURES.md, "Structured data for search engines"):
+  // only where search engines may index the page, and only what it shows.
+  const structuredData = eventPageEmitsStructuredData({
+    indexable: shouldIndexPublicEvent(event.status, event.privacyType, event.listedPublicly),
+    websiteReleased: release?.isPublished === true,
+  })
+    ? eventJsonLd(await getRequestOrigin(), { name: org.name, slug: org.slug }, {
+        title: event.title,
+        slug: event.slug,
+        // The About text only while the page shows that section; else only
+        // the page's meta description.
+        description: eventPageDescriptionSource({
+          aboutSectionVisible: sections.some((section) => section.type === EventPageSectionType.ABOUT && section.isVisible),
+          aboutText: page?.aboutHtml ? richTextSummarySource(page.aboutHtml) : null,
+          description: event.description,
+        }),
+        status: event.status,
+        start: event.startDateTime,
+        end: event.endDateTime,
+        timezone: event.timezone,
+        coverImageUrl: event.coverImageUrl,
+        place: { isOnline: event.isOnline, location: event.location, mapLinkUrl: event.mapLinkUrl },
+        full: registrationFull,
+        // No offer when the page has no way to register (closed, ended, or a group page that isn't published).
+        registrationOpen: eventPageTakesRegistration({
+          published: event.status === "PUBLISHED",
+          ended,
+          registrationClosed: signUpsClosed,
+          grouped: Boolean(event.eventGroupId),
+          groupPagePublished: group != null,
+          walkInOnly: event.entryMode === "WALK_IN",
+        }),
+        registrationPath: group ? groupPagePath(org.slug, group.slug) : null,
+        group,
+        // Speakers are listed only while the page's Speakers section is on.
+        performers: sections.some((section) => section.type === EventPageSectionType.SPEAKERS && section.isVisible) ? speakers : [],
+      })
+    : null;
   return (
     <>
+      <JsonLd data={structuredData} />
       {countVisit ? <PageVisitBeacon eventId={event.id} orgSlug={org.slug} eventSlug={event.slug} /> : null}
       <EventWebsiteShell
         orgSlug={org.slug}
@@ -193,7 +282,7 @@ export default async function EventPage({ params }: Props) {
             : plainTextToSafeHtml(event.description),
           // The same rule as Event page → Sections in the dashboard: a section
           // with no saved row (a new event has none) is on, except Crew.
-          sections: normalizeSections(page?.sections),
+          sections,
         }}
         highlights={highlights}
         sessions={effectiveEventProgram(sessions).map((session) => ({
@@ -213,6 +302,7 @@ export default async function EventPage({ params }: Props) {
         }))}
         speakers={speakers}
         sponsors={sponsors}
+        countSponsorsForEventId={countVisit ? event.id : null}
         venue={
           event.location || event.mapLinkUrl
             ? { location: event.location, mapLinkUrl: event.mapLinkUrl }
@@ -232,14 +322,9 @@ export default async function EventPage({ params }: Props) {
         registrationFields={(form?.fields ?? []).map(toFieldDefinition)}
         confirmedCount={event.showRegistrationCount ? confirmed : null}
         crewCount={crewCount}
-        registrationOpen={
-          event.status === "PUBLISHED" &&
-          event.endDateTime > new Date() &&
-          // Events in an event group register only through the group (docs/EVENT_GROUPS.md).
-          !event.eventGroupId &&
-          !isRegistrationClosed(event)
-        }
-        registrationFull={event.capacity != null && confirmed >= event.capacity}
+        registrationOpen={registrationOpen}
+        registrationFull={registrationFull}
+        walkInOnly={walkInOnly}
         groupEntry={
           group
             ? { title: group.title, href: groupPagePath(org.slug, group.slug), walkInOnly: event.entryMode === "WALK_IN" }
@@ -249,10 +334,13 @@ export default async function EventPage({ params }: Props) {
         team={publicTeamRegistrationConfig(event)}
         funnelEventId={countVisit ? event.id : null}
         maxChildren={event.allowChildren && event.registrationMode === "INDIVIDUAL" && !event.eventGroupId ? event.maxChildrenPerRegistration : null}
+        calendarLinks={calendarLinks}
+        programmeFeedUrl={programmeFeedUrl}
         judging={{
           resultsHref: event.submissionsEnabled && event.resultsPublishedAt ? resultsPath(org.slug, event.slug) : null,
           projectsHref: isProjectGalleryVisible(event) ? projectGalleryPath(org.slug, event.slug) : null,
         }}
+        follow={follow}
       />
     </>
   );

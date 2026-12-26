@@ -28,6 +28,8 @@ import { countConfirmedUnits, takesCapacity } from "@/lib/teamUnits";
 import { generateTeamManageToken, generateTeamToken } from "@/lib/teamToken";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
 import { isRegistrationClosed } from "@/lib/registrationCutoff";
+import { onlinePlacesLeft, takesOnlineRegistration } from "@/lib/walkInRules";
+import { countEventPlacesTx, holdsWalkInPlaces, onlineShareFullTx } from "@/lib/eventPlaces";
 import { CAPACITY_TRANSACTION_OPTIONS, isTransactionBusyError, REGISTRATION_BUSY_MESSAGE } from "@/lib/transactionBusy";
 import { groupPagePath } from "@/lib/passTokens";
 import { GUARDIAN_CONSENT_VERSION } from "@/lib/guardianConsent";
@@ -115,6 +117,11 @@ export async function findPersonRegistrationTx(
         ...(person.userId ? [{ userId: person.userId }] : []),
       ],
     },
+    // A person can hold their own registration, a speaker ticket
+    // (docs/SPEAKER_PORTAL.md) and a sponsor staff pass (lib/sponsorStaff.ts)
+    // under one email. Their own registration always answers first, so a
+    // resend or a door lookup never picks an issued ticket.
+    orderBy: [{ sponsorId: { sort: "asc", nulls: "first" } }, { speakerId: { sort: "asc", nulls: "first" } }, { createdAt: "asc" }, { id: "asc" }],
     select: { id: true, status: true, checkInToken: true },
   });
 }
@@ -129,6 +136,8 @@ export class RegistrationRuleError extends Error {
     super(message);
   }
 }
+
+export const WALK_IN_ONLY_REGISTRATION = "This event takes no online registration. Register at the door when you arrive.";
 
 export const GROUPED_EVENT_REGISTRATION = "This event is part of an event group. Register through the group instead.";
 
@@ -162,9 +171,15 @@ export function decideRsvpStatus(params: {
    * people already waiting. Ignored without a limit.
    */
   waitlistWaiting?: boolean;
+  /**
+   * "Registration and walk-in" events that hold places for the door
+   * (docs/EVENT_GROUPS.md, "Places"): the online registrations already use
+   * every place not held, so a new one waits although a place is free.
+   */
+  onlineShareFull?: boolean;
 }): RsvpStatus {
   const { capacity, confirmedCount, privacyType } = params;
-  const full = capacity != null && (confirmedCount >= capacity || params.waitlistWaiting === true);
+  const full = capacity != null && (confirmedCount >= capacity || params.waitlistWaiting === true || params.onlineShareFull === true);
 
   if (privacyType === EventPrivacyType.APPROVAL_REQUIRED) {
     return RsvpStatus.PENDING_APPROVAL;
@@ -227,6 +242,13 @@ async function reserveRsvp(params: {
   onDuplicate: "refuse" | "answer-as-new";
   /** Site-relative public page of the event or date, for the "sign in to register" notice. */
   eventPath: string;
+  /**
+   * Queue the registration confirmation (with the ticket) for a new
+   * registration. Default true. Only a machine API client's registration
+   * may turn it off (its `notify`, off by default, docs/DECISIONS.md); the
+   * team-created email and the duplicate answers are unaffected.
+   */
+  sendConfirmation?: boolean;
 }) {
   // A guest's own sign-up (no account, not an organiser's manual add): its
   // confirmation waits behind the organisation's other mail (lib/outbox.ts).
@@ -237,11 +259,13 @@ async function reserveRsvp(params: {
     let capacity = params.capacity;
     let privacyType = params.privacyType;
     let teamEvent: { registrationMode: RegistrationMode; teamMaxSize: number | null; soloPolicy: SoloPolicy } | null = null;
+    /** The locked event's place settings, for the online share of "registration and walk-in" events. */
+    let placesEvent: (Parameters<typeof holdsWalkInPlaces>[0] & { id: string }) | null = null;
     if ("eventId" in params.target) {
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${params.target.eventId} FOR UPDATE`;
       const current = await tx.event.findUnique({
         where: { id: params.target.eventId },
-        select: { capacity: true, privacyType: true, status: true, endDateTime: true, registrationClosesAt: true, registrationLeadMinutes: true, startDateTime: true, registrationMode: true, teamMaxSize: true, soloPolicy: true, eventGroupId: true, allowChildren: true, maxChildrenPerRegistration: true, eventGroup: { select: { slug: true, isPublished: true, organisation: { select: { slug: true } } } }, page: { select: { isPublished: true } } },
+        select: { capacity: true, privacyType: true, status: true, endDateTime: true, registrationClosesAt: true, registrationLeadMinutes: true, startDateTime: true, registrationMode: true, teamMaxSize: true, soloPolicy: true, eventGroupId: true, entryMode: true, walkInPlaces: true, allowChildren: true, maxChildrenPerRegistration: true, eventGroup: { select: { slug: true, isPublished: true, organisation: { select: { slug: true } } } }, page: { select: { isPublished: true } } },
       });
       if (!current) throw new RsvpTargetClosedError();
       // Events in an event group register only through the group with a pass
@@ -249,6 +273,10 @@ async function reserveRsvp(params: {
       // event to a group takes.
       if (current.eventGroupId) throw new RegistrationRuleError(groupedEventMessage(current.eventGroup), "PASS_REQUIRED");
       if (params.enforceOpen !== false && (current.status !== EventStatus.PUBLISHED || current.page?.isPublished !== true || current.endDateTime <= new Date() || isRegistrationClosed(current))) throw new RsvpTargetClosedError();
+      // A walk-in only event (docs/FEATURES.md, "On-the-spot registration")
+      // takes nobody online; an organiser may still add someone by hand.
+      if (params.enforceOpen !== false && !takesOnlineRegistration(current)) throw new RegistrationRuleError(WALK_IN_ONLY_REGISTRATION);
+      placesEvent = { id: params.target.eventId, ...current };
       capacity = current.capacity;
       privacyType = current.privacyType;
       if (current.registrationMode === RegistrationMode.TEAM) teamEvent = current;
@@ -316,11 +344,14 @@ async function reserveRsvp(params: {
           ...takesCapacity,
         },
       });
+      // Online registrations (and organisers' manual adds) never use the places held for walk-ins.
+      const onlineShareFull = placesEvent ? await onlineShareFullTx(tx, placesEvent, confirmedCount) : false;
       const status = decideRsvpStatus({
         capacity,
         confirmedCount,
         privacyType,
         waitlistWaiting,
+        onlineShareFull,
       });
       // Someone who may be told (signed in, or an organiser) hears that they
       // are already registered before anything about places.
@@ -329,7 +360,9 @@ async function reserveRsvp(params: {
       // for the guest form this runs before the duplicate answer, so a guest's
       // answer is the same whether or not the address is already registered.
       if (childNames.length > 0 && capacity != null && status === RsvpStatus.CONFIRMED) {
-        const left = Math.max(0, capacity - confirmedCount);
+        const left = placesEvent && holdsWalkInPlaces(placesEvent)
+          ? onlinePlacesLeft(placesEvent, await countEventPlacesTx(tx, placesEvent.id)) ?? Number.POSITIVE_INFINITY
+          : Math.max(0, capacity - confirmedCount);
         if (childrenShortOfPlaces(left, 1 + childNames.length)) throw new RegistrationRuleError(childrenShortOfPlacesMessage(left, childNames.length));
       }
       if (duplicate) return answerDuplicate(status);
@@ -363,7 +396,7 @@ async function reserveRsvp(params: {
         : [];
       children.sort((a, b) => Number(a.attendeeKey.split(":").pop()) - Number(b.attendeeKey.split(":").pop()));
       // One email for the whole registration, listing every child's ticket.
-      await enqueueRsvpConfirmation(tx, {
+      if (params.sendConfirmation !== false) await enqueueRsvpConfirmation(tx, {
         to: params.notification.to,
         eventTitle: params.notification.eventTitle,
         status,
@@ -429,7 +462,7 @@ async function reserveRsvp(params: {
       await tx.team.update({ where: { id: team.id }, data: { leaderRsvpId: rsvp.id } });
       await enqueueTeamCreated(tx, { to: params.notification.to, teamId: team.id, manageToken: newTeamManageToken, reason: "created" });
     }
-    await enqueueRsvpConfirmation(tx, {
+    if (params.sendConfirmation !== false) await enqueueRsvpConfirmation(tx, {
       to: params.notification.to,
       eventTitle: params.notification.eventTitle,
       status,
@@ -1046,7 +1079,11 @@ export async function submitRsvpCore(
  */
 export async function submitManualGuestRsvpCore(
   input: unknown,
-  opts: { organisationId: string },
+  opts: {
+    organisationId: string;
+    /** Queue the confirmation email with the ticket. Default true; see `reserveRsvp`'s `sendConfirmation`. */
+    sendConfirmation?: boolean;
+  },
 ): Promise<ActionResult<{ count: number; status: RsvpStatus; rsvpId: string }>> {
   const parsed = manualRsvpSchema.safeParse(input);
   if (!parsed.success) {
@@ -1102,6 +1139,7 @@ export async function submitManualGuestRsvpCore(
       person: { email, userId: null },
       onDuplicate: "refuse",
       eventPath: "/",
+      ...(opts.sendConfirmation === false ? { sendConfirmation: false } : {}),
       afterCreate: async (tx, rsvpId) => {
         if (validated.rows.length === 0) return;
         await tx.rsvpAnswer.createMany({

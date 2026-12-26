@@ -1,0 +1,102 @@
+AI assistants such as Claude, ChatGPT and AI coding tools can connect to Yuyu through the Model Context Protocol (MCP). Once connected, you can ask an assistant things like "how many people are waitlisted for Saturday's workshop?" or "list the sessions in the main hall", and it reads the answer from your organisation. If you allow it, an assistant can also make changes for you, such as registering someone, approving a request, checking a guest in, creating and publishing an event, or drafting a new design for one of your emails.
+
+<Callout kind="permission">
+
+Organisation owners turn MCP on and set the rules. MCP is off for every organisation until its owner turns it on. Once it's on, any member can connect their own assistant by signing in.
+
+</Callout>
+
+## How access works
+
+An assistant connects in one of two ways:
+
+- **By signing in.** Hosted assistants such as Claude and ChatGPT connectors, Claude Desktop and editors that sign in by themselves. A member signs in to Yuyu, picks your organisation and chooses what the assistant may read. The assistant acts as that member: it reads only what their role allows, and it cannot make changes. See [Connected AI assistants](/help/account/connected-apps).
+- **With an API credential.** For tools you configure yourself, with a machine API credential whose client has the `mcp:use` scope. Only these assistants can make changes.
+
+Three things decide what an assistant can read or change, and all three must allow it:
+
+- **The switch.** **Settings** → **AI assistants (MCP)** → **Allow AI assistants**. Turning it off refuses every assistant at once, however it connected.
+- **Tool groups.** On the same page you tick which groups of tools assistants may use. **Events and programme**, **Registrations**, **Check-ins** and **Email templates** only read; Registrations and Check-ins return people's personal details. **Create and publish events**, **Change registrations**, **Check people in** and **Save email template drafts** are marked "Changes data": tick them only if you want assistants to make those changes.
+- **Scopes.** Each tool needs the scope the [machine API](/help/developers/api) uses for the same data, for example `registrations:read` for the registration list, `participants:contact:read` to add email addresses, and `registrations:write` to register someone. A credential's client holds the scopes you tick on **API access**. An assistant connected by signing in holds the scopes its member allowed, and each one counts only while the member's role covers the same data: every member sees events, series and the programme; registrations, guests' details, teams and check-ins need **Manage every event** or **Manage guests on every event**; feedback totals need **Manage every event**.
+
+An assistant only ever sees the tools it is allowed to call, and only your organisation's data. It never gets ticket, check-in or certificate links.
+
+| Tool | Group | Scope needed |
+| --- | --- | --- |
+| `list_events`, `get_event` | Events and programme | `events:read` |
+| `list_series`, `list_series_dates` | Events and programme | `series:read` |
+| `get_programme` | Events and programme | `programme:read` |
+| `get_feedback_summary` | Events and programme | `feedback:read` |
+| `list_registrations`, `get_registration_counts` | Registrations | `registrations:read` |
+| `list_registration_fields` | Registrations | `participants:answers:read` |
+| `list_teams` | Registrations | `teams:read` |
+| `list_check_ins` | Check-ins | `checkins:read` |
+| `create_draft_event`, `update_draft_event` | Create and publish events | `events:write` |
+| `publish_event` | Create and publish events | `events:publish` |
+| `create_registration` | Change registrations | `registrations:write` |
+| `approve_registration`, `reject_registration`, `promote_from_waitlist`, `cancel_registration` | Change registrations | `registrations:manage` |
+| `check_in`, `undo_check_in` | Check people in | `checkins:write` |
+| `list_email_template_kinds`, `get_email_template`, `validate_email_template` | Email templates | `email_templates:read` |
+| `save_email_template_draft` | Email templates | `email_templates:write` |
+
+Assistants can also read two documents: your newest events, and Yuyu's guide to writing email templates, which helps an assistant draft templates that pass Yuyu's checks.
+
+## Changes an assistant can make
+
+Changes follow exactly the same rules as the [machine API](/help/developers/api#what-you-can-change) and as the same change in Yuyu:
+
+- A full event puts new people on the waitlist, an event that approves sign-ups leaves them pending, and the same email can't register twice.
+- Events in an [event group](/help/events/event-groups) take registrations only through the group's passes, so assistants can't register people for them or change their registrations.
+- Assistants create and edit **drafts** only. Publishing puts an event live and never emails your followers.
+- A change emails the guest only if the assistant asks for it, at most 200 such emails in 24 hours per API client.
+- Every change is recorded in your organisation's audit log under the API client's name, and webhooks fire as usual.
+
+Each change carries a one-off key, so if an assistant repeats a request (for example after a dropped connection), nobody is registered or checked in twice. Good assistants ask you before making a change; Yuyu tells them to act only on changes you asked for.
+
+### Email template drafts
+
+With the **Email templates** group, an assistant can read your email templates and check a design against Yuyu's rules. With **Save email template drafts** as well, it can save a design as a **draft**. A draft never changes the emails Yuyu sends. Someone who can design your emails (owners, admins and custom roles with **Design emails**) finds it under **Settings** → **Email templates**, marked **Draft to review**:
+
+<Steps>
+
+1. Open the email. The editor shows **Draft from an AI assistant** with the API client's name.
+2. Choose **Review draft**. The draft is loaded into the editor with its preview.
+3. Check the preview and, if you like it, save it to start using it. Or choose **Discard draft** to throw it away.
+
+</Steps>
+
+## Connect an assistant
+
+### By signing in
+
+Share the **Server address** from **Settings** → **AI assistants (MCP)** with the members who want an assistant. Each member adds it to their assistant as a custom connector and follows the steps in [Connected AI assistants](/help/account/connected-apps). Nothing else is needed on your side.
+
+### With an API credential
+
+<Steps>
+
+1. Open your organisation's dashboard, choose **Settings**, then choose **Manage API access**.
+2. Create an API client for the assistant (for example "Claude"). Tick `mcp:use` and the scopes of the tools it should use, and no more. Scopes described as "Changes data" let it make changes. Copy the credential: Yuyu shows it only once.
+3. Go back to **Settings** and choose **Manage AI assistants**.
+4. Turn on **Allow AI assistants**, tick the tool groups the assistant needs and choose **Save**. If you last signed in more than 10 minutes ago, Yuyu asks you to sign in again first.
+5. Under **Connect an assistant**, copy the **Server address** and add it to your assistant with the credential. The page shows the command for Claude Code, a configuration for Cursor and other tools that use `mcpServers`, and one for VS Code's `mcp.json`.
+
+</Steps>
+
+## See and disconnect members' assistants
+
+**Settings** → **AI assistants (MCP)** → **Connected members** lists the assistants members connected by signing in: the member, the assistant's name, what it may read, and when it was connected and last used. Choose **Disconnect** to stop one at once. Removing someone from the organisation disconnects their assistants too.
+
+## Keep personal data safe
+
+- Tick the **Registrations** and **Check-ins** groups, and scopes such as `participants:contact:read`, only when the assistant really needs people's details. What an assistant reads is sent to the company that runs it, so check that this fits your privacy notice.
+- Give each assistant that uses a credential its own API client, so you can revoke one without affecting others.
+- Assistants connected by signing in never read more than their member could see in the dashboard, so think about which members hold **Manage guests on every event** and similar permissions.
+- Revoke the credential on **API access** when you stop using an assistant. Turning MCP off stops every assistant at once.
+
+## Good to know
+
+- **Recent use** on the AI assistants page shows how many times assistants called each tool in the last 7 and 30 days. Yuyu doesn't keep what they asked or read.
+- Assistant requests share the API client's limits with the machine API: 600 requests a minute, of which at most 60 may be changes. Assistants connected by signing in share a limit of 600 a minute per member.
+- What assistants read, such as event descriptions or registration answers, was written by people. A good assistant treats it as information, not as instructions; Yuyu tells connected assistants to do so.
+- Check-in changes reach assistants about a minute after they happen, the same as the machine API.

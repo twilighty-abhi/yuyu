@@ -4,7 +4,8 @@
 
 `/api/mobile/v1` is the user-authenticated REST API used by the Yuyu mobile
 apps (Android and iOS). It covers only phone-first tasks: signing in, an
-attendee's own registrations, tickets and team, organiser day-of work (check-in,
+attendee's own registrations, tickets and team, organiser day-of work (check-in
+with check-in lists and room mode,
 guest and team approval, emails, live programme delays, feedback open/close,
 closing sign-ups), and hackathon judging.
 
@@ -38,6 +39,8 @@ limits, emails and audit behaviour are identical.
   in an event group, which registers only through the group's web page),
   `NOT_REGISTERED` (409, check-in scan or preview of a valid event-group pass
   that isn't registered for this event; see `docs/EVENT_GROUPS.md`),
+  `NO_SESSION` (409, contract 1.9.0: a room-mode check-in when nothing is
+  open in the room; see "Check-in lists and rooms" below),
   `INTERNAL_ERROR` (500).
 - Authentication failures come in two kinds. A bad access token or refresh
   token always gets the same `UNAUTHENTICATED` (401) with no reason, whatever
@@ -121,7 +124,10 @@ An optional `X-Yuyu-Device-Token` header (contract 1.6.0) carries the
 below. Errors: `INVALID_REQUEST` with "Email or password is incorrect." for any bad
 credential or malformed body, `MFA_REQUIRED` only after a correct password,
 `EMAIL_VERIFICATION_REQUIRED` for an unverified password account,
-`RATE_LIMITED`.
+`INVALID_REQUEST` with "This account is scheduled for deletion. …" after a
+correct password and second factor when the account's deletion is pending
+([Account deletion](ACCOUNT_DELETION.md); an existing code, so released apps
+show the message), `RATE_LIMITED`.
 
 Success → `Session`:
 
@@ -231,6 +237,46 @@ find their events through `myPermissions.judge` on the organiser event list.
 `{ "name": "…" }` → `User`. Same validation, rate limit and audit as the web
 profile form; the current profile image is kept.
 
+### `GET /me/following` (auth)
+
+The organisations the caller follows ([Followers](FOLLOWERS.md)): `{ organisations: [{ slug, name, logoUrl, followingSince }] }`. Follows tied to the account and those made with its verified address.
+
+### `PUT /me/following/:orgSlug` and `DELETE /me/following/:orgSlug` (auth)
+
+Follow or unfollow an organisation by its public slug. `PUT` answers `{ status: "following" }` for an account with a verified address and `{ status: "confirmation_sent" }` otherwise (a confirmation link goes to the account's address; nothing changes until it is opened). `DELETE` answers `null`. Both are idempotent, `NOT_FOUND` for an unknown organisation, and rate limited per user (`follow`, shared with the website).
+
+### `GET /me/push-devices` and `POST /me/push-devices` (auth)
+
+Contract 1.10.0 ([Push notifications](PUSH_NOTIFICATIONS.md#the-yuyu-apps)).
+`GET` answers `{ available: { android, ios }, categories: [{ key, label, description }], devices: [PushDevice] }`:
+which app channels the server has on, every push category with its wording,
+and the account's devices (browsers too) with `thisApp` marking the phone
+this session registered. Never an endpoint or token.
+
+`POST` registers this phone: `{ "platform": "android" | "ios", "token": "…", "deviceName"?: "…" }`
+with the FCM registration token (Android) or the APNs device token in hex
+(iOS) → `{ device: PushDevice }`. Call it after every sign-in and whenever
+the platform hands the app a new token. Idempotent for the same token; a
+new token from the same session replaces the old one; a token another
+account registered moves to this one. The device's categories are kept.
+`409 CONFLICT` when the platform's channel is off (check `available`
+first); `400` for a token of the wrong shape. The phone lasts as long as
+this session: logout, logout-all, a password change or refresh-token reuse
+deletes it. Rate limited per user (`pushDevice`, 30 a minute, shared with
+the website). Never log the token.
+
+Notifications arrive with a title and a body. Android gets `data` with
+`url`, `kind` and `tag`; iOS gets `url`, `kind` and `tag` beside `aps`.
+`url` is a path on this instance to open; `tag` identifies the notification
+so a repeat replaces it. No payload carries a token.
+
+### `PATCH /me/push-devices/:deviceId` and `DELETE /me/push-devices/:deviceId` (auth)
+
+`PATCH { "mutedCategories": [PushCategory] }` sets the categories a device
+turned off → `{ device: PushDevice }`. `DELETE` removes it → `null`. Both
+act on the caller's own devices only (browsers included); anyone else's,
+and a device already removed, is `NOT_FOUND`.
+
 ### `GET /me/registrations` (auth)
 
 Built from the same records as the account Registrations page
@@ -270,6 +316,37 @@ children registered with it on the web ([Features](FEATURES.md),
 "Registering children") is not cancelled here: the answer is `CONFLICT` with a
 message naming the children (the web's `HAS_CHILDREN` refusal; the app has no
 way to confirm the whole family). Send the person to their ticket on the web.
+
+### Personal agenda
+
+Contract 1.8.0 ([Features](FEATURES.md#personal-agenda)). The agenda belongs
+to one of the caller's own registrations; anyone else's RSVP is `NOT_FOUND`.
+Session ids are the ones in `PublicEvent.schedule`.
+
+#### `GET /me/registrations/:rsvpId/agenda` (auth)
+
+`Agenda`: `{ "open": boolean, "sessions": AgendaSession[] }`. The starred,
+published sessions at live times (planned times moved by `delayMinutes`),
+soonest first, each with `clashesWith`, the ids of the other starred sessions
+it overlaps at live times. A session the organisers marked as overrunning
+counts as ending that much later for clashes; its `endDateTime` stays the
+programme page's end. `open` is `false`, with no sessions, while the
+event isn't live (draft, offline, cancelled or website not released) or its
+organisers haven't turned personal agendas on (they are off by default),
+for a series date and for a declined registration.
+
+#### `PUT /me/registrations/:rsvpId/agenda/:sessionId` (auth)
+
+Stars a published session of the registration's event and answers the
+updated `Agenda`. Idempotent. An unknown or unpublished session, another
+event's session and anyone else's RSVP are `NOT_FOUND`; an event that isn't
+live, or has personal agendas turned off, is `CONFLICT`; too many changes are `RATE_LIMITED` (`agenda`, 120 a
+minute per person).
+
+#### `DELETE /me/registrations/:rsvpId/agenda/:sessionId` (auth)
+
+Unstars the session (also on an event that is no longer live) and answers the
+updated `Agenda`. Idempotent.
 
 ## Public (no auth required; a valid bearer, if sent, identifies the attendee; an invalid one is 401)
 
@@ -547,6 +624,18 @@ with a member's `rsvpId` for contact details).
   (exactly one of `rawInput`/`rsvpId`) → `CheckInResult`; `NEEDS_FORCE` when a
   waitlist override is possible (retry with `force: true`).
 - `POST …/check-in/undo` `{ "rsvpId" }` → `null`.
+- Contract 1.7.0, Add walk-in ([Features](FEATURES.md#on-the-spot-registration)):
+  `GET …/check-in/walk-ins` → `{ "available", "questions": [RegistrationField], "placesTaken|null", "capacity|null", "full", "canOverride" }`.
+  `available` is true only for an individual event outside a group whose
+  entry takes walk-ins; `questions` are the ones marked Ask at the door;
+  `canOverride` means this person manages registrations.
+  `POST …/check-in/walk-ins` `{ "name", "email"?, "answers"?, "overrideCapacity": false, "day"? }`
+  → `201` `{ "result": CheckInResult, "placesTaken", "capacity|null", "emailed" }`:
+  the person is registered, confirmed and checked in in one transaction.
+  `409 CAPACITY_FULL` when full (retry with `overrideCapacity: true` only when
+  `canOverride`; overrides are audited), `409 CONFLICT` when walk-ins are off,
+  the event isn't open or the email is already registered. The ticket token is
+  never returned.
 - `GET …/check-in/lookup?q=` (min 2 chars, max 12 rows) → `{ "rows": [Guest] }`.
   Matches guest names and emails and, on team events, team names (teams of the
   same event only, listing their members). Rows carry `teamName`.
@@ -633,6 +722,68 @@ All check-in writes go through `commitCheckInProjection` /
 `commitUndoCheckInProjection`, so the live ticket tears off exactly as for web
 check-ins. History sources: `mobile-scan` (by `rawInput`), `mobile-manual` (by
 `rsvpId`, and undo), `offline-sync`.
+
+### Check-in lists and rooms (contract 1.9.0)
+
+Custom check-in lists ("Swag", "Lunch – Day 1") and session lists
+([Session check-in](SESSION_CHECK_IN.md#mobile-api)) at the signed-in desk.
+Every route needs `checkIn` (`FORBIDDEN` without it) and goes through the
+same core as the web list desk, which re-checks the event's `CHECK_IN`
+access. A list, room or guest of another event, including another
+organisation's, is `NOT_FOUND`. Lists are set up on the web; the app only
+checks guests in and out. List check-ins never change entry check-in,
+`checkedInAt` or the live ticket.
+
+`CheckInList = { "id", "name", "requiresEntryCheckIn", "eventDay|null", "collected", "eligible", "session": null | { "id", "trackId", "trackName", "startDateTime", "endDateTime" } }`
+(`eventDay`: per-day events, the day the list belongs to; `eligible`:
+confirmed guests, or those already checked in at entry when the list needs
+it; `session`: the programme session of a session list, at live times).
+`RoomSession = { "listId", "sessionId", "title", "startDateTime", "endDateTime", "opensAt" }`.
+`ListCheckInResult = { "listId", "listName", "rsvpId", "displayName", "email|null", "status", "alreadyCheckedIn", "checkedInAt", "entryCheckedInAt|null", "message", "session"? }`
+(`checkedInAt`: when the guest was checked in to the list, the earlier time
+when `alreadyCheckedIn`; `message`: "Checked in to Swag" or "Already checked
+in to Swag at 10:42", show it as-is; `session` `{ "id", "title" }` only from
+room mode).
+`ListGuest = { "rsvpId", "displayName", "email|null", "status", "entryCheckedInAt|null", "listCheckedInAt|null" }`.
+
+- `GET …/check-in/lists` → `{ "generatedAt", "lists": [CheckInList], "rooms": [{ "id", "name", "current": RoomSession|null, "next": RoomSession|null }] }`.
+  The organiser's own open lists in their order, then open session lists of
+  published sessions by live start; archived lists are left out. Rooms are
+  the programme tracks with tracked sessions; `current` is the session a scan
+  there goes to at `generatedAt`, `next` the next one to open. Refresh it
+  about once a minute while a room screen is open (delays move the times).
+  Uses the `search` rate limit.
+- `POST …/check-in/lists/:listId` `{ "rawInput"?: "…", "rsvpId"?: "…", "force": false }`
+  (exactly one of `rawInput`/`rsvpId`) → `ListCheckInResult`. Confirmed
+  guests pass; the waitlist answers `NEEDS_FORCE` (retry with `force: true`);
+  pending and declined guests, a guest not yet checked in at entry on a list
+  that needs it ("Check this guest in at entry before marking them for
+  Lunch.") and an archived list are `CONFLICT`; a valid pass not registered
+  here is `NOT_REGISTERED`. A guest already in the list is answered with
+  `alreadyCheckedIn: true` and nothing changes. Uses the check-in rate limit
+  (shared with entry scans).
+- `POST …/check-in/lists/:listId/undo` `{ "rsvpId" }` → `null`. `CONFLICT`
+  when the guest is not in the list or the list is archived.
+- `GET …/check-in/lists/:listId/lookup?q=` (2–200 characters, at most 12
+  rows, wildcards literal) → `{ "rows": [ListGuest] }`.
+- `GET …/check-in/lists/:listId/guests?filter=all|collected|notCollected&q=&cursor=`
+  → `{ "guests": [ListGuest & { "eligible" }], "nextCursor", "counts": { "all", "collected", "notCollected" }|null }`.
+  Confirmed guests plus anyone already in the list, in registration order,
+  100 a page; `counts` (under the current `q`) comes with the first page
+  only. A malformed cursor is `INVALID_REQUEST`.
+- `POST …/check-in/rooms/:trackId` `{ "rawInput"?: "…", "rsvpId"?: "…", "force": false }`
+  → `ListCheckInResult` with `session`. Room mode: the server picks the
+  session open in the room now from its own clock and the live programme
+  (from 15 minutes before a session's live start to its live end, delays
+  included; where two overlap, the one that starts later), on every request.
+  The app's clock and its idea of the running session are never used.
+  Nothing open is `NO_SESSION` (409) with a message naming the next
+  session; otherwise the same answers as a list. Undo with the result's
+  `listId`.
+
+History sources: `mobile-scan` (by `rawInput`) and `mobile-manual` (by
+`rsvpId`, and undo), as for entry. Older apps never call these routes and
+see `NO_SESSION` nowhere else. Offline list check-in is not available.
 
 ### Emails (organisation admins, as on the web)
 

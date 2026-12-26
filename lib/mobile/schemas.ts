@@ -25,7 +25,7 @@ export const judgingStatusSchema = z.enum(["NOT_STARTED", "OPEN", "CLOSED"]);
 export const mobileErrorCodeSchema = z.enum([
   "INVALID_REQUEST", "UNAUTHENTICATED", "MFA_REQUIRED", "EMAIL_VERIFICATION_REQUIRED", "FORBIDDEN", "NOT_FOUND", "CONFLICT",
   "NEEDS_FORCE", "RATE_LIMITED", "TEAM_REQUIRED", "PASS_REQUIRED", "TEAM_MEMBER", "TEAM_INCOMPLETE", "CAPACITY_FULL", "JUDGING_CLOSED",
-  "INCOMPLETE_SCORES", "NOT_VISIBLE", "NOT_REGISTERED", "INTERNAL_ERROR",
+  "INCOMPLETE_SCORES", "NOT_VISIBLE", "NOT_REGISTERED", "NO_SESSION", "INTERNAL_ERROR",
 ]);
 
 export const errorEnvelopeSchema = z.object({
@@ -139,6 +139,29 @@ export const myTeamSchema = z.object({
 
 export const myTeamResultDtoSchema = z.object({ team: myTeamSchema.nullable() }).strict();
 
+/** One starred session in the caller's agenda, at live times (delays included). */
+export const agendaSessionSchema = z.object({
+  id: z.string(),
+  slug: z.string(),
+  title: z.string(),
+  type: z.string(),
+  trackName: z.string(),
+  /** Live start and end: the planned times moved by `delayMinutes`. */
+  startDateTime: iso,
+  endDateTime: iso,
+  delayMinutes: z.number().int(),
+  speakers: z.array(z.string()),
+  /** Other starred sessions that overlap this one at live times. */
+  clashesWith: z.array(z.string()),
+}).strict();
+
+/** The caller's personal agenda for one registration (contract 1.8.0). */
+export const agendaDtoSchema = z.object({
+  /** False when the event isn't live (or is a series date): nothing shows and nothing can be starred. */
+  open: z.boolean(),
+  sessions: z.array(agendaSessionSchema),
+}).strict();
+
 export const registrationDtoSchema = z.object({
   rsvpId: z.string(),
   status: rsvpStatusSchema,
@@ -151,6 +174,45 @@ export const registrationDtoSchema = z.object({
   /** Present only for a registration in a team. */
   team: myTeamSchema.optional(),
 }).strict();
+
+/** Organisations the caller follows (docs/FOLLOWERS.md). */
+export const followingDtoSchema = z.object({
+  organisations: z.array(z.object({
+    slug: z.string(),
+    name: z.string(),
+    logoUrl: url.nullable(),
+    followingSince: iso,
+  }).strict()),
+}).strict();
+
+/** The result of a follow: at once for a verified address, else a confirmation email was sent. */
+export const followResultDtoSchema = z.object({
+  status: z.enum(["following", "confirmation_sent"]),
+}).strict();
+
+/** Push notification categories a device can turn off (docs/PUSH_NOTIFICATIONS.md; lib/push/categories.ts). */
+export const pushCategorySchema = z.enum(["essential", "event_messages", "org_announcements", "organiser"]);
+
+/** One of the caller's push devices: a browser or a phone. Never the endpoint or token (contract 1.10.0). */
+export const pushDeviceDtoSchema = z.object({
+  id: z.string(),
+  platform: z.enum(["web", "android", "ios"]),
+  label: z.string().nullable(),
+  createdAt: iso,
+  lastSuccessAt: iso.nullable(),
+  mutedCategories: z.array(pushCategorySchema),
+  /** Registered by the app session making this request. */
+  thisApp: z.boolean(),
+}).strict();
+
+/** The caller's push devices, which app channels this server has on, and the categories with their wording. */
+export const pushDevicesDtoSchema = z.object({
+  available: z.object({ android: z.boolean(), ios: z.boolean() }).strict(),
+  categories: z.array(z.object({ key: pushCategorySchema, label: z.string(), description: z.string() }).strict()),
+  devices: z.array(pushDeviceDtoSchema),
+}).strict();
+
+export const pushDeviceResultDtoSchema = z.object({ device: pushDeviceDtoSchema }).strict();
 
 export const registrationsDtoSchema = z.object({
   upcoming: z.array(registrationDtoSchema),
@@ -356,6 +418,27 @@ export const checkInResultSchema = z.object({
   notAtMainEntryToday: z.literal(true).optional(),
 }).strict();
 
+/*
+ * Contract 1.7.0 (docs/FEATURES.md, "On-the-spot registration"): Add walk-in
+ * for individual events outside an event group. `available` is false where
+ * the event (or this person) can't add walk-ins; then the rest is empty.
+ */
+export const walkInFormSchema = z.object({
+  available: z.boolean(),
+  questions: z.array(registrationFieldSchema),
+  placesTaken: z.number().int().nullable(),
+  capacity: z.number().int().nullable(),
+  full: z.boolean(),
+  canOverride: z.boolean(),
+}).strict();
+
+export const walkInAddedSchema = z.object({
+  result: checkInResultSchema,
+  placesTaken: z.number().int(),
+  capacity: z.number().int().nullable(),
+  emailed: z.boolean(),
+}).strict();
+
 export const checkInPreviewSchema = checkInResultSchema.extend({
   gate: z.union([
     z.object({ ok: z.literal(true) }).strict(),
@@ -406,6 +489,106 @@ export const syncDtoSchema = z.object({
   failed: z.array(z.object({ rsvpId: z.string(), error: z.string(), clientMutationId: z.string().optional(), day: checkInDayDate.optional() }).strict()),
   /** Per-day check-in: queued entries that are done (synced or already checked in), by clientMutationId. */
   completedMutationIds: z.array(z.string()).optional(),
+}).strict();
+
+/*
+ * Contract 1.9.0 (docs/SESSION_CHECK_IN.md, docs/MOBILE_API.md "Check-in
+ * lists and rooms"): custom check-in lists and session lists at the signed-in
+ * desk. Names, counts, times and the guest's own name and email only, as the
+ * web list desk shows; never a ticket token or pass code.
+ */
+
+/** A session list's programme session, at live times (delays included). */
+export const checkInListSessionSchema = z.object({
+  id: z.string(),
+  /** The room (programme track) the session is in. */
+  trackId: z.string(),
+  trackName: z.string(),
+  startDateTime: iso,
+  endDateTime: iso,
+}).strict();
+
+export const checkInListSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** Guests must be checked in at entry (on the list's day, for per-day events) before this list. */
+  requiresEntryCheckIn: z.boolean(),
+  /** Per-day check-in: the day this list belongs to, or null for any day. */
+  eventDay: checkInDayDate.nullable(),
+  /** Guests checked in to the list. */
+  collected: z.number().int(),
+  /** Confirmed guests, or those already checked in at entry when the list requires it. */
+  eligible: z.number().int(),
+  /** Set on a session list; null on the organiser's own lists. */
+  session: checkInListSessionSchema.nullable(),
+}).strict();
+
+/** A session as room mode sees it: scans go to it from `opensAt` (15 minutes before its live start) to its live end. */
+export const roomSessionSchema = z.object({
+  listId: z.string(),
+  sessionId: z.string(),
+  title: z.string(),
+  startDateTime: iso,
+  endDateTime: iso,
+  opensAt: iso,
+}).strict();
+
+export const checkInRoomSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** The session a scan in this room goes to now (when the response was made), or null. */
+  current: roomSessionSchema.nullable(),
+  /** The next session to open in this room, or null. */
+  next: roomSessionSchema.nullable(),
+}).strict();
+
+export const checkInListsDtoSchema = z.object({
+  generatedAt: iso,
+  /** Open lists: the organiser's own (in their order), then session lists by live start. */
+  lists: z.array(checkInListSchema),
+  /** Rooms with at least one tracked, published session, in programme order. */
+  rooms: z.array(checkInRoomSchema),
+}).strict();
+
+export const listCheckInResultSchema = z.object({
+  listId: z.string(),
+  listName: z.string(),
+  rsvpId: z.string(),
+  displayName: z.string(),
+  email: z.string().nullable(),
+  status: rsvpStatusSchema,
+  alreadyCheckedIn: z.boolean(),
+  /** When the guest was checked in to the list (the earlier time when `alreadyCheckedIn`). */
+  checkedInAt: iso,
+  /** Entry check-in, unchanged by list check-ins; for per-day events, entry on the list's day (or today). */
+  entryCheckedInAt: iso.nullable(),
+  /** "Checked in to Swag" or "Already checked in to Swag at 10:42", in the event's time zone. */
+  message: z.string(),
+  /** Room check-in only: the session the server chose for this scan. */
+  session: z.object({ id: z.string(), title: z.string() }).strict().optional(),
+}).strict();
+
+export const listGuestSchema = z.object({
+  rsvpId: z.string(),
+  displayName: z.string(),
+  email: z.string().nullable(),
+  status: rsvpStatusSchema,
+  entryCheckedInAt: iso.nullable(),
+  listCheckedInAt: iso.nullable(),
+}).strict();
+
+export const listLookupDtoSchema = z.object({ rows: z.array(listGuestSchema) }).strict();
+
+export const listRosterGuestSchema = listGuestSchema.extend({
+  /** Counted in the list's `eligible` number. */
+  eligible: z.boolean(),
+}).strict();
+
+export const listRosterDtoSchema = z.object({
+  guests: z.array(listRosterGuestSchema),
+  nextCursor: z.string().nullable(),
+  /** Filter counts under the current search; first page only (null with a cursor). */
+  counts: z.object({ all: z.number().int(), collected: z.number().int(), notCollected: z.number().int() }).strict().nullable(),
 }).strict();
 
 export const broadcastsMetaDtoSchema = z.object({
@@ -578,5 +761,6 @@ export type EventPermissionsDto = z.infer<typeof eventPermissionsSchema>;
 export type EventCountsDto = z.infer<typeof eventCountsSchema>;
 export type RegistrationFieldDto = z.infer<typeof registrationFieldSchema>;
 export type MyTeamDto = z.infer<typeof myTeamSchema>;
+export type AgendaDto = z.infer<typeof agendaDtoSchema>;
 export type OrganiserTeamMobileDto = z.infer<typeof organiserTeamSchema>;
 export type JudgeSubmissionMobileDto = z.infer<typeof judgeSubmissionSchema>;

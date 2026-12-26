@@ -5,9 +5,11 @@ import { safeTimeZone } from "@/lib/timeZone";
 import { emailBrandHeader, emailFooterHtml, emailSenderName } from "./brand";
 import { emailSafePersonName } from "./personName";
 import { greetingValues, organisationEmail } from "@/lib/emailTemplates/store";
-import { childTicketsBlock, eventDetailsBlock, joinNames, passesBlock } from "@/lib/emailTemplates/blocks";
+import { childTicketsBlock, eventDetailsBlock, joinNames, passesBlock, walletButtonsBlock, type WalletLinks } from "@/lib/emailTemplates/blocks";
+import { getOrganisationWalletAvailability, type WalletAvailability } from "@/lib/wallet/settings";
 import type { EmailTemplateKindId } from "@/lib/emailTemplates/catalog";
 import { DEFAULT_BROADCAST_DESIGN, inlineBroadcastStyles, isBroadcastDesign, renderBroadcastDesign, type BroadcastBrand, type BroadcastDesignId } from "./broadcastDesigns";
+import { unsubscribeFooterText, withUnsubscribeFooter, type UnsubscribeLinks } from "./unsubscribeLinks";
 
 function escapeHtml(value: string) {
   return value.replace(/[&<>'"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[char]!);
@@ -25,6 +27,24 @@ function greeting(name?: string) {
 
 function getBaseUrl(): string {
   return (process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:3000").replace(/\/$/, "");
+}
+
+/**
+ * Which wallet buttons a confirmation email carries (docs/WALLET_PASSES.md).
+ * Read at send time, only for an organisation that turned wallet passes on;
+ * a failure leaves the buttons out and never stops the email.
+ */
+async function walletAvailabilityForEmail(organisationId: string | null | undefined): Promise<WalletAvailability> {
+  try {
+    return await getOrganisationWalletAvailability(organisationId);
+  } catch {
+    return { apple: false, google: false };
+  }
+}
+
+function walletLinksFor(baseUrl: string, checkInToken: string, availability: WalletAvailability): WalletLinks {
+  const base = `${baseUrl}/api/ticket/${encodeURIComponent(checkInToken)}/wallet`;
+  return { appleUrl: availability.apple ? `${base}/apple` : null, googleUrl: availability.google ? `${base}/google` : null };
 }
 
 function formatEventDateTime(value: Date, timezone: string) {
@@ -50,6 +70,9 @@ export async function sendRSVPConfirmation(params: {
     endDateTime: Date;
     timezone: string;
     location?: string | null;
+    /** The stable calendarUid of the event or series date; older callers fall back to the message ID. */
+    uid?: string;
+    sequence?: number;
   };
   messageId?: string;
   recipientName?: string;
@@ -57,6 +80,10 @@ export async function sendRSVPConfirmation(params: {
   teamName?: string;
   /** A confirmed crew ticket (docs/CREW.md) is worded for the organising team. */
   crew?: boolean;
+  /** A confirmed sponsor staff pass (docs/SPONSOR_PORTAL.md): the sponsor's name, and the email is worded for booth staff. */
+  staffPassSponsor?: string | null;
+  /** A confirmed speaker ticket (docs/SPEAKER_PORTAL.md): the email is worded for a speaker. */
+  speakerTicket?: boolean;
   /**
    * Children the parent registered in the same form (docs/FEATURES.md,
    * "Registering children"): each with their own ticket, listed in this one
@@ -71,6 +98,8 @@ export async function sendRSVPConfirmation(params: {
   const { transporter, from } = await getEmailTransport();
   const baseUrl = getBaseUrl();
   const crew = params.crew === true && params.status === "CONFIRMED";
+  const staffSponsor = !crew && params.status === "CONFIRMED" && params.staffPassSponsor?.trim() ? params.staffPassSponsor.trim() : null;
+  const speaker = !crew && !staffSponsor && params.status === "CONFIRMED" && params.speakerTicket === true;
 
   const ticketUrl = params.checkInToken ? `${baseUrl}/ticket/${params.checkInToken}` : null;
   const safeTitle = escapeHtml(params.eventTitle);
@@ -98,26 +127,47 @@ export async function sendRSVPConfirmation(params: {
     statusText = "Pending Approval";
     statusMessage = "Your RSVP is pending organizer approval. We will let you know once it's reviewed.";
   }
-  const heading = crew ? "You're on the crew" : `RSVP Status: ${statusText}`;
-  const subject = crew ? `You're on the crew for ${subjectTitle}` : `RSVP ${statusText}: ${subjectTitle}`;
+  const heading = crew ? "You're on the crew" : staffSponsor ? "Your staff pass" : speaker ? "Your speaker ticket" : `RSVP Status: ${statusText}`;
+  const subject = crew ? `You're on the crew for ${subjectTitle}` : staffSponsor ? `Your staff pass for ${subjectTitle}` : speaker ? `Your speaker ticket for ${subjectTitle}` : `RSVP ${statusText}: ${subjectTitle}`;
   const introHtml = crew
     ? `You're on the crew for <strong>${safeTitle}</strong>. This is your crew ticket — show it at check-in.`
-    : `Thank you for registering for <strong>${safeTitle}</strong>${params.teamName ? ` with team <strong>${escapeHtml(params.teamName)}</strong>` : ""}. ${statusMessage}`;
+    : staffSponsor
+      ? `<strong>${escapeHtml(staffSponsor)}</strong> named you as their staff for <strong>${safeTitle}</strong>. This is your staff pass — show it at check-in.`
+      : speaker
+        ? `Thank you for speaking at <strong>${safeTitle}</strong>. This is your speaker ticket — show it at check-in.`
+        : `Thank you for registering for <strong>${safeTitle}</strong>${params.teamName ? ` with team <strong>${escapeHtml(params.teamName)}</strong>` : ""}. ${statusMessage}`;
   const introText = crew
     ? `You're on the crew for "${params.eventTitle}". This is your crew ticket — show it at check-in.`
-    : `Thank you for registering for "${params.eventTitle}"${params.teamName ? ` with team "${params.teamName}"` : ""}. ${statusMessage}`;
+    : staffSponsor
+      ? `${staffSponsor} named you as their staff for "${params.eventTitle}". This is your staff pass — show it at check-in.`
+      : speaker
+        ? `Thank you for speaking at "${params.eventTitle}". This is your speaker ticket — show it at check-in.`
+        : `Thank you for registering for "${params.eventTitle}"${params.teamName ? ` with team "${params.teamName}"` : ""}. ${statusMessage}`;
 
+  // Wallet passes only for confirmed tickets; a crew ticket is one too.
+  const walletAvailability = params.status === "CONFIRMED" ? await walletAvailabilityForEmail(params.organisationId) : { apple: false, google: false };
+  const hasWallet = walletAvailability.apple || walletAvailability.google;
+  const wallet = hasWallet && params.checkInToken ? walletLinksFor(baseUrl, params.checkInToken, walletAvailability) : null;
   const childTickets = (params.children ?? []).map((child) => ({
     name: emailSafePersonName(child.name) ?? "Your child",
     url: `${baseUrl}/ticket/${child.checkInToken}`,
     status: child.status === "CONFIRMED" ? "Confirmed" : child.status === "WAITLISTED" ? "Waitlisted" : child.status === "PENDING_APPROVAL" ? "Pending approval" : "Registered",
+    ...(hasWallet && child.status === "CONFIRMED" ? { wallet: walletLinksFor(baseUrl, child.checkInToken, walletAvailability) } : {}),
   }));
+  const walletHtml = wallet ? walletButtonsBlock(wallet) : "";
+  const walletText = wallet
+    ? `${wallet.appleUrl ? `\nAdd to Apple Wallet: ${wallet.appleUrl}` : ""}${wallet.googleUrl ? `\nSave to Google Wallet: ${wallet.googleUrl}` : ""}`
+    : "";
+  const childWalletText = (child: (typeof childTickets)[number]) =>
+    "wallet" in child && child.wallet
+      ? `${child.wallet.appleUrl ? `\n  Add to Apple Wallet: ${child.wallet.appleUrl}` : ""}${child.wallet.googleUrl ? `\n  Save to Google Wallet: ${child.wallet.googleUrl}` : ""}`
+      : "";
   const childrenHtml = childTickets.length > 0
     ? `
               <div style="margin: 24px 0; padding: 20px; border: 1px solid #e0e0e0; border-radius: 12px;">
                 <h3 style="margin: 0 0 8px; color: #18181B; font-size: 16px;">Your children's tickets</h3>
                 <p style="margin: 0 0 12px; font-size: 14px; line-height: 1.5; color: #49454f;">Each child has their own ticket and QR code. Show each one at check-in.</p>
-                ${childTickets.map((child) => `<p style="margin: 8px 0; font-size: 14px; line-height: 1.5;"><strong>${escapeHtml(child.name)}</strong> (${child.status}): <a href="${escapeHtml(child.url)}" style="color: #18181B; text-decoration: underline;">View ticket</a></p>`).join("")}
+                ${childTickets.map((child) => `<p style="margin: 8px 0; font-size: 14px; line-height: 1.5;"><strong>${escapeHtml(child.name)}</strong> (${child.status}): <a href="${escapeHtml(child.url)}" style="color: #18181B; text-decoration: underline;">View ticket</a>${"wallet" in child && child.wallet?.appleUrl ? ` · <a href="${escapeHtml(child.wallet.appleUrl)}" style="color: #18181B; text-decoration: underline;">Add to Apple Wallet</a>` : ""}${"wallet" in child && child.wallet?.googleUrl ? ` · <a href="${escapeHtml(child.wallet.googleUrl)}" style="color: #18181B; text-decoration: underline;">Save to Google Wallet</a>` : ""}</p>`).join("")}
               </div>
             `
     : "";
@@ -126,7 +176,7 @@ export async function sendRSVPConfirmation(params: {
     : "";
   const notAddedHtml = notAdded ? `<p style="margin: 24px 0; padding: 16px; border-radius: 12px; background-color: #fff8e1; font-size: 14px; line-height: 1.5; color: #49454f;">${escapeHtml(notAdded)}</p>` : "";
   const childrenText = childTickets.length > 0
-    ? `\n\nYour children's tickets (each child shows their own at check-in):\n${childTickets.map((child) => `${child.name} (${child.status}): ${child.url}`).join("\n")}`
+    ? `\n\nYour children's tickets (each child shows their own at check-in):\n${childTickets.map((child) => `${child.name} (${child.status}): ${child.url}${childWalletText(child)}`).join("\n")}`
     : "";
 
   const html = `
@@ -134,7 +184,7 @@ export async function sendRSVPConfirmation(params: {
     <html>
       <head>
         <meta charset="utf-8">
-        <title>${crew ? `Crew ticket: ${safeTitle}` : `RSVP ${statusText}: ${safeTitle}`}</title>
+        <title>${crew ? `Crew ticket: ${safeTitle}` : staffSponsor ? `Staff pass: ${safeTitle}` : speaker ? `Speaker ticket: ${safeTitle}` : `RSVP ${statusText}: ${safeTitle}`}</title>
       </head>
       <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8f9fa; margin: 0; padding: 20px; color: #1c1b1f;">
         <div style="max-width: 600px; margin: 40px auto; background-color: #ffffff; border-radius: 16px; border: 1px solid #e0e0e0; box-shadow: 0 4px 12px rgba(0,0,0,0.05); overflow: hidden;">
@@ -173,6 +223,7 @@ export async function sendRSVPConfirmation(params: {
                 Or copy and paste this link: <br>
                 <a href="${safeTicketUrl}" style="color: #18181B; text-decoration: underline;">${safeTicketUrl}</a>
               </p>
+              ${walletHtml}
             `
                 : ""
             }
@@ -187,12 +238,16 @@ export async function sendRSVPConfirmation(params: {
     </html>
   `;
 
-  const text = `${crew ? `Crew ticket: ${params.eventTitle}` : `RSVP ${statusText}: ${params.eventTitle}`}\n\n${salutation.text}\n\n${introText}${eventDetails ? `\n\nEvent details\nStarts: ${eventDetails.startsAt}\nEnds: ${eventDetails.endsAt}${eventDetails.location ? `\nLocation: ${eventDetails.location}` : ""}` : ""}${calendarUrl ? `\n\nAdd to Google Calendar: ${calendarUrl}\nAn .ics calendar invite is also attached for other calendar apps.` : ""}${ticketUrl && params.status === "CONFIRMED" ? `\n\nView your ticket here: ${ticketUrl}` : ""}${childrenText}${notAdded ? `\n\n${notAdded}` : ""}\n\nBest regards,\n${emailSenderName()}`;
+  const text = `${crew ? `Crew ticket: ${params.eventTitle}` : staffSponsor ? `Staff pass: ${params.eventTitle}` : speaker ? `Speaker ticket: ${params.eventTitle}` : `RSVP ${statusText}: ${params.eventTitle}`}\n\n${salutation.text}\n\n${introText}${eventDetails ? `\n\nEvent details\nStarts: ${eventDetails.startsAt}\nEnds: ${eventDetails.endsAt}${eventDetails.location ? `\nLocation: ${eventDetails.location}` : ""}` : ""}${calendarUrl ? `\n\nAdd to Google Calendar: ${calendarUrl}\nAn .ics calendar invite is also attached for other calendar apps.` : ""}${ticketUrl && params.status === "CONFIRMED" ? `\n\nView your ticket here: ${ticketUrl}${walletText}` : ""}${childrenText}${notAdded ? `\n\n${notAdded}` : ""}\n\nBest regards,\n${emailSenderName()}`;
 
 
   const templateKind: EmailTemplateKindId | null = crew
     ? "crew-ticket"
-    : params.status === "CONFIRMED"
+    : staffSponsor
+      ? "sponsor-staff-pass"
+      : speaker
+        ? "speaker-ticket"
+        : params.status === "CONFIRMED"
       ? "registration-confirmed"
       : params.status === "WAITLISTED"
         ? "registration-waitlisted"
@@ -203,6 +258,7 @@ export async function sendRSVPConfirmation(params: {
     ? await organisationEmail(params.organisationId, templateKind, {
       ...greetingValues(params.recipientName),
       event: params.eventTitle,
+      sponsor: staffSponsor ?? "",
       teamName: params.teamName ?? "",
       startsAt: eventDetails?.startsAt ?? "",
       endsAt: eventDetails?.endsAt ?? "",
@@ -210,6 +266,7 @@ export async function sendRSVPConfirmation(params: {
       eventDetails: eventDetails ? eventDetailsBlock(eventDetails) : "",
       calendarUrl: calendarUrl ?? "",
       ticketUrl: ticketUrl ?? "",
+      walletButtons: walletHtml,
       childTickets: childTicketsBlock(childTickets),
       childrenNotAdded: notAdded,
     })
@@ -237,7 +294,7 @@ export async function sendRSVPConfirmation(params: {
         content: createCalendarInvite({
           ...params.calendarEvent,
           title: params.eventTitle,
-          uid: params.messageId?.replace(/[<>]/g, "") ?? `yuyu-${Date.now()}@calendar.yuyu.invalid`,
+          uid: params.calendarEvent.uid ?? params.messageId?.replace(/[<>]/g, "") ?? `yuyu-${Date.now()}@calendar.yuyu.invalid`,
         }),
         method: "PUBLISH",
       }
@@ -332,6 +389,8 @@ export async function sendEventInvitation(params: {
   eventSlug: string;
   messageId?: string;
   organisationId?: string | null;
+  /** Unsubscribe links for this recipient (docs/EMAIL_PREFERENCES.md); an invitation is non-essential mail. */
+  unsubscribe?: UnsubscribeLinks | null;
 }): Promise<void> {
   const { transporter, from } = await getEmailTransport();
   const eventUrl = `${getBaseUrl()}/${encodeURIComponent(params.orgSlug)}/${encodeURIComponent(params.eventSlug)}`;
@@ -356,17 +415,18 @@ export async function sendEventInvitation(params: {
       </div>
     </body></html>`;
 
-  const designed = await organisationEmail(params.organisationId, "event-invite", { ...greetingValues(null), event: params.eventTitle, eventUrl });
+  const designed = await organisationEmail(params.organisationId, "event-invite", { ...greetingValues(null), event: params.eventTitle, eventUrl, unsubscribeUrl: params.unsubscribe?.preferencesUrl });
+  const email = withUnsubscribeFooter(designed ?? { subject, text, html }, params.unsubscribe);
 
   if (!transporter) {
     console.log("[EMAIL MOCK] event invitation queued");
     return;
   }
 
-  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, ...(designed ?? { subject, text, html }) });
+  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, ...email, ...(params.unsubscribe ? { headers: params.unsubscribe.headers } : {}) });
 }
 
-function teamEmailShell(title: string, bodyHtml: string) {
+export function teamEmailShell(title: string, bodyHtml: string) {
   return `
     <!DOCTYPE html>
     <html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head>
@@ -381,7 +441,7 @@ function teamEmailShell(title: string, bodyHtml: string) {
     </body></html>`;
 }
 
-function teamButton(url: string, label: string) {
+export function teamButton(url: string, label: string) {
   const safeUrl = escapeHtml(url);
   return `<p style="margin:28px 0;"><a href="${safeUrl}" style="background:#18181B; color:#fff; padding:14px 24px; border-radius:999px; text-decoration:none; font-weight:600;">${escapeHtml(label)}</a></p>
           <p style="font-size:13px; color:#666; overflow-wrap:anywhere;">${safeUrl}</p>`;
@@ -540,6 +600,53 @@ export async function sendSubmissionReceivedEmail(params: {
 }
 
 /**
+ * The receipt for a call-for-speakers proposal (docs/SPEAKER_CALL.md). When
+ * the proposal was sent by email, `managePath` is its private manage link (a
+ * bearer capability: never log it); for a signed-in speaker it is the call
+ * page. Sent only to the address on the proposal.
+ */
+export async function sendProposalReceivedEmail(params: {
+  to: string;
+  eventTitle: string;
+  proposalTitle: string;
+  formatName: string;
+  managePath: string;
+  privateLink: boolean;
+  recipientName?: string;
+  messageId?: string;
+  organisationId?: string | null;
+}): Promise<void> {
+  const { transporter, from } = await getEmailTransport();
+  const manageUrl = `${getBaseUrl()}${params.managePath}`;
+  const salutation = greeting(params.recipientName);
+  const subject = `Proposal received · ${headerText(params.eventTitle)}`;
+  const format = params.formatName ? ` (${escapeHtml(params.formatName)})` : "";
+  const formatText = params.formatName ? ` (${params.formatName})` : "";
+  const editLine = params.privateLink
+    ? "You can edit or withdraw it while the call is open. Keep this link to yourself: anyone with it can change your proposal."
+    : "You can edit or withdraw it on the call page while the call is open.";
+  const html = teamEmailShell(subject, `
+          <h2 style="margin-top:0; color:#18181B; font-size:20px;">Your proposal is in</h2>
+          <p>${salutation.html}<br><br>We received <strong>${escapeHtml(params.proposalTitle)}</strong>${format} for <strong>${escapeHtml(params.eventTitle)}</strong>. The organisers will let you know their decision.</p>
+          <p>${editLine}</p>
+          ${teamButton(manageUrl, "View your proposal")}`);
+  const text = `${subject}\n\n${salutation.text}\n\nWe received "${params.proposalTitle}"${formatText} for "${params.eventTitle}". The organisers will let you know their decision.\n${editLine}\n\n${manageUrl}\n\nBest regards,\n${emailSenderName()}`;
+  const designed = await organisationEmail(params.organisationId, "proposal-received", {
+    ...greetingValues(params.recipientName),
+    event: params.eventTitle,
+    proposalTitle: params.proposalTitle,
+    formatName: params.formatName,
+    manageUrl,
+    privateLink: params.privateLink,
+  });
+  if (!transporter) {
+    console.log("[EMAIL MOCK] proposal receipt queued");
+    return;
+  }
+  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, ...(designed ?? { subject, text, html }) });
+}
+
+/**
  * A solo registrant's private submission link. The path carries a bearer
  * capability; never log it. Sent only to the registration's own address.
  */
@@ -609,6 +716,8 @@ export async function sendResultsPublishedEmail(params: {
   recipientName?: string;
   messageId?: string;
   organisationId?: string | null;
+  /** Unsubscribe links for this recipient (docs/EMAIL_PREFERENCES.md); a results announcement is non-essential mail. */
+  unsubscribe?: UnsubscribeLinks | null;
 }): Promise<void> {
   const { transporter, from } = await getEmailTransport();
   const resultsUrl = `${getBaseUrl()}${params.resultsPath}`;
@@ -619,12 +728,13 @@ export async function sendResultsPublishedEmail(params: {
           <p>${salutation.html}<br><br>The organisers of <strong>${escapeHtml(params.eventTitle)}</strong> have published the results. Thank you for taking part.</p>
           ${teamButton(resultsUrl, "See the results")}`);
   const text = `${subject}\n\n${salutation.text}\n\nThe organisers of "${params.eventTitle}" have published the results. Thank you for taking part.\n\n${resultsUrl}\n\nBest regards,\n${emailSenderName()}`;
-  const designed = await organisationEmail(params.organisationId, "results-published", { ...greetingValues(params.recipientName), event: params.eventTitle, resultsUrl });
+  const designed = await organisationEmail(params.organisationId, "results-published", { ...greetingValues(params.recipientName), event: params.eventTitle, resultsUrl, unsubscribeUrl: params.unsubscribe?.preferencesUrl });
+  const email = withUnsubscribeFooter(designed ?? { subject, text, html }, params.unsubscribe);
   if (!transporter) {
     console.log("[EMAIL MOCK] results announcement queued");
     return;
   }
-  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, ...(designed ?? { subject, text, html }) });
+  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, ...email, ...(params.unsubscribe ? { headers: params.unsubscribe.headers } : {}) });
 }
 
 /** Content of the "Are you still coming?" email; exported for the dashboard preview and unit tests. */
@@ -715,15 +825,20 @@ function attendanceCheckTemplateValues(params: AttendanceCheckEmailParams) {
   };
 }
 
-/** Sends one attendance confirmation question. The link is a bearer capability; never log it. */
-export async function sendAttendanceCheckEmail(params: AttendanceCheckEmailParams & { to: string; messageId?: string; organisationId?: string | null }): Promise<void> {
+/**
+ * Sends one attendance confirmation question. The link is a bearer capability;
+ * never log it. Non-essential mail: it carries the recipient's unsubscribe
+ * links when given (docs/EMAIL_PREFERENCES.md).
+ */
+export async function sendAttendanceCheckEmail(params: AttendanceCheckEmailParams & { to: string; messageId?: string; organisationId?: string | null; unsubscribe?: UnsubscribeLinks | null }): Promise<void> {
   const { transporter, from } = await getEmailTransport();
-  const email = (await organisationEmail(params.organisationId, "attendance-check", attendanceCheckTemplateValues(params))) ?? buildAttendanceCheckEmail(params);
+  const designed = await organisationEmail(params.organisationId, "attendance-check", { ...attendanceCheckTemplateValues(params), unsubscribeUrl: params.unsubscribe?.preferencesUrl });
+  const email = withUnsubscribeFooter(designed ?? buildAttendanceCheckEmail(params), params.unsubscribe);
   if (!transporter) {
     console.log("[EMAIL MOCK] attendance confirmation queued");
     return;
   }
-  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, subject: email.subject, text: email.text, html: email.html });
+  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, subject: email.subject, text: email.text, html: email.html, ...(params.unsubscribe ? { headers: params.unsubscribe.headers } : {}) });
 }
 
 export async function sendCollaboratorInvitation(params: { to: string; eventTitle: string; inviteUrl: string; messageId?: string }) {
@@ -804,6 +919,8 @@ export function buildBroadcastEmail(params: {
   brand?: BroadcastBrand;
   /** Only the dashboard preview sets this (to ""), so site images load relative to the page. */
   imageBaseUrl?: string;
+  /** The recipient's preferences page (docs/EMAIL_PREFERENCES.md): a footer link in every design. */
+  unsubscribeUrl?: string | null;
 }) {
   const subject = headerText(params.subject) || headerText(params.eventTitle) || "Event update";
   const design = isBroadcastDesign(params.design) ? params.design : DEFAULT_BROADCAST_DESIGN;
@@ -816,8 +933,10 @@ export function buildBroadcastEmail(params: {
     // Recipients need an absolute public address; without one, site images are left out.
     baseUrl: params.imageBaseUrl ?? (process.env.NEXT_PUBLIC_BASE_URL?.trim().replace(/\/$/, "") || null),
     platformName: emailSenderName(),
+    unsubscribeUrl: params.unsubscribeUrl ?? null,
   });
-  const text = `${params.bodyText.replace(/\r\n?/g, "\n").trim()}\n\n—\nYou are receiving this because you registered for "${params.eventTitle}" with ${params.organisationName}.`;
+  const unsubscribe = params.unsubscribeUrl ? `\n${unsubscribeFooterText(params.unsubscribeUrl)}` : "";
+  const text = `${params.bodyText.replace(/\r\n?/g, "\n").trim()}\n\n—\nYou are receiving this because you registered for "${params.eventTitle}" with ${params.organisationName}.${unsubscribe}`;
   return { subject, html, text };
 }
 
@@ -832,16 +951,18 @@ export async function sendEventBroadcast(params: {
   design?: BroadcastDesignId;
   brand?: BroadcastBrand;
   messageId?: string;
+  /** Unsubscribe links for this recipient (docs/EMAIL_PREFERENCES.md); test sends to the organiser have none. */
+  unsubscribe?: UnsubscribeLinks | null;
 }): Promise<void> {
   const { transporter, from } = await getEmailTransport();
-  const { subject, html, text } = buildBroadcastEmail(params);
+  const { subject, html, text } = withUnsubscribeFooter(buildBroadcastEmail({ ...params, unsubscribeUrl: params.unsubscribe?.preferencesUrl }), params.unsubscribe);
 
   if (!transporter) {
     console.log("[EMAIL MOCK] event broadcast queued");
     return;
   }
 
-  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, subject, text, html });
+  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, subject, text, html, ...(params.unsubscribe ? { headers: params.unsubscribe.headers } : {}) });
 }
 
 export type GroupBookingEmailPass = {

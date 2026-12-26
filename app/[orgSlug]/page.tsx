@@ -13,6 +13,13 @@ import { Callout, Chip, EmptyState, OrgLogo } from "@/components/ui/display";
 import type { Metadata } from "next";
 import { listedEventAudienceWhere } from "@/lib/eventVisibility";
 import { resolveShortLinkSegment } from "@/lib/shortLinkResolve";
+import { SubscribeCalendarMenu } from "@/components/calendar/SubscribeCalendarMenu";
+import { organisationFeedPath } from "@/lib/calendarPaths";
+import { getRequestOrigin } from "@/lib/publicUrl";
+import { JsonLd } from "@/components/seo/JsonLd";
+import { organisationJsonLd } from "@/lib/structuredData";
+import { followStateForUser } from "@/lib/core/followers";
+import { FollowOrganisationButton } from "@/components/followers/FollowOrganisationButton";
 
 type Props = { params: Promise<{ orgSlug: string }> };
 const PUBLIC_COLLECTION_LIMIT = 250;
@@ -94,10 +101,12 @@ export default async function OrganisationPage({ params }: Props) {
     orderBy: { startDateTime: "asc" },
     take: PUBLIC_COLLECTION_LIMIT + 1,
   });
-  const [membership, events, instances] = await Promise.all([
+  const [membership, events, instances, followState, origin] = await Promise.all([
     session?.user?.id ? getMembership(session.user.id, org.id) : Promise.resolve(null),
     eventQuery,
     instanceQuery,
+    session?.user?.id ? followStateForUser(session.user.id, org.id) : Promise.resolve("none" as const),
+    getRequestOrigin(),
   ]);
   const collectionTruncated = events.length > PUBLIC_COLLECTION_LIMIT || instances.length > PUBLIC_COLLECTION_LIMIT;
   const visibleEvents = events.slice(0, PUBLIC_COLLECTION_LIMIT);
@@ -141,18 +150,37 @@ export default async function OrganisationPage({ params }: Props) {
     : [];
   const goingCounts = Object.fromEntries(goingRows.flatMap((row) => (row.eventId ? [[row.eventId, row._count._all]] : [])));
 
+  // Structured data (docs/FEATURES.md, "Structured data for search engines"):
+  // the organisation's public name, page, logo and description only.
+  const structuredData = organisationJsonLd(await getRequestOrigin(), {
+    name: org.name,
+    slug: org.slug,
+    description: org.description,
+    logoUrl: org.logoUrl,
+  });
+
   return (
     <div className="flex flex-col gap-10">
+      <JsonLd data={structuredData} />
       <header className="flex flex-col gap-5 sm:flex-row sm:items-start sm:gap-7">
         <OrgLogo name={org.name} src={org.logoUrl} size="xl" className="size-20 rounded-[22px] text-2xl sm:size-28 sm:rounded-[28px] sm:text-4xl" />
         <div className="flex min-w-0 flex-1 flex-col gap-3">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <h1 className="text-display-m min-w-0 wrap-anywhere text-ink">{org.name}</h1>
-            {membership ? (
-              <Button asChild variant="secondary" size="sm">
-                <Link href={`/dashboard/${org.slug}`}>Dashboard</Link>
-              </Button>
-            ) : null}
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Follow (docs/FOLLOWERS.md): an email when this organisation announces a new event. */}
+              <FollowOrganisationButton
+                organisationSlug={org.slug}
+                organisationName={org.name}
+                source="organisation_page"
+                viewer={{ signedIn: Boolean(session?.user?.id), following: followState === "following" }}
+              />
+              {membership ? (
+                <Button asChild variant="secondary" size="sm">
+                  <Link href={`/dashboard/${org.slug}`}>Dashboard</Link>
+                </Button>
+              ) : null}
+            </div>
           </div>
           <p className="max-w-[640px] text-body-l text-ink-secondary">
             {org.description || "Community, events, and updates—check back soon for what’s next."}
@@ -161,6 +189,8 @@ export default async function OrganisationPage({ params }: Props) {
             {upcomingCount > 0 ? <Chip className="bg-tint-peach text-warning-fg">{upcomingCount} upcoming</Chip> : null}
             {merged.length > 0 ? <Chip>{merged.length} {merged.length === 1 ? "event" : "events"} hosted</Chip> : null}
             <CopyOrganisationUrl slug={org.slug} />
+            {/* The public listing as a calendar feed (docs/FEATURES.md, "Calendar feeds"). */}
+            <SubscribeCalendarMenu feedUrl={`${origin}${organisationFeedPath(org.slug)}`} label="Subscribe to calendar" />
           </div>
         </div>
       </header>

@@ -3,16 +3,18 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import sanitizeHtml from "sanitize-html";
 import { Parser } from "htmlparser2";
+import { EMAIL_ALLOWED_TAGS, EMAIL_GLOBAL_ATTRIBUTES, EMAIL_META_NAMES, EMAIL_TAG_ATTRIBUTES } from "./allowlist";
 import {
   EMAIL_LAYOUT_KIND,
   EMAIL_TEMPLATE_HTML_MAX,
   EMAIL_TEMPLATE_SUBJECT_MAX,
   emailTemplateLabel,
+  offersUnsubscribe,
   requiredFor,
   variableTypes,
   type EmailTemplateId,
 } from "./catalog";
-import { lineIndex, MAX_TEMPLATE_ERRORS, parseTemplate, templateReferences, type TemplateIssue, type TemplateNode, type TemplateValueType } from "./engine";
+import { lineIndex, MAX_TEMPLATE_ERRORS, parseTemplate, shownWheneverSet, templateReferences, type TemplateIssue, type TemplateNode, type TemplateValueType } from "./engine";
 
 /*
  * Sanitising and checking organisation email templates
@@ -26,34 +28,17 @@ import { lineIndex, MAX_TEMPLATE_ERRORS, parseTemplate, templateReferences, type
  * send, so a template saved under an older, looser rule is cleaned again.
  */
 
-const ALLOWED_TAGS = [
-  "html", "head", "body", "title", "meta", "style",
-  "table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption", "colgroup", "col",
-  "div", "span", "p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6",
-  "strong", "b", "em", "i", "u", "s", "strike", "small", "big", "sub", "sup", "mark",
-  "a", "img", "ul", "ol", "li", "dl", "dt", "dd", "blockquote", "pre", "code",
-  "center", "font", "section", "header", "footer", "article", "main", "aside", "nav", "figure", "figcaption", "address",
-];
+const ALLOWED_TAGS = [...EMAIL_ALLOWED_TAGS];
 
-const GLOBAL_ATTRIBUTES = ["style", "class", "id", "align", "valign", "width", "height", "bgcolor", "dir", "lang", "title", "role", "aria-label", "aria-hidden"];
+const GLOBAL_ATTRIBUTES = [...EMAIL_GLOBAL_ATTRIBUTES];
 
 const ALLOWED_ATTRIBUTES: Record<string, string[]> = {
   "*": GLOBAL_ATTRIBUTES,
-  a: ["href", "target", "rel", "name"],
-  img: ["src", "alt", "border"],
-  table: ["border", "cellpadding", "cellspacing", "summary"],
-  td: ["colspan", "rowspan", "nowrap"],
-  th: ["colspan", "rowspan", "nowrap", "scope"],
-  col: ["span"],
-  colgroup: ["span"],
-  font: ["color", "face", "size"],
-  ol: ["start", "type"],
-  li: ["value"],
-  meta: ["charset", "name", "content"],
+  ...Object.fromEntries(Object.entries(EMAIL_TAG_ATTRIBUTES).map(([tag, attributes]) => [tag, [...attributes]])),
 };
 
 /** Safe <meta name> values; anything else (refresh, CSP, redirects) is dropped. */
-const META_NAMES = new Set(["viewport", "color-scheme", "supported-color-schemes", "x-apple-disable-message-reformatting", "format-detection"]);
+const META_NAMES = new Set(EMAIL_META_NAMES);
 
 /** Anything that could run script, load another stylesheet or bind behaviour. */
 const SCRIPT_CSS = /expression\s*\(|javascript\s*:|vbscript\s*:|-moz-binding|behaviou?r\s*:|@import|@charset|@namespace|image-set\s*\(|(?:^|[^-\w])image\s*\(/i;
@@ -332,7 +317,9 @@ export function isFullEmailDocument(html: string): boolean {
   return /<(html|body)\b/i.test(html);
 }
 
-type Placement = { name: string; tag: string; attribute: string | null; whole: boolean; inStyle: boolean; inTitle: boolean };
+type VarNode = Extract<TemplateNode, { type: "var" }>;
+
+type Placement = { name: string; node: VarNode; tag: string; attribute: string | null; whole: boolean; inStyle: boolean; inTitle: boolean };
 
 /**
  * Where each value ends up in the HTML: text, or which attribute and whether
@@ -344,15 +331,15 @@ type Placement = { name: string; tag: string; attribute: string | null; whole: b
  */
 function placements(nodes: TemplateNode[]): { placements: Placement[]; inAttributeNames: string[]; misplacedConditions: string[] } {
   const prefix = `yv${randomBytes(6).toString("hex")}`;
-  const names: string[] = [];
+  const vars: VarNode[] = [];
   const conditions: string[] = [];
   const flatten = (list: TemplateNode[]): string =>
     list
       .map((node) => {
         if (node.type === "text") return node.value;
         if (node.type === "var") {
-          names.push(node.name);
-          return `${prefix}v${names.length - 1}z`;
+          vars.push(node);
+          return `${prefix}v${vars.length - 1}z`;
         }
         conditions.push(`${node.negate ? "#unless" : "#if"} ${node.name}`);
         const mark = `${prefix}c${conditions.length - 1}z`;
@@ -366,10 +353,10 @@ function placements(nodes: TemplateNode[]): { placements: Placement[]; inAttribu
   const stack: string[] = [];
   const marker = new RegExp(`${prefix}([vc])(\\d+)z`, "g");
   const wholeValue = new RegExp(`^${prefix}v\\d+z$`);
-  const visit = (text: string, onValue: (name: string) => void) => {
+  const visit = (text: string, onValue: (node: VarNode) => void) => {
     for (const match of text.matchAll(marker)) {
       if (match[1] === "c") misplaced.add(conditions[Number(match[2])]!);
-      else onValue(names[Number(match[2])]!);
+      else onValue(vars[Number(match[2])]!);
     }
   };
   const parser = new Parser(
@@ -377,11 +364,11 @@ function placements(nodes: TemplateNode[]): { placements: Placement[]; inAttribu
       onopentag(name, attributes) {
         stack.push(name);
         for (const [attribute, value] of Object.entries(attributes)) {
-          visit(attribute, (variable) => inAttributeNames.push(variable));
+          visit(attribute, (variable) => inAttributeNames.push(variable.name));
           const whole = wholeValue.test(value.trim());
-          visit(value, (variable) => found.push({ name: variable, tag: name, attribute, whole, inStyle: false, inTitle: false }));
+          visit(value, (variable) => found.push({ name: variable.name, node: variable, tag: name, attribute, whole, inStyle: false, inTitle: false }));
         }
-        visit(name, (variable) => inAttributeNames.push(variable));
+        visit(name, (variable) => inAttributeNames.push(variable.name));
       },
       onclosetag() {
         stack.pop();
@@ -394,7 +381,8 @@ function placements(nodes: TemplateNode[]): { placements: Placement[]; inAttribu
           if (match[1] === "c") {
             if (inStyle || inTitle) misplaced.add(conditions[Number(match[2])]!);
           } else {
-            found.push({ name: names[Number(match[2])]!, tag, attribute: null, whole: false, inStyle, inTitle });
+            const variable = vars[Number(match[2])]!;
+            found.push({ name: variable.name, node: variable, tag, attribute: null, whole: false, inStyle, inTitle });
           }
         }
       },
@@ -435,6 +423,25 @@ function placementError(placement: Placement, type: TemplateValueType): string |
   if (type === "flag") return `${value} is a yes/no switch: use it as {{#if ${placement.name}}}, not as a value.`;
   if (type === "imageUrl") return null;
   return null;
+}
+
+/**
+ * Why a required value does not count: missing, only tested in a condition,
+ * or shown only on some paths (or only where nobody sees it).
+ */
+function requiredValueMessage(id: EmailTemplateId, name: string, type: TemplateValueType | undefined, use: { asValue: boolean } | undefined): string {
+  const value = `{{${name}}}`;
+  if (id === EMAIL_LAYOUT_KIND) {
+    if (!use) return "The layout must include {{content}} where each email's content goes.";
+    if (!use.asValue) return "The layout must show {{content}}, not only test it: {{#if content}} checks whether there is content but does not put it in the email. Put {{content}} where each email's content goes.";
+    return "The layout must show {{content}} in every email: put it outside any condition (or inside {{#if content}}), not only in an {{else}}, under a condition on another value, or in the <title>.";
+  }
+  if (!use) return `This email must include ${value}: it is the reason the email is sent.`;
+  const how = type === "html" ? `on its own between tags` : `as a whole link destination (href="${value}") or as visible text`;
+  if (!use.asValue) {
+    return `This email must show ${value}, not only test it: {{#if ${name}}} checks whether it is there but does not put it in the email. Insert ${value} ${how}; it is the reason the email is sent.`;
+  }
+  return `This email must show ${value} every time it is sent: it is only shown in an {{else}}, under a condition on another value, or where readers do not see it (such as the <title>). Insert ${value} ${how} outside any condition, or inside {{#if ${name}}}.`;
 }
 
 export type TemplateCheck = {
@@ -507,17 +514,13 @@ export function checkEmailTemplate(id: EmailTemplateId, source: string, subject:
   if (original.errors.length === 0) issues.push(...parsed.errors.map((error) => ({ ...error, message: `After cleaning: ${error.message}` })));
   const types = variableTypes(id);
   const references = templateReferences(parsed.nodes);
-  for (const name of requiredFor(id)) {
-    if (!references.has(name)) {
-      issues.push({
-        severity: "error",
-        message: id === EMAIL_LAYOUT_KIND
-          ? "The layout must include {{content}} where each email's content goes."
-          : `This email must include {{${name}}}: it is the reason the email is sent.`,
-      });
-    }
-  }
   const { placements: found, inAttributeNames, misplacedConditions } = placements(parsed.nodes);
+  // A required value counts only where a reader sees it: visible text or a link destination.
+  const seen = new Set(found.filter((placement) => !placement.inStyle && !placement.inTitle && (placement.attribute === null || placement.attribute === "href")).map((placement) => placement.node));
+  for (const name of requiredFor(id)) {
+    if (shownWheneverSet(parsed.nodes, name, (node) => seen.has(node))) continue;
+    issues.push({ severity: "error", message: requiredValueMessage(id, name, types[name], references.get(name)) });
+  }
   for (const condition of misplacedConditions) {
     issues.push({ severity: "error", message: `{{${condition}}} must start and end between tags: put the whole element (or whole text) inside the condition, not part of a tag, an attribute, a <style> block or the <title>.` });
   }
@@ -541,6 +544,17 @@ export function checkEmailTemplate(id: EmailTemplateId, source: string, subject:
   }
   if (id === EMAIL_LAYOUT_KIND && !fullDocument) {
     issues.push({ severity: "warning", message: "The layout has no <html> or <body>; Yuyu will add a plain page around it." });
+  }
+  // Emails people can unsubscribe from must link to their preferences page.
+  // A layout (or a complete email sent without it) that leaves the link out
+  // still works: the sender adds Yuyu's own unsubscribe line below it.
+  if (offersUnsubscribe(id) && (id === EMAIL_LAYOUT_KIND || fullDocument) && !references.has("unsubscribeUrl")) {
+    issues.push({
+      severity: "warning",
+      message: id === EMAIL_LAYOUT_KIND
+        ? "The layout has no {{unsubscribeUrl}} link. Emails people can unsubscribe from (invitations, “Are you still coming?”, results and volunteer shift emails) will get Yuyu's own unsubscribe line added at the bottom."
+        : "This complete HTML email has no {{unsubscribeUrl}} link, so Yuyu will add its own unsubscribe line at the bottom.",
+    });
   }
   if (/<img\b(?![^<>]*\balt=)[^<>]*>/i.test(html)) {
     issues.push({ severity: "warning", message: "Some images have no alt text. Many email apps block images until the reader allows them; alt text is shown instead." });

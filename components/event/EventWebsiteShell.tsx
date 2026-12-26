@@ -7,7 +7,12 @@ import { Avatar, Callout, Chip, DateBlock } from "@/components/ui/display";
 import type { RegistrationFieldDefinition } from "@/components/rsvp/registrationTypes";
 import type { TeamRegistrationConfig } from "@/components/rsvp/TeamRegistrationFields";
 import { RegistrationCard, type GroupEntry } from "./RegistrationCard";
+import type { FollowViewer } from "@/components/followers/FollowOrganisationButton";
+import type { AddToCalendarLinks } from "@/lib/calendarLinks";
+import { SubscribeCalendarMenu } from "@/components/calendar/SubscribeCalendarMenu";
 import { SectionNav } from "./SectionNav";
+import { SponsorSectionBeacon } from "@/components/analytics/SponsorSectionBeacon";
+import { sponsorOutPath } from "@/lib/sponsorReport";
 
 type Props = {
   orgSlug: string;
@@ -47,6 +52,14 @@ type Props = {
   }>;
   speakers: Array<{ id: string; slug: string; name: string; photoUrl: string | null; websiteUrl: string | null; headline: string; organisation: string }>;
   sponsors: Array<{ id: string; name: string; logoUrl: string | null; description: string; websiteUrl: string | null; tier: string }>;
+  /**
+   * The event id when this is the live page and visits are counted (never an
+   * organiser's preview): sponsor links then go through the counted
+   * `/out/sponsor/{id}` redirect and the Partners section counts its views
+   * for the sponsor report (docs/SPONSOR_PORTAL.md, "Report"). Null links
+   * straight to each website.
+   */
+  countSponsorsForEventId?: string | null;
   venue: { location: string; mapLinkUrl: string | null } | null;
   faqs: Array<{ id: string; question: string; answerHtml: string }>;
   resources: Array<{ id: string; title: string; description: string; href: string }>;
@@ -61,6 +74,8 @@ type Props = {
   registrationFull: boolean;
   /** Grouped events (docs/EVENT_GROUPS.md): the published group page that takes registrations. */
   groupEntry?: GroupEntry | null;
+  /** A walk-in only event outside a group: the card says to register at the door. */
+  walkInOnly?: boolean;
   approvalRequired: boolean;
   /** Team event settings (docs/TEAMS.md); null for individual registration. */
   team?: TeamRegistrationConfig | null;
@@ -73,6 +88,12 @@ type Props = {
    * is live (results published; gallery public after the window closed).
    */
   judging?: { resultsHref: string | null; projectsHref: string | null } | null;
+  /** The Follow button by "Hosted by" (docs/FOLLOWERS.md); null in an organiser's preview. */
+  follow?: FollowViewer | null;
+  /** "Add to calendar" choices (docs/FEATURES.md, "Calendar feeds"); null for past, cancelled or unreleased events. */
+  calendarLinks?: AddToCalendarLinks | null;
+  /** The public programme feed (absolute URL), offered beside the schedule; null when there is none. */
+  programmeFeedUrl?: string | null;
 };
 
 const SECTION_LABELS: Record<string, string> = {
@@ -215,6 +236,9 @@ export function EventWebsiteShell(p: Props) {
               maxChildren={p.maxChildren ?? null}
               funnelEventId={p.funnelEventId ?? null}
               groupEntry={p.groupEntry ?? null}
+              follow={p.follow ?? null}
+              walkInOnly={p.walkInOnly ?? false}
+              calendarLinks={p.calendarLinks ?? null}
             />
           </div>
         </aside>
@@ -276,7 +300,10 @@ export function EventWebsiteShell(p: Props) {
                   Live schedule <ArrowRight aria-hidden className="size-4" />
                 </Link>
               </div>
-              <p className="mb-2 text-caption text-ink-muted">All times {formatTimeZoneName(p.event.start, p.event.timezone)}</p>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-caption text-ink-muted">All times {formatTimeZoneName(p.event.start, p.event.timezone)}</p>
+                {p.programmeFeedUrl ? <SubscribeCalendarMenu feedUrl={p.programmeFeedUrl} label="Subscribe to the programme" variant="quiet" align="end" /> : null}
+              </div>
               <ol className="divide-y divide-line border-y border-line">
                 {sessions.map((session) => (
                   <li key={session.id} className="grid grid-cols-[76px_minmax(0,1fr)] gap-x-4 gap-y-1 py-4 sm:grid-cols-[88px_minmax(0,1fr)_auto]">
@@ -323,6 +350,7 @@ export function EventWebsiteShell(p: Props) {
           {rendered.has("SPONSORS") ? (
             <section id="sponsors" aria-labelledby="sponsors-title" className="scroll-mt-6">
               <h2 id="sponsors-title" className="mb-4 text-h2 text-ink">Partners</h2>
+              {p.countSponsorsForEventId ? <SponsorSectionBeacon eventId={p.countSponsorsForEventId} sectionId="sponsors" /> : null}
               <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {p.sponsors.map((sponsor) => {
                   const body = (
@@ -342,11 +370,13 @@ export function EventWebsiteShell(p: Props) {
                       <span className="shrink-0 text-caption text-ink-muted">{TIER_LABELS[sponsor.tier] ?? sponsor.tier.replaceAll("_", " ")}</span>
                     </>
                   );
-                  const sponsorHref = safeHttpUrl(sponsor.websiteUrl);
+                  const websiteHref = safeHttpUrl(sponsor.websiteUrl);
+                  // The live page counts clicks through /out/sponsor/{id}, which redirects to the same website.
+                  const sponsorHref = websiteHref && p.countSponsorsForEventId ? sponsorOutPath(sponsor.id) : websiteHref;
                   return (
                     <li key={sponsor.id}>
                       {sponsorHref ? (
-                        <a href={sponsorHref} target="_blank" rel="noreferrer" className="flex items-center gap-3 rounded-lg border border-line bg-canvas p-3.5 transition-colors hover:bg-subtle">{body}</a>
+                        <a href={sponsorHref} target="_blank" rel="sponsored noreferrer" className="flex items-center gap-3 rounded-lg border border-line bg-canvas p-3.5 transition-colors hover:bg-subtle">{body}</a>
                       ) : (
                         <div className="flex items-center gap-3 rounded-lg border border-line bg-canvas p-3.5">{body}</div>
                       )}

@@ -517,6 +517,29 @@ export const updateRsvpRegistrationSchema = z
     { message: "Event or instance is required.", path: ["eventId"] },
   );
 
+/**
+ * One venue coordinate in decimal degrees (docs/WALLET_PASSES.md). Omitted
+ * (older forms, the mobile app) leaves the stored value untouched; an empty
+ * value clears it.
+ */
+function coordinateInput(min: number, max: number, label: string) {
+  return z.preprocess(
+    (v) => {
+      if (v === undefined) return undefined;
+      if (v === null) return null;
+      const text = String(v).trim();
+      if (!text) return null;
+      return /^[+-]?\d{1,3}(?:\.\d{1,10})?$/.test(text) ? Number(text) : Number.NaN;
+    },
+    z
+      .number({ error: `Enter the ${label} in decimal degrees, for example ${label === "latitude" ? "51.5072" : "-0.1276"}.` })
+      .min(min, `The ${label} must be between ${min} and ${max}.`)
+      .max(max, `The ${label} must be between ${min} and ${max}.`)
+      .nullable()
+      .optional(),
+  );
+}
+
 export const updateEventSchema = withZonedDateTimes(
   ["startDateTime", "endDateTime", "registrationClosesAt"],
   z
@@ -550,6 +573,8 @@ export const updateEventSchema = withZonedDateTimes(
       timezone: timeZoneSchema,
       location: z.string().trim().max(500).optional().default(""),
       mapLinkUrl: optionalHttpUrlSchema,
+      latitude: coordinateInput(-90, 90, "latitude"),
+      longitude: coordinateInput(-180, 180, "longitude"),
       isOnline: z.preprocess(
         (v) => v === true || v === "true" || v === "on",
         z.boolean(),
@@ -586,6 +611,13 @@ export const updateEventSchema = withZonedDateTimes(
       // Live and past events stay editable; updateEvent refuses a start moved into the past.
       validateEventScheduleAndLocation(data, ctx, { requireFutureStart: false });
       validateTeamSettings(data, ctx);
+      // Venue coordinates are a pair (CHECK Event_venue_coordinates).
+      if ((data.latitude == null) !== (data.longitude == null))
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [data.latitude == null ? "latitude" : "longitude"],
+          message: "Enter both the latitude and the longitude, or leave both empty.",
+        });
       if (data.registrationClosesAt && data.registrationLeadMinutes != null)
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
@@ -630,6 +662,8 @@ export const updateMemberRoleSchema = z.object({
   organisationSlug: z.string().trim().min(1),
   targetUserId: z.string().trim().min(1),
   role: z.enum(["ADMIN", "MEMBER"]),
+  /** A custom role for the Member role (docs/PERMISSIONS.md#custom-roles); null or absent for none. */
+  customRoleId: z.string().trim().min(1).max(128).nullish(),
 });
 
 export const removeMemberSchema = z.object({
@@ -639,6 +673,8 @@ export const removeMemberSchema = z.object({
 
 export const createOrgInviteSchema = z.object({
   organisationSlug: z.string().trim().min(1),
+  /** Owner only: the custom role the new member joins with. */
+  customRoleId: z.string().trim().min(1).max(128).nullish(),
 });
 
 export const revokeOrgInviteSchema = z.object({
@@ -879,6 +915,12 @@ export const sendEventBroadcastSchema = orgScoped.extend({
   body: broadcastBodySchema,
   design: broadcastDesignSchema,
   idempotencyKey: broadcastIdempotencyKeySchema.optional(),
+  /**
+   * An essential notice (the event is cancelled, or its date, time or venue
+   * changed) reaches recipients who opted out of event messages
+   * (docs/EMAIL_PREFERENCES.md). Only the dashboard's confirmation step sets it.
+   */
+  essentialNotice: z.boolean().optional().default(false),
 });
 
 export const sendEventBroadcastTestSchema = orgScoped.extend({

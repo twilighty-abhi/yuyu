@@ -10,6 +10,8 @@ import { flattenZodErrors } from "./utils";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { enqueuePasswordReset } from "@/lib/outbox";
 import { revokeUserMobileSessions } from "@/lib/mobileAuth";
+import { revokePersonalCalendarFeed } from "@/lib/core/calendarFeeds";
+import { revokeMcpGrantsForUser } from "@/lib/core/mcpConnections";
 
 const TOKEN_EXPIRY_MS = 60 * 60 * 1000; // 1 hour
 
@@ -139,6 +141,8 @@ export async function confirmPasswordReset(
     });
     await tx.session.deleteMany({ where: { userId: user.id } });
     await revokeUserMobileSessions(tx, user.id);
+    await revokePersonalCalendarFeed(tx, user.id);
+    await revokeMcpGrantsForUser(tx, user.id);
     await tx.verificationToken.deleteMany({ where: { identifier: { in: [`mfa:${user.id}`, `email-verification:${user.id}`] } } });
     await tx.auditEvent.create({ data: { action: "ACCOUNT_PASSWORD_RESET", actorUserId: user.id, targetType: "User", targetId: user.id } });
     await tx.verificationToken.deleteMany({ where: { identifier: `reset:${email}` } });

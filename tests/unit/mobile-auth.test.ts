@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   updateMany: vi.fn(),
   audit: vi.fn(),
   transaction: vi.fn(),
+  pushDelete: vi.fn(),
 }));
 
 vi.mock("@/lib/audit", () => ({ recordAuditEvent: mocks.audit }));
@@ -44,7 +45,9 @@ beforeEach(() => {
   mocks.transaction.mockImplementation(async (callback: (tx: unknown) => unknown) => callback({
     mobileSession: { updateMany: mocks.updateMany },
     mobileRefreshTokenHistory: { create: mocks.historyCreate },
+    pushSubscription: { deleteMany: mocks.pushDelete },
   }));
+  mocks.pushDelete.mockResolvedValue({ count: 0 });
   mocks.updateMany.mockResolvedValue({ count: 1 });
   mocks.findUnique.mockReset();
   mocks.historyFind.mockReset();
@@ -130,6 +133,8 @@ describe("refreshMobileSession", () => {
     expect(mocks.updateMany).toHaveBeenCalledWith({ where: { id: "ms_1", revokedAt: null }, data: { revokedAt: expect.any(Date) } });
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "MOBILE_REFRESH_TOKEN_REUSED" }));
     expect(JSON.stringify(mocks.audit.mock.calls)).not.toContain(REFRESH);
+    // The phone that session registered for push notifications gets nothing more.
+    expect(mocks.pushDelete).toHaveBeenCalledWith({ where: { mobileSessionId: "ms_1" } });
   });
 
   it("revokes at once when a token older than the last replaced one is replayed, also inside the grace window", async () => {

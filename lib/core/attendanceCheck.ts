@@ -2,9 +2,10 @@ import "server-only";
 
 import { revalidatePath } from "next/cache";
 import { AttendanceResponse, EventStatus, Prisma, RsvpStatus } from "@prisma/client";
+import { guestRegistration } from "@/lib/registrationKinds";
 import { prisma } from "@/lib/db";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
-import { canManageEvents, getMembership } from "@/lib/permissions";
+import { getMembership, hasOrgPermission } from "@/lib/permissions";
 import { attendanceCheckRefSchema, attendanceCheckSettingsSchema, attendanceLinkSchema, attendanceReplySchema } from "@/lib/validators";
 import type { ActionResult } from "@/app/actions/org";
 import { recordAuditEvent } from "@/lib/audit";
@@ -22,6 +23,8 @@ import {
   type AttendanceSummary,
 } from "@/lib/attendanceCheck";
 import { cancelRsvpForUser } from "@/lib/core/rsvpCancel";
+import { optedOutAddresses } from "@/lib/email/preferences";
+import { normaliseEmailAddress } from "@/lib/email/emailKey";
 
 /*
  * Attendance confirmation ("Are you still coming?", docs/FEATURES.md).
@@ -30,7 +33,7 @@ import { cancelRsvpForUser } from "@/lib/core/rsvpCancel";
  * never creates an AttendanceCheck. Every email is queued by an explicit
  * organiser action (send, or remind people who have not replied), with the
  * exact permission of the Emails tab's broadcasts: organisation OWNER/ADMIN
- * (`canManageEvents`, as in lib/core/broadcasts.ts). No collaborator grant
+ * (`guests.email`, as in lib/core/broadcasts.ts). No collaborator grant
  * covers emailing guests.
  *
  * Recipients are CONFIRMED registrations of this one-off event, one email per
@@ -66,7 +69,8 @@ async function requireAttendanceContext(userId: string, organisationSlug: string
   const org = await prisma.organisation.findUnique({ where: { slug: organisationSlug }, select: { id: true, slug: true } });
   if (!org) return { ok: false, error: "Organisation not found." };
   const membership = await getMembership(userId, org.id);
-  if (!canManageEvents(membership)) return { ok: false, error: SEND_PERMISSION_ERROR };
+  // The broadcast composer's rule: guests.email.
+  if (!hasOrgPermission(membership, "guests.email")) return { ok: false, error: SEND_PERMISSION_ERROR };
   const event = await prisma.event.findFirst({
     where: { id: eventId, organisationId: org.id },
     select: { id: true, title: true, status: true, startDateTime: true, attendanceCheckReleaseOnDecline: true, eventGroupId: true },
@@ -85,7 +89,7 @@ async function requireAttendanceContext(userId: string, organisationSlug: string
  * family, and releasing the parent's place releases the children's.
  */
 function unaskedWhere(eventId: string): Prisma.RSVPWhereInput {
-  return { eventId, status: RsvpStatus.CONFIRMED, isCrew: false, attendanceCheck: { is: null }, NOT: { attendeeKey: { startsWith: "child:" } } };
+  return { eventId, status: RsvpStatus.CONFIRMED, ...guestRegistration, attendanceCheck: { is: null }, NOT: { attendeeKey: { startsWith: "child:" } } };
 }
 
 /** Not-replied checks of still-confirmed guests whose last email is at least 12 hours old. */
@@ -94,11 +98,17 @@ function remindableWhere(eventId: string, now: Date): Prisma.AttendanceCheckWher
     eventId,
     response: null,
     sentAt: { lte: new Date(now.getTime() - ATTENDANCE_REMINDER_INTERVAL_MS) },
-    rsvp: { status: RsvpStatus.CONFIRMED, isCrew: false },
+    rsvp: { status: RsvpStatus.CONFIRMED, ...guestRegistration },
   };
 }
 
 export type AttendanceCheckStatus = AttendanceSummary & {
+  /**
+   * Confirmed guests not asked yet who unsubscribed from this event's emails
+   * (docs/EMAIL_PREFERENCES.md). A send leaves them out, so `notAsked` does
+   * not count them.
+   */
+  notAskedUnsubscribed: number;
   releaseOnDecline: boolean;
   lastSent: { at: string; byName: string | null; recipientCount: number | null } | null;
 };
@@ -111,7 +121,7 @@ export async function loadAttendanceCheckStatus(event: { id: string; organisatio
   const [coming, notComing, noReply, notAsked, remindable, released, last] = await Promise.all([
     prisma.attendanceCheck.count({ where: { eventId: event.id, response: AttendanceResponse.ATTENDING } }),
     prisma.attendanceCheck.count({ where: { eventId: event.id, response: AttendanceResponse.NOT_ATTENDING } }),
-    prisma.attendanceCheck.count({ where: { eventId: event.id, response: null, rsvp: { status: RsvpStatus.CONFIRMED, isCrew: false } } }),
+    prisma.attendanceCheck.count({ where: { eventId: event.id, response: null, rsvp: { status: RsvpStatus.CONFIRMED, ...guestRegistration } } }),
     prisma.rSVP.count({ where: unaskedWhere(event.id) }),
     prisma.attendanceCheck.count({ where: remindableWhere(event.id, now) }),
     prisma.auditEvent.count({ where: { organisationId: event.organisationId, action: ATTENDANCE_AUDIT.released, targetType: "Event", targetId: event.id } }),
@@ -122,12 +132,14 @@ export async function loadAttendanceCheckStatus(event: { id: string; organisatio
     }),
   ]);
   const metadata = last?.metadata && typeof last.metadata === "object" && !Array.isArray(last.metadata) ? (last.metadata as Record<string, unknown>) : null;
+  const notAskedUnsubscribed = notAsked > 0 ? await countUnsubscribedUnasked(event) : 0;
   return {
     asked: coming + notComing + noReply,
     coming,
     notComing,
     noReply,
-    notAsked,
+    notAsked: Math.max(0, notAsked - notAskedUnsubscribed),
+    notAskedUnsubscribed,
     remindable,
     released,
     releaseOnDecline: event.attendanceCheckReleaseOnDecline,
@@ -141,8 +153,24 @@ export async function loadAttendanceCheckStatus(event: { id: string; organisatio
   };
 }
 
+/**
+ * How many not-yet-asked confirmed guests opted out of this event's emails.
+ * Skips loading the guests when the organisation has no opt-out that could
+ * apply, which is the usual case.
+ */
+async function countUnsubscribedUnasked(event: { id: string; organisationId: string }): Promise<number> {
+  const any = await prisma.emailPreference.findFirst({
+    where: { organisationId: event.organisationId, category: "event_messages", OR: [{ eventId: null }, { eventId: event.id }] },
+    select: { id: true },
+  });
+  if (!any) return 0;
+  const unasked = await prisma.rSVP.findMany({ where: unaskedWhere(event.id), select: { guestEmail: true, user: { select: { email: true } } } });
+  const optedOut = await optedOutAmong(prisma, event.organisationId, event.id, unasked.map(recipientEmail));
+  return unasked.filter((rsvp) => isOptedOut(optedOut, recipientEmail(rsvp))).length;
+}
+
 /** The confirmation step: how many guests a send would ask right now. Read-only. */
-export async function previewAttendanceCheckSendForUser(actorUserId: string | null, input: unknown): Promise<ActionResult<{ count: number; firstSend: boolean; eventStart: string }>> {
+export async function previewAttendanceCheckSendForUser(actorUserId: string | null, input: unknown): Promise<ActionResult<{ count: number; firstSend: boolean; eventStart: string; unsubscribed: number }>> {
   if (!actorUserId) return { ok: false, error: "You must be signed in." };
   const parsed = attendanceCheckRefSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Invalid request." };
@@ -150,11 +178,13 @@ export async function previewAttendanceCheckSendForUser(actorUserId: string | nu
   if (!context.ok) return context;
   if (context.event.status === EventStatus.CANCELLED) return { ok: false, error: CANCELLED_ERROR };
   if (!attendanceCheckOpen(context.event.startDateTime)) return { ok: false, error: "This event has started, so guests can no longer be asked." };
-  const [count, asked] = await Promise.all([
-    prisma.rSVP.count({ where: unaskedWhere(context.event.id) }),
+  const [unasked, asked] = await Promise.all([
+    prisma.rSVP.findMany({ where: unaskedWhere(context.event.id), select: { guestEmail: true, user: { select: { email: true } } } }),
     prisma.attendanceCheck.count({ where: { eventId: context.event.id } }),
   ]);
-  return { ok: true, data: { count, firstSend: asked === 0, eventStart: context.event.startDateTime.toISOString() } };
+  const optedOut = await optedOutAmong(prisma, context.org.id, context.event.id, unasked.map(recipientEmail));
+  const unsubscribed = unasked.filter((rsvp) => isOptedOut(optedOut, recipientEmail(rsvp))).length;
+  return { ok: true, data: { count: unasked.length - unsubscribed, firstSend: asked === 0, eventStart: context.event.startDateTime.toISOString(), unsubscribed } };
 }
 
 function recipientEmail(rsvp: { guestEmail: string | null; user: { email: string | null } | null }): string | null {
@@ -162,13 +192,30 @@ function recipientEmail(rsvp: { guestEmail: string | null; user: { email: string
   return email || null;
 }
 
+/*
+ * Guests who opted out of this event's emails (docs/EMAIL_PREFERENCES.md) are
+ * not asked or reminded: no AttendanceCheck row is made for them, so they are
+ * never counted as asked or remindable. The confirmation step and the result
+ * say how many were left out. The outbox worker still checks again at
+ * delivery, for an opt-out made after queueing.
+ */
+async function optedOutAmong(client: Prisma.TransactionClient | typeof prisma, organisationId: string, eventId: string, addresses: Array<string | null>) {
+  return optedOutAddresses(client, { organisationId, eventId, category: "event_messages", addresses: addresses.filter((address): address is string => Boolean(address)) });
+}
+
+function isOptedOut(optedOut: Set<string>, address: string | null): boolean {
+  return Boolean(address) && optedOut.has(normaliseEmailAddress(address!));
+}
+
+const ALL_UNSUBSCRIBED_ERROR = "Everyone left to ask has unsubscribed from this event's emails.";
+
 /**
  * Ask every CONFIRMED guest who has not been asked yet. Safe to repeat: the
  * Event row lock serialises concurrent sends and the unique `rsvpId` skips
  * anyone already asked, so a second click (or a second organiser) asks only
  * people confirmed since. Allowed until the event starts.
  */
-export async function sendAttendanceChecksForUser(actorUserId: string | null, input: unknown): Promise<ActionResult<{ queued: number }>> {
+export async function sendAttendanceChecksForUser(actorUserId: string | null, input: unknown): Promise<ActionResult<{ queued: number; skipped: number }>> {
   if (!actorUserId) return { ok: false, error: "You must be signed in." };
   const parsed = attendanceCheckRefSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Invalid request." };
@@ -179,7 +226,7 @@ export async function sendAttendanceChecksForUser(actorUserId: string | null, in
   if (!context.ok) return context;
   const eventId = context.event.id;
 
-  let result: { queued: number; firstSend: boolean } | { error: string };
+  let result: { queued: number; skipped: number; firstSend: boolean } | { error: string };
   try {
     result = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${eventId} FOR UPDATE`;
@@ -194,13 +241,19 @@ export async function sendAttendanceChecksForUser(actorUserId: string | null, in
         orderBy: { createdAt: "asc" },
       });
       const sentAt = new Date();
+      const optedOut = await optedOutAmong(tx, context.org.id, eventId, rsvps.map(recipientEmail));
+      let skipped = 0;
       const planned = rsvps.flatMap((rsvp) => {
         const to = recipientEmail(rsvp);
         if (!to) return [];
+        if (isOptedOut(optedOut, to)) {
+          skipped += 1;
+          return [];
+        }
         const token = generateAttendanceToken();
         return [{ rsvpId: rsvp.id, to, token }];
       });
-      if (planned.length === 0) return { queued: 0, firstSend };
+      if (planned.length === 0) return { queued: 0, skipped, firstSend };
       // ON CONFLICT DO NOTHING: a registration is only ever asked once.
       await tx.attendanceCheck.createMany({
         data: planned.map((row) => ({ rsvpId: row.rsvpId, eventId, tokenHash: row.token.hash, sentAt })),
@@ -216,14 +269,14 @@ export async function sendAttendanceChecksForUser(actorUserId: string | null, in
         .filter((row) => insertedIds.has(row.rsvpId))
         .map((row) => ({ to: row.to, rsvpId: row.rsvpId, token: row.token.raw }));
       await enqueueAttendanceChecks(tx, payloads);
-      return { queued: payloads.length, firstSend };
+      return { queued: payloads.length, skipped, firstSend };
     }, { timeout: 60_000 });
   } catch {
     console.error("[attendance check] queueing failed");
     return { ok: false, error: "Could not queue the emails. Please try again." };
   }
   if ("error" in result) return { ok: false, error: result.error };
-  if (result.queued === 0) return { ok: false, error: "Every confirmed guest has already been asked." };
+  if (result.queued === 0) return { ok: false, error: result.skipped > 0 ? ALL_UNSUBSCRIBED_ERROR : "Every confirmed guest has already been asked." };
 
   startOutboxWorker();
   await recordAuditEvent({
@@ -232,10 +285,10 @@ export async function sendAttendanceChecksForUser(actorUserId: string | null, in
     organisationId: context.org.id,
     targetType: "Event",
     targetId: eventId,
-    metadata: { recipientCount: result.queued, firstSend: result.firstSend },
+    metadata: { recipientCount: result.queued, firstSend: result.firstSend, skippedCount: result.skipped },
   });
   revalidatePath(`/dashboard/${context.org.slug}/event/${eventId}`);
-  return { ok: true, data: { queued: result.queued } };
+  return { ok: true, data: { queued: result.queued, skipped: result.skipped } };
 }
 
 /**
@@ -243,7 +296,7 @@ export async function sendAttendanceChecksForUser(actorUserId: string | null, in
  * link is rotated, so only the newest email's link works (an older queued
  * email is dropped at delivery). Allowed until the event starts.
  */
-export async function remindAttendanceChecksForUser(actorUserId: string | null, input: unknown): Promise<ActionResult<{ queued: number }>> {
+export async function remindAttendanceChecksForUser(actorUserId: string | null, input: unknown): Promise<ActionResult<{ queued: number; skipped: number }>> {
   if (!actorUserId) return { ok: false, error: "You must be signed in." };
   const parsed = attendanceCheckRefSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Invalid request." };
@@ -254,7 +307,7 @@ export async function remindAttendanceChecksForUser(actorUserId: string | null, 
   if (!context.ok) return context;
   const eventId = context.event.id;
 
-  let result: { queued: number } | { error: string };
+  let result: { queued: number; skipped: number } | { error: string };
   try {
     result = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${eventId} FOR UPDATE`;
@@ -266,11 +319,17 @@ export async function remindAttendanceChecksForUser(actorUserId: string | null, 
         where: remindableWhere(eventId, now),
         select: { id: true, rsvpId: true, rsvp: { select: { guestEmail: true, user: { select: { email: true } } } } },
       });
+      const optedOut = await optedOutAmong(tx, context.org.id, eventId, due.map((check) => recipientEmail(check.rsvp)));
+      let skipped = 0;
       const planned = due.flatMap((check) => {
         const to = recipientEmail(check.rsvp);
+        if (to && isOptedOut(optedOut, to)) {
+          skipped += 1;
+          return [];
+        }
         return to ? [{ id: check.id, rsvpId: check.rsvpId, to, token: generateAttendanceToken() }] : [];
       });
-      if (planned.length === 0) return { queued: 0 };
+      if (planned.length === 0) return { queued: 0, skipped };
       const threshold = new Date(now.getTime() - ATTENDANCE_REMINDER_INTERVAL_MS);
       // One statement rotates every due link; the guard re-checks "no reply, still due".
       const rotated = await tx.$queryRaw<Array<{ rsvpId: string }>>`
@@ -284,14 +343,14 @@ export async function remindAttendanceChecksForUser(actorUserId: string | null, 
         .filter((row) => rotatedIds.has(row.rsvpId))
         .map((row) => ({ to: row.to, rsvpId: row.rsvpId, token: row.token.raw, reminder: true }));
       await enqueueAttendanceChecks(tx, payloads);
-      return { queued: payloads.length };
+      return { queued: payloads.length, skipped };
     }, { timeout: 60_000 });
   } catch {
     console.error("[attendance check] reminder queueing failed");
     return { ok: false, error: "Could not queue the reminders. Please try again." };
   }
   if ("error" in result) return { ok: false, error: result.error };
-  if (result.queued === 0) return { ok: false, error: "No one is due a reminder. Each guest can be reminded once every 12 hours." };
+  if (result.queued === 0) return { ok: false, error: result.skipped > 0 ? "Everyone due a reminder has unsubscribed from this event's emails." : "No one is due a reminder. Each guest can be reminded once every 12 hours." };
 
   startOutboxWorker();
   await recordAuditEvent({
@@ -300,10 +359,10 @@ export async function remindAttendanceChecksForUser(actorUserId: string | null, 
     organisationId: context.org.id,
     targetType: "Event",
     targetId: eventId,
-    metadata: { recipientCount: result.queued },
+    metadata: { recipientCount: result.queued, skippedCount: result.skipped },
   });
   revalidatePath(`/dashboard/${context.org.slug}/event/${eventId}`);
-  return { ok: true, data: { queued: result.queued } };
+  return { ok: true, data: { queued: result.queued, skipped: result.skipped } };
 }
 
 /** The release-on-decline switch. Same access as sending. */
@@ -356,7 +415,7 @@ export async function issueAttendanceLinkForUser(actorUserId: string | null, inp
       const locked = await tx.event.findUnique({ where: { id: eventId }, select: { startDateTime: true, status: true } });
       if (locked?.status === EventStatus.CANCELLED) return { error: CANCELLED_ERROR };
       if (!locked || !attendanceCheckOpen(locked.startDateTime)) return { error: "This event has started, so guests can no longer be asked." };
-      const rsvp = await tx.rSVP.findFirst({ where: { id: rsvpId, eventId }, select: { status: true, eventId: true, isCrew: true, attendanceCheck: { select: { id: true } } } });
+      const rsvp = await tx.rSVP.findFirst({ where: { id: rsvpId, eventId }, select: { status: true, eventId: true, isCrew: true, sponsorId: true, speakerId: true, attendanceCheck: { select: { id: true } } } });
       if (!rsvp) return { error: "Guest not found." };
       if (!isAttendanceCheckRecipient(rsvp)) return { error: "Only confirmed guests can be asked to confirm attendance." };
       const token = generateAttendanceToken();

@@ -53,6 +53,8 @@ export type BroadcastHistoryRow = {
   /** Pre-formatted on the server in the event timezone ("3 days ago", "13 Oct 2026"). */
   sentLabel: string;
   createdByName: string | null;
+  /** Sent as an essential notice: it also reached guests who unsubscribed (docs/EMAIL_PREFERENCES.md). */
+  essentialNotice?: boolean;
   /** Delivery counts and visits from its links (lib/eventDashboard/emailReach.ts). */
   reach?: BroadcastReach | null;
 };
@@ -94,7 +96,7 @@ function StepHeading({ step, id, title, aside }: { step: number; id: string; tit
 const cardClass = "flex min-w-0 flex-col gap-4 rounded-xl border border-line bg-canvas p-4 sm:p-5";
 
 const UNDO_SECONDS = 5;
-type SendPayload = { statuses: RsvpStatus[]; attendance: BroadcastAttendanceFilter; subject: string; body: string; design: BroadcastDesignId; count: number; templateId: string | null };
+type SendPayload = { statuses: RsvpStatus[]; attendance: BroadcastAttendanceFilter; subject: string; body: string; design: BroadcastDesignId; count: number; templateId: string | null; essentialNotice: boolean };
 
 /** The composer as it opens without a saved draft: the first starter template. */
 function startingContent(): BroadcastDraftContent & { design: BroadcastDesignId } {
@@ -146,7 +148,7 @@ export function EventBroadcastPanel(props: {
   const [attendance, setAttendance] = useState<BroadcastAttendanceFilter>(initial.attendance);
   const [subject, setSubject] = useState(initial.subject);
   const [body, setBody] = useState(initial.body);
-  const [countState, setCountState] = useState<{ key: string; count: number; error: string | null }>({ key: "", count: 0, error: null });
+  const [countState, setCountState] = useState<{ key: string; count: number; unsubscribed: number; error: string | null }>({ key: "", count: 0, unsubscribed: 0, error: null });
   const [preview, setPreview] = useState<{ key: string; subject: string; html: string; error: string | null }>({ key: "", subject: "", html: "", error: null });
   const [previewWidth, setPreviewWidth] = useState<"desktop" | "mobile">("desktop");
   const [design, setDesign] = useState<BroadcastDesignId>(initial.design);
@@ -212,6 +214,8 @@ export function EventBroadcastPanel(props: {
   const countReady = statuses.length === 0 || countState.key === audienceKey;
   const recipientCount: number | null = statuses.length === 0 ? 0 : countReady ? countState.count : null;
   const countError = countReady ? countState.error : null;
+  // Of those, guests who unsubscribed from this event's emails: the worker skips them (docs/EMAIL_PREFERENCES.md).
+  const unsubscribedCount = statuses.length === 0 || !countReady ? 0 : countState.unsubscribed;
 
   const previewKey = `${design}\u0000${subject}\u0000${body}`;
   const previewReady = preview.key === previewKey;
@@ -231,8 +235,8 @@ export function EventBroadcastPanel(props: {
       const result = await countBroadcastRecipients({ organisationSlug, eventId, statuses, attendance });
       if (cancelled) return;
       setCountState(result.ok
-        ? { key: audienceKey, count: result.data?.count ?? 0, error: null }
-        : { key: audienceKey, count: 0, error: result.error });
+        ? { key: audienceKey, count: result.data?.count ?? 0, unsubscribed: result.data?.unsubscribed ?? 0, error: null }
+        : { key: audienceKey, count: 0, unsubscribed: 0, error: result.error });
     }, 350);
     return () => {
       cancelled = true;
@@ -351,11 +355,11 @@ export function EventBroadcastPanel(props: {
       clearInterval(interval);
       sendTimer.current = null;
       setCountdown(null);
-      const content = JSON.stringify([payload.statuses, payload.attendance, payload.subject, payload.body, payload.design]);
+      const content = JSON.stringify([payload.statuses, payload.attendance, payload.subject, payload.body, payload.design, payload.essentialNotice]);
       if (sendKey.current?.content !== content) sendKey.current = { content, key: crypto.randomUUID().replaceAll("-", "") };
       const idempotencyKey = sendKey.current.key;
       startTransition(async () => {
-        const result = await sendEventBroadcast({ organisationSlug, eventId, statuses: payload.statuses, attendance: payload.attendance, subject: payload.subject, body: payload.body, design: payload.design, idempotencyKey });
+        const result = await sendEventBroadcast({ organisationSlug, eventId, statuses: payload.statuses, attendance: payload.attendance, subject: payload.subject, body: payload.body, design: payload.design, essentialNotice: payload.essentialNotice, idempotencyKey });
         if (!result.ok) {
           autosave.resume();
           return showToast(result.error, "error");
@@ -363,7 +367,7 @@ export function EventBroadcastPanel(props: {
         sendKey.current = null;
         // The server removed the draft with the send. What was sent is the new
         // starting point; edits made during the countdown stay unsaved and autosave.
-        autosave.reset({ ...payload }, { hasDraft: false, savedAt: null });
+        autosave.reset({ statuses: payload.statuses, attendance: payload.attendance, subject: payload.subject, body: payload.body, design: payload.design, templateId: payload.templateId }, { hasDraft: false, savedAt: null });
         autosave.resume();
         autosave.edit(contentRef.current);
         showToast(`Queued for ${result.data?.recipientCount ?? 0} recipients`, "success");
@@ -598,6 +602,7 @@ export function EventBroadcastPanel(props: {
                       <p className="text-[13px] text-ink-muted">
                         Sent to {row.recipientCount} {row.recipientCount === 1 ? "person" : "people"} · <time dateTime={row.createdAt}>{row.sentLabel}</time>
                         {row.createdByName ? ` · by ${row.createdByName}` : ""}
+                        {row.essentialNotice ? " · Essential notice" : ""}
                       </p>
                       <p className="text-[13px] text-ink-muted">{describeBroadcastAudience(row.statuses, row.attendance)}</p>
                       <BroadcastReachLine reach={row.reach} />
@@ -680,13 +685,14 @@ export function EventBroadcastPanel(props: {
       <SendConfirmDialog
         open={confirmOpen}
         recipientCount={recipientCount ?? 0}
+        unsubscribedCount={unsubscribedCount}
         audienceText={audienceText}
         subject={(previewReady && preview.subject) || subject}
         onCancel={() => setConfirmOpen(false)}
-        onConfirm={() => {
+        onConfirm={({ essentialNotice }) => {
           setConfirmOpen(false);
           // Snapshot what was reviewed; later edits during the countdown don't change it.
-          startCountdown({ statuses, attendance, subject, body, design, count: recipientCount ?? 0, templateId: templateId || null });
+          startCountdown({ statuses, attendance, subject, body, design, count: recipientCount ?? 0, templateId: templateId || null, essentialNotice });
         }}
       />
     </div>

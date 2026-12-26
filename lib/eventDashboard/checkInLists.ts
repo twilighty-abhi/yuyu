@@ -27,13 +27,18 @@ export type CheckInListView = CheckInListSummary & {
   eligible: number;
 };
 
+/**
+ * Every list of the event, organisers' own and session lists
+ * (docs/SESSION_CHECK_IN.md, `sessionId` set) alike. Surfaces that show
+ * organisers' own lists filter with `isCustomList`.
+ */
 export const loadCheckInLists = cache(async (eventId: string): Promise<CheckInListView[]> => {
   const [event, lists, confirmed, confirmedAtEntry, collected] = await Promise.all([
     prisma.event.findUnique({ where: { id: eventId }, select: dailyEventSelect }),
     prisma.checkInList.findMany({
       where: { eventId },
       orderBy: [{ archived: "asc" }, { sortOrder: "asc" }, { createdAt: "asc" }],
-      select: { id: true, name: true, sortOrder: true, archived: true, requiresEntryCheckIn: true, eventDay: true },
+      select: { id: true, name: true, sortOrder: true, archived: true, requiresEntryCheckIn: true, eventDay: true, sessionId: true, stationEnabled: true },
     }),
     prisma.rSVP.count({ where: { eventId, status: "CONFIRMED" } }),
     prisma.rSVP.count({ where: { eventId, status: "CONFIRMED", checkedInAt: { not: null } } }),
@@ -57,6 +62,11 @@ export const loadCheckInLists = cache(async (eventId: string): Promise<CheckInLi
     };
   });
 });
+
+/** An organiser's own list, as opposed to a session list. */
+export function isCustomList(list: { sessionId: string | null }): boolean {
+  return list.sessionId === null;
+}
 
 /** Guests per page in "Guests for <list>"; "Show more" fetches the next one. */
 export const LIST_ROSTER_PAGE_SIZE = 100;

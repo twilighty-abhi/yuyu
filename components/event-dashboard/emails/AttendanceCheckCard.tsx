@@ -19,8 +19,10 @@ import type { AttendanceCheckCardData } from "@/lib/eventDashboard/attendanceChe
  */
 
 const people = (count: number, noun = "guest") => `${count} ${count === 1 ? noun : `${noun}s`}`;
+/** Guests who unsubscribed from the event's emails are left out of a send (docs/EMAIL_PREFERENCES.md). */
+const unsubscribedNote = (skipped: number) => (skipped > 0 ? ` ${people(skipped)} who unsubscribed ${skipped === 1 ? "was" : "were"} skipped.` : "");
 
-type SendPreview = { count: number; firstSend: boolean };
+type SendPreview = { count: number; firstSend: boolean; unsubscribed: number };
 
 function Stat({ label, value }: { label: string; value: number }) {
   return (
@@ -67,7 +69,7 @@ export function AttendanceCheckCard({ organisationSlug, eventId, data }: { organ
       const result = await previewAttendanceCheckSend(ref);
       if (!result.ok) return showToast(result.error, "error");
       if (!result.data) return showToast("Could not count the guests. Please try again.", "error");
-      setPreview({ count: result.data.count, firstSend: result.data.firstSend });
+      setPreview({ count: result.data.count, firstSend: result.data.firstSend, unsubscribed: result.data.unsubscribed });
     });
   };
 
@@ -81,7 +83,7 @@ export function AttendanceCheckCard({ organisationSlug, eventId, data }: { organ
         return;
       }
       const queued = result.data?.queued ?? 0;
-      showToast(`Asking ${people(queued)} to confirm. Emails are on their way.`, "success");
+      showToast(`Asking ${people(queued)} to confirm. Emails are on their way.${unsubscribedNote(result.data?.skipped ?? 0)}`, "success");
       router.refresh();
     });
   };
@@ -95,7 +97,7 @@ export function AttendanceCheckCard({ organisationSlug, eventId, data }: { organ
         router.refresh();
         return;
       }
-      showToast(`Reminder queued for ${people(result.data?.queued ?? 0)}.`, "success");
+      showToast(`Reminder queued for ${people(result.data?.queued ?? 0)}.${unsubscribedNote(result.data?.skipped ?? 0)}`, "success");
       router.refresh();
     });
   };
@@ -125,7 +127,8 @@ export function AttendanceCheckCard({ organisationSlug, eventId, data }: { organ
       <div role="status" aria-live="polite" className="flex flex-col gap-3">
         {neverSent ? (
           <p className="text-body-ui text-ink">
-            Not sent yet. {data.notAsked > 0 ? <>{people(data.notAsked, "confirmed guest")} would be asked.</> : "There are no confirmed guests to ask yet."}
+            Not sent yet. {data.notAsked > 0 ? <>{people(data.notAsked, "confirmed guest")} would be asked.</> : data.notAskedUnsubscribed > 0 ? "Every confirmed guest has unsubscribed from this event's emails." : "There are no confirmed guests to ask yet."}
+            {data.notAskedUnsubscribed > 0 && data.notAsked > 0 ? <> {people(data.notAskedUnsubscribed)} who unsubscribed won&apos;t be.</> : null}
           </p>
         ) : (
           <>
@@ -144,6 +147,11 @@ export function AttendanceCheckCard({ organisationSlug, eventId, data }: { organ
               <Stat label="No reply" value={data.noReply} />
               <Stat label="Newly confirmed, not asked" value={data.notAsked} />
             </dl>
+            {data.notAskedUnsubscribed > 0 ? (
+              <p className="text-caption text-ink-muted">
+                {people(data.notAskedUnsubscribed, "confirmed guest")} not asked yet unsubscribed from this event&apos;s emails, so {data.notAskedUnsubscribed === 1 ? "isn't" : "aren't"} counted above and won&apos;t be asked.
+              </p>
+            ) : null}
             {data.released > 0 ? (
               <p className="text-caption text-ink-muted">
                 {people(data.released, "place")} released after a guest said No. Released guests are no longer registered, so they are not counted above.
@@ -226,8 +234,13 @@ export function AttendanceCheckCard({ organisationSlug, eventId, data }: { organ
                 </div>
               </dl>
             ) : (
-              <p className="text-body-ui text-ink">Every confirmed guest has already been asked.</p>
+              <p className="text-body-ui text-ink">{preview && preview.unsubscribed > 0 ? "Everyone left to ask has unsubscribed from this event's emails." : "Every confirmed guest has already been asked."}</p>
             )}
+            {preview && preview.unsubscribed > 0 ? (
+              <p className="text-body-ui text-ink">
+                {people(preview.unsubscribed)} unsubscribed from this event&apos;s emails and won&apos;t be asked.
+              </p>
+            ) : null}
             <p className="text-caption text-ink-muted">
               Each guest gets one email, and it counts towards your email sending limit. Anyone already asked is skipped. They can change their answer until the event starts.
               {releaseOnDecline ? " A No frees their place." : " A No is recorded only."}

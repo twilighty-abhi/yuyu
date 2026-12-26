@@ -1,0 +1,7 @@
+{
+  "data": [
+    { "id": "inst_example_1", "startDateTime": "2030-01-05T10:00:00.000Z", "endDateTime": "2030-01-05T12:00:00.000Z" },
+    { "id": "inst_example_2", "startDateTime": "2030-01-12T10:00:00.000Z", "endDateTime": "2030-01-12T12:00:00.000Z" }
+  ],
+  "pagination": { "nextCursor": "opaque-cursor" }
+}

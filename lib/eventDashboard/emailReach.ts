@@ -49,6 +49,7 @@ export async function loadBroadcastReach(eventId: string, broadcasts: readonly R
       delivered: row.deliveredCount ?? 0,
       failed: row.failedCount ?? 0,
       skipped: row.skippedCount ?? 0,
+      bounced: tracked ? (row.bouncedCount ?? 0) : 0,
       // Never more than the counts leave open (a stale claim being recovered is still one message).
       waiting: Math.min(queuedById.get(row.id) ?? 0, unfinished(row)),
       visits: visits.visits,
@@ -89,7 +90,7 @@ export const loadEmailReachSummary = cache(async (eventId: string): Promise<Emai
     where: { eventId },
     orderBy: { createdAt: "desc" },
     take: SUMMARY_BROADCASTS,
-    select: { id: true, subject: true, createdAt: true, recipientCount: true, deliveredCount: true, failedCount: true, skippedCount: true },
+    select: { id: true, subject: true, createdAt: true, recipientCount: true, deliveredCount: true, failedCount: true, skippedCount: true, bouncedCount: true },
   });
   if (broadcasts.length === 0) return null;
   const reach = await loadBroadcastReach(eventId, broadcasts);

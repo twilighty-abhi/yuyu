@@ -2,7 +2,7 @@ import "server-only";
 
 import type { EventStatus, Prisma, RsvpStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { isOrgAdmin } from "@/lib/permissions";
+import { CUSTOM_ROLE_GRANT_SELECT, orgPermissionsCoverGrant, orgPermissionsFor, orgPermissionsForRole, type OrgPermission } from "@/lib/permissionCatalogue";
 import { getAccentTokens } from "@/lib/theme/accent";
 import { teamUnitNoun, teamUnitShortNoun } from "@/lib/teamCapacityDisplay";
 import {
@@ -336,7 +336,10 @@ export async function loadLiveEvent(event: EventForRow, canManage: boolean, now:
  * organisations where they are only a MEMBER (owners and admins need none).
  */
 export async function loadAttendeeScope(userId: string, memberships: ScopeMembership[]): Promise<AttendeeScope> {
-  const memberOnlyOrgIds = memberships.filter((membership) => !isOrgAdmin(membership.role)).map((membership) => membership.organisationId);
+  // Grants matter wherever the person doesn't already hold events.manage (it covers every grant).
+  const memberOnlyOrgIds = memberships
+    .filter((membership) => !(membership.permissions ?? orgPermissionsForRole(membership.role)).has("events.manage"))
+    .map((membership) => membership.organisationId);
   const grants = memberOnlyOrgIds.length
     ? await prisma.eventCollaborator.findMany({
         where: { userId, OR: [{ event: { organisationId: { in: memberOnlyOrgIds } } }, { series: { organisationId: { in: memberOnlyOrgIds } } }] },
@@ -355,15 +358,24 @@ export async function getDashboardHome(userId: string, now = new Date()): Promis
   const memberships = await prisma.membership.findMany({
     where: { userId },
     orderBy: { organisation: { name: "asc" } },
-    select: { role: true, organisation: { select: { id: true, slug: true, name: true, logoUrl: true } } },
+    select: {
+      role: true,
+      organisationId: true,
+      customRole: { select: { ...CUSTOM_ROLE_GRANT_SELECT.select, name: true } },
+      organisation: { select: { id: true, slug: true, name: true, logoUrl: true } },
+    },
   });
   const orgIds = memberships.map((membership) => membership.organisation.id);
-  const adminOrgIds = memberships.filter((membership) => isOrgAdmin(membership.role)).map((membership) => membership.organisation.id);
-  const adminOrganisations = memberships.filter((membership) => isOrgAdmin(membership.role)).map((membership) => ({ slug: membership.organisation.slug, name: membership.organisation.name }));
+  const held = new Map(memberships.map((membership) => [membership.organisationId, orgPermissionsFor(membership)]));
+  const holds = (membership: { organisationId: string }, permission: OrgPermission) => held.get(membership.organisationId)?.has(permission) ?? false;
+  // Drafts and management links follow events.manage; pending approvals follow the guest permissions.
+  const adminOrgIds = memberships.filter((membership) => holds(membership, "events.manage")).map((membership) => membership.organisation.id);
+  const guestOrgIds = memberships.filter((membership) => orgPermissionsCoverGrant(held.get(membership.organisationId)!, "MANAGE_REGISTRATIONS")).map((membership) => membership.organisation.id);
+  const adminOrganisations = memberships.filter((membership) => holds(membership, "events.create")).map((membership) => ({ slug: membership.organisation.slug, name: membership.organisation.name }));
 
   const memberEvent = { organisationId: { in: orgIds } } satisfies Prisma.EventWhereInput;
   // Attendee data is narrower than the event lists: see the header comment.
-  const scope = await loadAttendeeScope(userId, memberships.map((membership) => ({ role: membership.role, organisationId: membership.organisation.id })));
+  const scope = await loadAttendeeScope(userId, memberships.map((membership) => ({ role: membership.role, organisationId: membership.organisation.id, permissions: held.get(membership.organisationId) })));
   const signupRsvp = registrationRsvpWhere(scope);
   const checkInRsvp = checkInRsvpWhere(scope);
   const numbersEvent = registrationEventWhere(scope);
@@ -414,8 +426,8 @@ export async function getDashboardHome(userId: string, now = new Date()): Promis
       where: {
         status: "PENDING_APPROVAL",
         OR: [
-          { event: { organisationId: { in: adminOrgIds }, endDateTime: { gte: now } } },
-          { eventInstance: { endDateTime: { gte: now }, series: { organisationId: { in: adminOrgIds } } } },
+          { event: { organisationId: { in: guestOrgIds }, endDateTime: { gte: now } } },
+          { eventInstance: { endDateTime: { gte: now }, series: { organisationId: { in: guestOrgIds } } } },
         ],
       },
       orderBy: { createdAt: "asc" },
@@ -440,7 +452,7 @@ export async function getDashboardHome(userId: string, now = new Date()): Promis
       take: 8,
       select: { id: true, checkedInAt: true, guestName: true, user: { select: { name: true } }, event: { select: { title: true, timezone: true } }, eventInstance: { select: { series: { select: { title: true, timezone: true } } } } },
     }),
-    // Who sent feedback is for owners and admins only.
+    // Who sent feedback needs events.manage.
     prisma.eventFeedbackResponse.findMany({
       where: { form: { event: adminEvent } },
       orderBy: { submittedAt: "desc" },
@@ -552,20 +564,20 @@ export async function getDashboardHome(userId: string, now = new Date()): Promis
 
   const upcomingCount = new Map(upcomingByOrg.map((group) => [group.organisationId, group._count._all]));
   const memberCount = new Map(membersByOrg.map((group) => [group.organisationId, group._count._all]));
-  const organisations: HomeOrganisation[] = memberships.map(({ role, organisation }) => ({
+  const organisations: HomeOrganisation[] = memberships.map(({ role, customRole, organisation }) => ({
     ...organisation,
-    role: role === "OWNER" ? "Owner" : role === "ADMIN" ? "Admin" : "Member",
+    role: role === "OWNER" ? "Owner" : role === "ADMIN" ? "Admin" : role === "MEMBER" && customRole && !customRole.archivedAt ? customRole.name : "Member",
     upcoming: upcomingCount.get(organisation.id) ?? 0,
     members: memberCount.get(organisation.id) ?? 0,
   }));
 
   // First run: shown until the person has a published event.
   const setupDone = Boolean(anyPublished);
-  const canSetUp = memberships.length === 0 || adminOrgIds.length > 0;
+  const canSetUp = memberships.length === 0 || adminOrganisations.length > 0;
   const setup = !setupDone && canSetUp
     ? {
         hasOrganisation: memberships.length > 0,
-        hasLogo: memberships.some((membership) => isOrgAdmin(membership.role) && membership.organisation.logoUrl),
+        hasLogo: memberships.some((membership) => holds(membership, "org.settings") && membership.organisation.logoUrl),
         hasEvent: Boolean(anyEvent),
         hasPublished: false,
         firstAdminSlug: adminOrganisations[0]?.slug ?? null,

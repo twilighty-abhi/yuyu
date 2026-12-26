@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   sessionDelete: vi.fn(),
   auditCreate: vi.fn(),
   transaction: vi.fn(),
+  feedFind: vi.fn(),
+  feedDelete: vi.fn(),
 }));
 
 vi.mock("@/lib/permissions", () => ({ requireAuth: mocks.requireAuth }));
@@ -26,6 +28,10 @@ const tx = {
   verificationToken: { deleteMany: vi.fn() },
   session: { deleteMany: mocks.sessionDelete },
   mobileSession: { updateMany: mocks.mobileRevoke },
+  pushSubscription: { deleteMany: vi.fn(async () => ({ count: 0 })) },
+  personalCalendarFeed: { findUnique: mocks.feedFind, deleteMany: mocks.feedDelete },
+  mcpOAuthGrant: { updateMany: vi.fn(async () => ({ count: 0 })) },
+  mcpOAuthAuthorizationCode: { deleteMany: vi.fn(async () => ({ count: 0 })) },
   auditEvent: { create: mocks.auditCreate },
 };
 vi.mock("@/lib/db", () => ({
@@ -56,6 +62,7 @@ describe("account password actions", () => {
     expect(mocks.userUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ passwordHash: "new-hash", sessionVersion: { increment: 1 } }) }));
     expect(mocks.sessionDelete).toHaveBeenCalledWith({ where: { userId: "user_1" } });
     expect(mocks.mobileRevoke).toHaveBeenCalledWith({ where: { userId: "user_1", revokedAt: null }, data: { revokedAt: expect.any(Date) } });
+    expect(mocks.feedFind).toHaveBeenCalledWith({ where: { userId: "user_1" }, select: { id: true } });
   });
 
   it("lets a recently authenticated Google-only user add a password", async () => {

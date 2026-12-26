@@ -27,6 +27,8 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/help/**": ["./content/help/**/*.mdx"],
     "/api/help/**": ["./content/help/**/*.mdx"],
+    // The MCP server serves the agent email template guide as a resource (lib/mcp/resources.ts).
+    "/api/mcp": ["./docs/agents/email-templates.md"],
   },
   poweredByHeader: false,
   allowedDevOrigins,
@@ -86,6 +88,16 @@ const nextConfig: NextConfig = {
         source: "/api/feedback/certificate/:token",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      // Personal calendar feeds (docs/FEATURES.md, "Calendar feeds"): the
+      // public /cal/{token}.ics address and the route the proxy rewrites it to.
+      {
+        source: "/cal/:file",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      {
+        source: "/api/calendar/personal/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // Ticket, team management and join links are bearer capabilities too
       // (docs/TEAMS.md); the pages also set a no-referrer meta tag, but the
       // header covers the request before the document is parsed.
@@ -111,6 +123,12 @@ const nextConfig: NextConfig = {
         source: "/:orgSlug/:eventSlug/feedback/certificate",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      // Door registration links (docs/FEATURES.md, "On-the-spot
+      // registration") carry their key in the query string (?k=).
+      {
+        source: "/:orgSlug/:eventSlug/door",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // Solo submission links (docs/HACKATHON.md) are bearer capabilities.
       {
         source: "/submit/:token",
@@ -121,16 +139,76 @@ const nextConfig: NextConfig = {
         source: "/crew/:token",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      // Sponsor portal links (docs/SPONSOR_PORTAL.md) are bearer capabilities.
+      {
+        source: "/sponsor/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      // Speaker portal links (docs/SPEAKER_PORTAL.md) are bearer capabilities.
+      {
+        source: "/speaker/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      // Sponsor booth links (docs/SPONSOR_PORTAL.md, "Leads") carry the booth code.
+      {
+        source: "/sponsor/booth/:code",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // Attendance confirmation links ("Are you still coming?") carry their
       // token in the URL (docs/SECURITY.md).
       {
         source: "/attend/:token",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      // Email preferences links (docs/EMAIL_PREFERENCES.md) carry their
+      // unsubscribe token in the path.
+      {
+        source: "/email/preferences/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      // Follow confirmation links (docs/FOLLOWERS.md) carry their token in the path.
+      {
+        source: "/follow/confirm/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      // Guests' data request links (docs/ACCOUNT_DELETION.md#guests-without-an-account)
+      // carry their token in the path.
+      {
+        source: "/my-data/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      // "Now and next" display links (docs/FEATURES.md) carry their token in
+      // the path, on the screen and on the JSON it polls.
+      {
+        source: "/display/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      {
+        source: "/api/display/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      // Call-for-speakers manage links (docs/SPEAKER_CALL.md) carry their
+      // token in the path.
+      {
+        source: "/proposal/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // Event-group pass and manage links (docs/EVENT_GROUPS.md) carry their
       // view or manage token in the path.
       {
         source: "/pass/:path*",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      // Wallet passes for an event-group pass (docs/WALLET_PASSES.md) carry
+      // the view token in the path, like the pass page.
+      {
+        source: "/api/pass/:viewToken/:path*",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      // The Notion OAuth callback (docs/INTEGRATIONS.md, "Notion") arrives
+      // with the authorization code and state in the query string.
+      {
+        source: "/api/integrations/notion/callback",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
       // Invitation, password-reset and email-verification links carry their

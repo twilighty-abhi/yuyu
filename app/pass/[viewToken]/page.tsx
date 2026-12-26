@@ -8,6 +8,9 @@ import { accentStyle } from "@/lib/theme/accent";
 import { formatDayLong, formatTime, formatTimeRange } from "@/lib/format/datetime";
 import { TicketQrPanel } from "@/components/ticket/TicketQrPanel";
 import { Callout, Chip, type ChipTone } from "@/components/ui/display";
+import { WalletPassButtons } from "@/components/ticket/WalletPassButtons";
+import { getWalletAvailability } from "@/lib/wallet/settings";
+import { groupPassWalletContent } from "@/lib/wallet/source";
 
 type Props = {
   params: Promise<{ viewToken: string }>;
@@ -47,6 +50,9 @@ export default async function PassPage({ params, searchParams }: Props) {
   const pass = await getPassView(viewToken);
   if (!pass) notFound();
   const waitlisted = pass.events.filter((event) => event.status === "WAITLISTED" && !event.checkedInAt);
+  // Wallet passes (docs/WALLET_PASSES.md): only with a confirmed place at an event that isn't cancelled.
+  const availability = await getWalletAvailability();
+  const walletReady = (availability.apple || availability.google) && (await groupPassWalletContent(viewToken)) !== null;
 
   return (
     <div style={accentStyle(pass.group.accentColor)} className="yy-accent-scope mx-auto flex w-full max-w-[440px] flex-col gap-4 py-2 sm:py-6">
@@ -70,6 +76,8 @@ export default async function PassPage({ params, searchParams }: Props) {
         </div>
         <TicketQrPanel token={pass.scanCode} caption="Show this code at each of your events. It checks you in to that event only." />
       </article>
+
+      {walletReady ? <WalletPassButtons basePath={`/api/pass/${encodeURIComponent(viewToken)}`} availability={availability} label={`${pass.name}'s pass`} /> : null}
 
       <section aria-labelledby="pass-events-title" className="flex flex-col gap-2.5">
         <h2 id="pass-events-title" className="text-h4 text-ink">Your events</h2>

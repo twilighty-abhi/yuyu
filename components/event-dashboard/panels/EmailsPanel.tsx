@@ -10,6 +10,10 @@ import { DEFAULT_BROADCAST_DESIGN, isBroadcastDesign } from "@/lib/email/broadca
 import { AttendanceCheckCard } from "@/components/event-dashboard/emails/AttendanceCheckCard";
 import { loadAttendanceCheckCard } from "@/lib/eventDashboard/attendanceCheckCard";
 import { loadBroadcastReach } from "@/lib/eventDashboard/emailReach";
+import { canEmailFollowers, loadFollowerAnnouncementState } from "@/lib/core/followers";
+import { AnnounceToFollowersCard } from "@/components/followers/AnnounceToFollowersCard";
+import { SendPushCard } from "@/components/push/SendPushCard";
+import { countEventPushReachForUser } from "@/lib/core/push";
 
 export async function EmailsPanel({ ctx }: { ctx: EventDashboardContext }) {
   const { event, permissions, organisation, now, userId } = ctx;
@@ -19,7 +23,7 @@ export async function EmailsPanel({ ctx }: { ctx: EventDashboardContext }) {
       where: { eventId: event.id },
       orderBy: { createdAt: "desc" },
       take: 20,
-      select: { id: true, subject: true, body: true, design: true, statuses: true, attendance: true, recipientCount: true, deliveredCount: true, failedCount: true, skippedCount: true, createdAt: true, createdBy: { select: { name: true } } },
+      select: { id: true, subject: true, body: true, design: true, statuses: true, attendance: true, recipientCount: true, deliveredCount: true, failedCount: true, skippedCount: true, bouncedCount: true, essentialNotice: true, createdAt: true, createdBy: { select: { name: true } } },
     }),
     loadRsvpStatusCounts(event.id),
     prisma.event.findUnique({ where: { id: event.id }, select: { coverImageUrl: true, page: { select: { accentColor: true } } } }),
@@ -31,6 +35,10 @@ export async function EmailsPanel({ ctx }: { ctx: EventDashboardContext }) {
     event.eventGroupId ? Promise.resolve(null) : loadAttendanceCheckCard(event, now),
   ]);
   const reach = await loadBroadcastReach(event.id, records);
+  // "Tell your followers" (docs/FOLLOWERS.md): only for holders of `followers.email`.
+  const followers = (await canEmailFollowers(userId, organisation.id)) ? await loadFollowerAnnouncementState(organisation.id, event.id, now) : null;
+  // "Send push" (docs/PUSH_NOTIFICATIONS.md): only while web push is on; the same `guests.email` rule, checked inside.
+  const pushReach = await countEventPushReachForUser(userId, { organisationSlug: organisation.slug, eventId: event.id, statuses: ["CONFIRMED"], attendance: "ANY" });
   const brand = { accentColor: branding?.page?.accentColor ?? null, coverImageUrl: branding?.coverImageUrl ?? null };
   const statusCounts: Record<RsvpStatus, number> = {
     CONFIRMED: counts.confirmed,
@@ -40,7 +48,20 @@ export async function EmailsPanel({ ctx }: { ctx: EventDashboardContext }) {
   };
   return (
     <div className="flex flex-col gap-8">
+      {followers ? (
+        <AnnounceToFollowersCard
+          organisationSlug={organisation.slug}
+          eventId={event.id}
+          organisationName={organisation.name}
+          data={{
+            followers: followers.followers,
+            block: followers.notifiedAt ? null : followers.block,
+            sent: followers.notifiedAt ? { label: formatRelativeTime(followers.notifiedAt, event.timezone, now), count: followers.notifiedCount ?? 0 } : null,
+          }}
+        />
+      ) : null}
       {attendanceCheck ? <AttendanceCheckCard organisationSlug={organisation.slug} eventId={event.id} data={attendanceCheck} /> : null}
+      {pushReach.ok ? <SendPushCard organisationSlug={organisation.slug} eventId={event.id} eventTitle={event.title} initialDevices={pushReach.data?.devices ?? 0} /> : null}
       <EventBroadcastPanel
         organisationSlug={organisation.slug}
         eventId={event.id}
@@ -58,6 +79,7 @@ export async function EmailsPanel({ ctx }: { ctx: EventDashboardContext }) {
           createdAt: row.createdAt.toISOString(),
           sentLabel: formatRelativeTime(row.createdAt, event.timezone, now),
           createdByName: row.createdBy?.name ?? null,
+          essentialNotice: row.essentialNotice,
           reach: reach.get(row.id) ?? null,
         }))}
       />

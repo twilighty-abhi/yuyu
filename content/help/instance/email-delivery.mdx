@@ -34,6 +34,46 @@ The **Email** page shows:
 
 Recipients and message contents are never shown. **Waiting over 15 min** also appears under **Needs attention** on **Overview**.
 
+### Bounces and complaints
+
+When the mail server refuses an address while Yuyu sends, Yuyu reads the reply's status code. A missing or disabled mailbox (`5.1.1`, `5.1.2`, `5.1.3`, `5.1.6`, `5.1.10`, `5.2.1`) is a **hard bounce**: the message isn't retried, and the address gets no more non-essential email from anyone on this site. A full mailbox (`4.2.2`, `5.2.2`, `4.2.1`) is a **soft bounce**: three in seven days stop non-essential email for seven days. Refusals for spam or policy reasons stay ordinary failures. A spam complaint (from a bounce mailbox or [an email provider's webhook](/help/instance/email-provider-webhooks), when set up) stops one organisation's non-essential email to that address. Tickets, sign-in links and password resets are always still attempted.
+
+The **Email** page also shows:
+
+- **Bounces and complaints:** emails sent today and over seven days, today's bounce rate (hard bounces per email sent) and complaint rate, the seven-day bounce rate, the 25 busiest organisations with their rates, and how many addresses are suppressed for each reason. A rate above its threshold is marked once that day's emails reach 100.
+- **Look up an address:** type an address to see whether Yuyu stopped emailing it, why, since when and until when, and its soft bounces this week. Choose **Remove** to start sending again (for example after the person says their mailbox works), or **Suppress this address** to stop all its non-essential email, for example when the person asks you to. Addresses are never listed, and lookups, removals and suppressions are in the audit log without the address.
+- **Operational alert:** when the whole site, or one organisation, has sent at least 100 emails in a day (UTC) and its bounce rate passes 5% or its complaint rate passes 0.3%, an alert goes to the [alerts webhook](/help/instance/settings#alerts-webhook), once a day. Mailbox providers start filtering senders around those rates. Type other percentages to change them; leave a field empty for the default.
+
+The **Failed** tile says how many failed messages were hard bounces. **Retry failed email** leaves those alone.
+
+### Bounce mailbox
+
+Many mail services, including Gmail and most hosted relays, accept every message while Yuyu sends and only report a dead address later, by email. A bounce mailbox lets Yuyu read those reports, and the spam complaints that mailbox providers send, so they count too. It's optional and off until you set it up.
+
+<Steps>
+
+1. Pick a **bounce address** on a domain your mail server is allowed to send for (its SPF record covers the server), for example `bounces@mail.example.org`. Use your sender address's domain or a subdomain of it (`mail.example.org` when you send as `events@example.org`): otherwise DMARC can only pass through DKIM, not SPF. Its mailbox must accept plus-addressing (`bounces+anything@…` arrives in the same mailbox) or be a catch-all. Keep it to 24 characters before the @, without a `+`.
+2. On **Email**, under **Bounce mailbox**, enter the address and the mailbox's IMAP host, port (empty for 993 with **Use implicit TLS**, or 143), username, password and folder (empty for INBOX).
+3. Tick **Read bounces from this mailbox** and choose **Save bounce mailbox**.
+4. Choose **Send test email**. It goes to your super-admin address with the bounce mailbox's return address, so you find out straight away if your mail server refuses it. Many authenticated services only let an account send as its own addresses: if the test says the server refused the envelope sender, let the account send as the bounce address (and its plus-addresses), pick another bounce address, or turn the mailbox off.
+5. Choose **Check now**. It reads the mailbox straight away and says how many new messages it found and how many bounces or complaints it recorded, or what went wrong (wrong password, can't connect, no such folder).
+
+</Steps>
+
+While it's on, every email goes out with its own return address, such as `bounces+<message id>.<code>@mail.example.org`, which only Yuyu can make. People still see your usual sender address. When a report comes back to it, Yuyu knows exactly which email and which guest it's about, and records a hard bounce, a soft bounce or a complaint by the rules above. A bounce only counts when it's about the address Yuyu sent to, not an address it was forwarded to or that an alias expanded to.
+
+If your mail server starts refusing the return address anyway, email doesn't stop: Yuyu sends each refused email again straight away with your usual return address, keeps doing so for an hour, and sends one alert. Bounces of those emails can't be matched. After the hour it tries the bounce mailbox's return address again, so once you've fixed the cause, **Send test email** to confirm it.
+
+Yuyu reads the mailbox about once a minute, without marking anything as read. It starts with the newest message, so older mail is never looked at, and it skips anything that isn't a report about one of its own emails. Reports it recorded are deleted from the mailbox unless you untick **Delete reports once recorded**. Reports are never stored in Yuyu or shown to anyone. The password can't be read back: leave it blank to keep it, and enter it again if you change the host, port, TLS setting or username.
+
+The panel shows when the mailbox was last read and whether that worked. If reading starts failing, one alert goes to the [alerts webhook](/help/instance/settings#alerts-webhook).
+
+<Callout kind="tip">
+
+If you send through Gmail or another hosted service, try the signed-in account's own address as the bounce address, then check it works: email an address you know doesn't exist on a domain you control, wait a few minutes and choose **Check now**. Some services replace the return address with their own; their bounces can't be matched this way.
+
+</Callout>
+
 ### Operations
 
 The **Operations** page is where you act. **Delivery and retention** shows how many messages are queued, failed and sent, the oldest queued message, and whether the **Outbox scheduler** is healthy (it ran successfully in the last 3 minutes). **Failed email deliveries** lists the latest 25 failures with their kind, attempts, when they were created and a cleaned-up last error.

@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "@/lib/zod";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { getMembership, isOrgAdmin } from "@/lib/permissions";
+import { getMembership, hasOrgPermission } from "@/lib/permissions";
 import { recordAuditEvent } from "@/lib/audit";
 import { createEventCollaboratorToken, hashEventCollaboratorToken } from "@/lib/eventCollaboratorToken";
 import { enqueueCollaboratorInvite } from "@/lib/outbox";
@@ -13,28 +13,39 @@ import { getRequestOrigin } from "@/lib/publicUrl";
 import { startOutboxWorker } from "@/lib/outboxWorker";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { retireCollaboratorInvites } from "@/lib/memberInviteCleanup";
+import { avoidsReservedEventGrants } from "@/lib/permissionCatalogue";
 import type { ActionResult } from "./org";
 
 const permissions = z
   .array(z.nativeEnum(EventPermission))
   .min(1)
   .max(Object.keys(EventPermission).length)
-  .refine((values) => new Set(values).size === values.length, "Each permission can be granted once.");
+  .refine((values) => new Set(values).size === values.length, "Each permission can be granted once.")
+  // Reserved grants (RESERVED_EVENT_GRANTS; none at the moment) are never assignable.
+  .refine(avoidsReservedEventGrants, "That permission is not available yet.");
 const targetFields = z.object({ organisationSlug: z.string().min(1), eventId: z.string().min(1).optional(), eventSeriesId: z.string().min(1).optional() });
 const target = targetFields.refine((v) => Boolean(v.eventId) !== Boolean(v.eventSeriesId));
-/** Judging is one-off-event only (docs/HACKATHON.md): a series grant can never carry JUDGE. */
-const judgeOnlyOnEvents = (v: { eventSeriesId?: string; permissions: EventPermission[] }) => !(v.eventSeriesId && v.permissions.includes(EventPermission.JUDGE));
+/**
+ * Judging (docs/HACKATHON.md), volunteer shifts (docs/VOLUNTEER_SHIFTS.md),
+ * the sponsor portal (docs/SPONSOR_PORTAL.md), proposal review
+ * (docs/SPEAKER_CALL.md) and the speaker portal (docs/SPEAKER_PORTAL.md) are
+ * one-off-event only: a series grant can never carry JUDGE,
+ * MANAGE_VOLUNTEERS, MANAGE_SPONSORS, REVIEW_PROPOSALS or MANAGE_SPEAKERS.
+ */
+const EVENT_ONLY_PERMISSIONS: readonly EventPermission[] = [EventPermission.JUDGE, EventPermission.MANAGE_VOLUNTEERS, EventPermission.MANAGE_SPONSORS, EventPermission.REVIEW_PROPOSALS, EventPermission.MANAGE_SPEAKERS];
+const judgeOnlyOnEvents = (v: { eventSeriesId?: string; permissions: EventPermission[] }) => !(v.eventSeriesId && v.permissions.some((permission) => EVENT_ONLY_PERMISSIONS.includes(permission)));
 const inviteSchema = targetFields
   .extend({ email: z.string().trim().email(), permissions })
   .refine((v) => Boolean(v.eventId) !== Boolean(v.eventSeriesId))
   .refine(judgeOnlyOnEvents);
 
 
+/** `events.collaborators` (owners and admins; never grantable to a custom role). */
 async function requireAdmin(orgSlug: string, userId: string) {
   const org = await prisma.organisation.findUnique({ where: { slug: orgSlug } });
   if (!org) return null;
   const membership = await getMembership(userId, org.id);
-  return membership && isOrgAdmin(membership.role) ? org : null;
+  return hasOrgPermission(membership, "events.collaborators") ? org : null;
 }
 
 type TargetInput = { eventId?: string; eventSeriesId?: string };

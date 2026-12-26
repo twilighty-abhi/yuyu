@@ -15,6 +15,8 @@ export type AttendanceCheckCardClosed = "started" | "cancelled";
 
 /** Everything the card renders. Counts only: no names or emails of guests. */
 export type AttendanceCheckCardData = AttendanceSummary & {
+  /** Confirmed guests not asked yet who unsubscribed from the event's emails; not in `notAsked` (docs/EMAIL_PREFERENCES.md). */
+  notAskedUnsubscribed: number;
   releaseOnDecline: boolean;
   closed: AttendanceCheckCardClosed | null;
   /** "Wed 28 Oct · 9:30 AM GMT+5:30", in the event timezone. */
@@ -57,6 +59,7 @@ export async function loadAttendanceCheckCard(
     notComing: status.notComing,
     noReply: status.noReply,
     notAsked: status.notAsked,
+    notAskedUnsubscribed: status.notAskedUnsubscribed,
     remindable: status.remindable,
     released: status.released,
     releaseOnDecline: status.releaseOnDecline,

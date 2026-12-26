@@ -3,12 +3,14 @@ import { auth } from "@/lib/auth";
 import { recordAuditEvent } from "@/lib/audit";
 import { csvStreamResponse, exportFilename, exportFilterNames, exportNotFound } from "@/lib/csvExport";
 import { prisma } from "@/lib/db";
-import { getMembership, isOrgAdmin } from "@/lib/permissions";
+import { getMembership, hasOrgPermission } from "@/lib/permissions";
 import { getRequestOrigin } from "@/lib/publicUrl";
 import { attendanceCsvCells, attendeeBaseWhere, attendeeCheckInDay, attendeeStatusWhere, parseAttendeeViewSearchParams, type AttendeeListView } from "@/lib/attendeeListQuery";
 import { checkInDayFromDbDate, eventCheckInDays } from "@/lib/checkInDays";
 import { zonedIsoWithOffset } from "@/lib/timeZone";
 import { passDetailsSelect, passGroupAnswers, type PassDetails } from "@/lib/eventDashboard/attendees";
+import { normaliseEmailAddress } from "@/lib/email/emailKey";
+import { optedOutAddresses } from "@/lib/email/preferences";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -25,6 +27,10 @@ const EXPORT_BATCH_SIZE = 500;
  * browser. Same columns either way; any malformed parameter is the same
  * empty 404 as a denial. The attendance confirmation columns come last so
  * existing columns keep their positions.
+ *
+ * "Unsubscribed from event emails" is the very last column: "Yes" when the
+ * guest's address opted out of this event's emails or all of the
+ * organisation's (docs/EMAIL_PREFERENCES.md), empty otherwise. Never a token.
  */
 
 function isFiltered(view: AttendeeListView) {
@@ -89,13 +95,25 @@ function dayColumnHeader(day: { number: number; date: string }) {
 /**
  * "Check-in: Lunch" per custom list. A list whose name would repeat a day
  * column ("Check-in: Day 2 (2027-03-07)") is marked "(list)" so each column
- * keeps a distinct header; other headers are unchanged.
+ * keeps a distinct header; other headers are unchanged. Session lists
+ * (docs/SESSION_CHECK_IN.md) come after the custom lists as "Session: Keynote";
+ * session titles can repeat, so a repeated session header gets " (2)", " (3)".
  */
-function listColumnHeaders(lists: ReadonlyArray<{ name: string; archived: boolean }>, days: ReadonlyArray<{ number: number; date: string }>) {
+function listColumnHeaders(lists: ReadonlyArray<{ name: string; archived: boolean; sessionId?: string | null }>, days: ReadonlyArray<{ number: number; date: string }>) {
   const dayHeaders = new Set(days.map(dayColumnHeader));
+  const used = new Set<string>();
   return lists.map((list) => {
+    if (list.sessionId) {
+      const base = `Session: ${list.name}${list.archived ? " (not tracked)" : ""}`;
+      let header = base;
+      for (let n = 2; used.has(header); n += 1) header = `${base} (${n})`;
+      used.add(header);
+      return header;
+    }
     const header = `Check-in: ${list.name}${list.archived ? " (archived)" : ""}`;
-    return dayHeaders.has(header) ? `${header} (list)` : header;
+    const unique = dayHeaders.has(header) ? `${header} (list)` : header;
+    used.add(unique);
+    return unique;
   });
 }
 
@@ -143,29 +161,33 @@ export async function GET(request: Request, context: RouteContext) {
       // One column per custom check-in list, after the registration answers,
       // so existing columns keep their positions.
       checkInLists: {
-        select: { id: true, name: true, archived: true },
+        select: { id: true, name: true, archived: true, sessionId: true, session: { select: { startDateTime: true } } },
         orderBy: [{ archived: "asc" }, { sortOrder: "asc" }, { createdAt: "asc" }],
       },
     },
   });
   if (!event) return exportNotFound();
 
-  // Organisation owners/admins, or anyone (member or not) holding the exact
-  // MANAGE_REGISTRATIONS grant on this event, as in lib/eventDashboard/capabilities.ts.
+  // `exports.attendees` (owners, admins, a custom role with it), or anyone (member or not)
+  // holding the exact MANAGE_REGISTRATIONS grant on this event, as in lib/eventDashboard/capabilities.ts.
   const membership = await getMembership(session.user.id, event.organisationId);
-  const isAdmin = Boolean(membership && isOrgAdmin(membership.role));
-  const collaborator = isAdmin ? null : await prisma.eventCollaborator.findFirst({
+  const mayExport = hasOrgPermission(membership, "exports.attendees");
+  const collaborator = mayExport ? null : await prisma.eventCollaborator.findFirst({
     where: { eventId: event.id, userId: session.user.id, permissions: { has: EventPermission.MANAGE_REGISTRATIONS } },
     select: { id: true },
   });
-  if (!isAdmin && !collaborator) return exportNotFound();
+  if (!mayExport && !collaborator) return exportNotFound();
 
   const fields = event.registrationForm?.fields ?? [];
   // Grouped events: pass and group-question columns (the group is always in the event's organisation).
   const groupFields = event.eventGroup && event.eventGroup.organisationId === event.organisationId ? event.eventGroup.fields : null;
   // TEAM events add Team and Team role columns (docs/TEAMS.md); other exports keep their columns.
   const teamColumns = event.registrationMode === "TEAM";
-  const lists = event.checkInLists;
+  // Custom lists in their own order, then session lists in programme order.
+  const lists = [
+    ...event.checkInLists.filter((list) => !list.sessionId),
+    ...event.checkInLists.filter((list) => list.sessionId).sort((a, b) => (a.session?.startDateTime.getTime() ?? 0) - (b.session?.startDateTime.getTime() ?? 0) || a.id.localeCompare(b.id)),
+  ];
   // Single events where parents register children (docs/FEATURES.md,
   // "Registering children"): the parent's name and email, last, so existing
   // columns keep their positions. Grouped events show children through their passes.
@@ -195,7 +217,7 @@ export async function GET(request: Request, context: RouteContext) {
   });
 
   return csvStreamResponse({
-    header: ["Name", "Email", "Status", ...(teamColumns ? ["Team", "Team role"] : []), "Registration Date", "Checked In At", "Ticket URL", ...fields.map((field) => field.label), ...days.map(dayColumnHeader), ...listColumnHeaders(lists, days), "Attendance confirmation", "Attendance note", ...(groupFields ? [...PASS_COLUMNS, ...groupFields.map((field) => field.label), "Walk-in", "Age", "Guardian consent"] : []), ...(childColumns ? ["Child of", "Parent email", "Guardian consent"] : [])],
+    header: ["Name", "Email", "Status", ...(teamColumns ? ["Team", "Team role"] : []), "Registration Date", "Checked In At", "Ticket URL", ...fields.map((field) => field.label), ...days.map(dayColumnHeader), ...listColumnHeaders(lists, days), "Attendance confirmation", "Attendance note", ...(groupFields ? [...PASS_COLUMNS, ...groupFields.map((field) => field.label), "Walk-in", "Age", "Guardian consent"] : []), ...(childColumns ? ["Child of", "Parent email", "Guardian consent"] : []), "Unsubscribed from event emails"],
     filename: exportFilename("attendees", event.title),
     errorMessage: "Unable to export attendee list.",
     batches: async function* () {
@@ -219,6 +241,12 @@ export async function GET(request: Request, context: RouteContext) {
           },
         });
         if (!rsvps.length) break;
+        const unsubscribed = await optedOutAddresses(prisma, {
+          organisationId: event.organisationId,
+          eventId: event.id,
+          category: "event_messages",
+          addresses: rsvps.map((rsvp) => rsvp.user?.email ?? rsvp.guestEmail ?? "").filter(Boolean),
+        });
 
         const rows = rsvps.map((rsvp) => {
           const answers = new Map(rsvp.answers.map((answer) => [answer.fieldId, answerValue(answer)]));
@@ -238,6 +266,7 @@ export async function GET(request: Request, context: RouteContext) {
             ...attendanceCsvCells(rsvp, { showNotAsked: attendanceAsked }),
             ...(groupFields ? [...passCells((rsvp as { pass?: PassDetails | null }).pass, rsvp.guestName ?? "", groupFields), rsvp.isWalkIn ? "Yes" : "No", ageCell((rsvp as { pass?: PassDetails | null }).pass), passConsentCell((rsvp as { pass?: PassDetails | null }).pass)] : []),
             ...(childColumns ? childCells(rsvp) : []),
+            unsubscribed.has(normaliseEmailAddress(rsvp.user?.email ?? rsvp.guestEmail ?? "")) ? "Yes" : "",
           ];
         });
         yield rows;

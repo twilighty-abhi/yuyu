@@ -46,6 +46,8 @@ Read the relevant page in `docs/` before changing an unfamiliar product area:
 - `docs/TESTING.md` for the appropriate verification level.
 - `docs/TEAMS.md` and `docs/HACKATHON.md` for team registration, judging and
   results; `docs/EVENT_GROUPS.md` for event groups; `docs/PRODUCTION_RELEASE.md` for the release and upgrade runbook.
+- `docs/agents/` for references written for agents, such as
+  `docs/agents/email-templates.md` when drafting organisation email templates.
 
 `prisma/schema.prisma` is authoritative for data model details. Do not infer a
 field, constraint, or cascade from a component alone.
@@ -131,8 +133,8 @@ field, constraint, or cascade from a component alone.
   lock.
 - Event publication is one switch: `Event.status = PUBLISHED` and
   `EventPage.isPublished` change together in one transaction (`createEvent`,
-  `updateEvent`, and `publishEvent` in `app/actions/event.ts`; `publishEvent`
-  creates a missing page row released). Never set one without the other;
+  `updateEvent`, and `publishEvent`, whose cores are in `lib/core/events.ts`;
+  `publishEvent` creates a missing page row released). Never set one without the other;
   public pages, RSVP (`lib/rsvpCore.ts`), and short links require both.
 - Event short codes resolve only for published events with a released
   website, and unknown, unreleased, and rate-limited codes share the
@@ -158,6 +160,13 @@ field, constraint, or cascade from a component alone.
 - For schema changes, create and review a Prisma migration. Inspect generated
   SQL for indexes, nullability, backfills, constraints, and cascades. Do not
   use `db:push` for deployable changes.
+- Every Prisma model has an entry in the personal data registry
+  (`lib/personalData/registry.ts`, `docs/PERSONAL_DATA.md`): not personal
+  with the reason, or personal with what the export, account deletion,
+  anonymising and retention do. Add it in the same change as the model;
+  `tests/unit/personal-data-registry.test.ts` fails otherwise. The personal
+  export and the event-group personal-data removal load and remove through
+  its handlers.
 - Keep migration application separate from application startup: production uses
   `npm run db:deploy` as a release/migration job, including the Helm migration
   job where applicable.
@@ -169,8 +178,19 @@ field, constraint, or cascade from a component alone.
   email kind to `BULK_OUTBOX_KINDS` when an organiser sends it to a whole
   audience. The previous release's worker fails unknown kinds permanently
   while both releases run, so also list a new kind in
-  `OUTBOX_KINDS_ADDED_AFTER_1_0` (or its successor); the new release then
-  requeues those rows once.
+  `OUTBOX_KINDS_ADDED_AFTER_1_0` (or its successor,
+  `OUTBOX_KINDS_ADDED_AFTER_1_1`); the new release then requeues those rows
+  once. Every kind also needs a category in `lib/email/categories.ts`
+  (`docs/EMAIL_PREFERENCES.md`): non-essential kinds are checked against the
+  recipient's opt-outs at delivery and carry unsubscribe headers and a footer
+  link; `email-categories` fails on an uncategorised kind. Suppressions
+  (`docs/EMAIL_BOUNCES.md`: hard and soft bounces, complaints, manual) are
+  checked in the same delivery call and keyed by the same email HMAC; record
+  bounces only through `lib/core/emailSuppressions.ts`, never store a bounce
+  message or server reply, and keep essential mail unsuppressed. The optional
+  bounce mailbox matches a report only through a VERP address whose mac
+  verifies (`lib/email/verp.ts`) and a 30-day `EmailSendRecord`; never trust
+  an outbox id, address or header from an incoming report on its own.
 - Hackathon emails (results published, submission receipts) are off by
   default per event, and attendance confirmation is sent (or one guest's
   link shared by hand) only by an owner/admin; never add an automatic send
@@ -181,6 +201,14 @@ field, constraint, or cascade from a component alone.
   only for `Event.dailyCheckIn` events (resolve it with `resolveCheckInDay`),
   keep `RSVP.checkedInAt` as the earliest remaining day, and never accept a
   day from the public venue station.
+- Session check-in (`lib/core/sessionCheckIn.ts`, `docs/SESSION_CHECK_IN.md`)
+  is opt-in per event. Session lists are `CheckInList` rows with `sessionId`,
+  written only by `syncSessionCheckInLists` under the `Event` row lock; a new
+  path that creates, renames, publishes or hides a session calls
+  `syncSessionCheckInListsAfterProgrammeChange`. Room mode picks the session
+  on the server for every scan. The PIN station reaches lists only through
+  `/api/check-in/station/lists`, scanned codes only, and only lists an
+  `events.manage` admin allowed.
 - Event groups (`lib/core/eventGroups.ts`, `docs/EVENT_GROUPS.md`) are
   owner/admin only and organisation-scoped. A grouped event registers only
   through its group: keep the `eventGroupId` checks in `reserveRsvp`,
@@ -193,6 +221,39 @@ field, constraint, or cascade from a component alone.
   token and manage token (stored only as a SHA-256 digest) are secrets: never
   log, audit, webhook or show them in errors. A booking locks every chosen
   `Event` row in one id-ordered statement before counting places.
+- The sponsor portal (`lib/core/sponsorPortal.ts`, `lib/core/sponsorPortalPublic.ts`,
+  `docs/SPONSOR_PORTAL.md`) needs `MANAGE_SPONSORS` on the organiser side; on
+  the sponsor side the `/sponsor/:token` link (stored only as a SHA-256
+  digest, expiring 90 days after the event) is the only credential and
+  reaches only its contact's own sponsor. Profile changes never reach the
+  public page without approval. Deliverable files are private, byte-checked
+  and served only as sandboxed attachments to organisers; never route them
+  through `/api/uploads`. Staff passes (`lib/core/sponsorStaff.ts`) are
+  CONFIRMED registrations with `RSVP.sponsorId` and the key
+  `sponsor:<sponsorId>:<email>`: keep them out of capacity and the guest
+  flows with `takesCapacity`/`guestRegistration` (`lib/registrationKinds.ts`)
+  wherever crew are left out, count the organiser's limit under the
+  `EventSponsor` row lock, and never let the portal touch or reveal another
+  registration. The sponsor report (`lib/core/sponsorReport.ts`) is counts
+  only: `/out/sponsor/:id` redirects only where the live page shows the link
+  (one plain 404 otherwise), clicks and booth scans follow the page visit
+  rules through `lib/sponsorStats.ts`, and the sponsor sees the report only
+  once an organiser sets `EventSponsor.reportShared`.
+- The speaker portal (`lib/core/speakerPortal.ts`, `lib/core/speakerPortalPublic.ts`,
+  `lib/core/speakerTickets.ts`, `docs/SPEAKER_PORTAL.md`) needs `MANAGE_SPEAKERS`
+  on the organiser side. On the speaker side the `/speaker/:token` link
+  (stored only as a SHA-256 digest, open until 30 days after the event) or,
+  for a verified address equal to `EventSpeaker.email` while that link is on,
+  Account → Speaking is the credential, re-checked on every action and
+  reaching only that speaker's own row. Never select `EventSpeaker.email` or
+  `portalTokenHash` into a public page, webhook, machine API or MCP DTO.
+  Slides are private PDFs served only as sandboxed attachments; never route
+  them through `/api/uploads`. Speaker tickets (`RSVP.speakerId`, key
+  `speaker:<speakerId>`) are left out of capacity and the guest flows by
+  `takesCapacity`/`isIssuedTicket`, like crew and staff passes, and are issued
+  only through `issueSpeakerTicket` under the `EventSpeaker` row lock. A
+  path that rewrites `EventSessionSpeaker` rows keeps `confirmedAt` for
+  speakers who stay on the session.
 - Raw SQL that writes or compares timestamps uses `lib/sqlTimestamp.ts` so
   the database TimeZone cannot shift it. Build `Intl.DateTimeFormat`/number
   formatters through `lib/format/intlCache.ts`, never per row: large-event
@@ -229,9 +290,48 @@ field, constraint, or cascade from a component alone.
   emails, answers, or tokens), signing secrets write-only and encrypted, and
   every target SSRF-checked at save and delivery time with the pinned lookup.
   `WEBHOOKS_ALLOW_PRIVATE_TARGETS` is for development and tests only.
+- Integrations (`lib/integrations/*`, `lib/core/integrations.ts`,
+  `docs/INTEGRATIONS.md`) are `integrations.manage` (owner/admin) only. Every
+  column is ticked explicitly and never includes ticket or other bearer links;
+  starting a sync or adding columns needs a recent sign-in and the
+  outside-retention acknowledgement. Provider credentials are write-only,
+  encrypted with the organisation as associated data, and reach an adapter
+  only per call. Adapters plug in through `IntegrationAdapter`, save
+  connections only through `saveIntegrationConnection`, throw
+  `IntegrationProviderError` with safe text, and write values literally.
+  Registration changes reach syncs through `emitWebhookEvent` and
+  `markIntegrationRowsDirtyLater`; mark new edit paths too.
 - Machine API clients are tenant-bound bearer identities, not Auth.js users.
   Require explicit scopes, resolve the tenant solely from the credential, use
-  explicit DTOs/selects, and never log or persist a raw credential.
+  explicit DTOs/selects, and never log or persist a raw credential. Core
+  mutations take a `CoreActor` (`lib/core/actor.ts`): keep `...ForUser`
+  wrappers unchanged, authorise an API client by its organisation plus one
+  write scope (never a membership), audit it as `actorApiClientId`, and never
+  hand it a ticket or pass code. Write routes stay thin over those cores
+  through `handleMachineApiWrite` (`lib/api/v1/writes.ts`): a required
+  `Idempotency-Key` (digests only, 24 hours), strict bodies, and answers with
+  ids and statuses, never names, emails or bearer links.
+- The MCP server (`POST /api/mcp`, `lib/mcp/*`, `docs/MCP.md`) is a machine
+  API surface: `mcp:use` plus each tool's own API scope, the organisation's
+  owner switch (`OrganisationMcpSettings`, off by default, read on every
+  request) and allowed tool groups. Tools wrap `lib/api/v1` reads with the
+  same DTOs, never take an organisation argument, never return bearer links,
+  and answer failures with a fixed message and an API code (never an
+  exception's text). A new tool goes in `lib/mcp/tools.ts` with its group and
+  scope, and in `docs/MCP.md` and the help article. Tools that change data
+  (`lib/mcp/writeTools.ts`) call the `lib/api/v1/writes.ts` functions for the
+  credential's API client only, sit in "changes data" groups apart from the
+  read groups, take a required `idempotencyKey` (the API's store) and count
+  against `apiWrite`. Email template drafts (`lib/core/emailTemplateDrafts.ts`)
+  are never read by delivery: only a member's save in the editor puts one in
+  use. MCP OAuth (`lib/core/mcpOAuth.ts`, `lib/mcp/oauth/*`) lets a member connect a hosted
+  assistant: PKCE S256 only, exact redirect URIs, every code, token and
+  client secret stored as a SHA-256 digest, consent for one organisation with
+  a fresh second factor or sign-in, and on every request the grant's scopes
+  intersected with the member's current permissions
+  (`effectiveMcpScopes`). A scope is grantable through OAuth only once
+  `lib/mcp/oauth/scopes.ts` names the permission it needs; new user-bound
+  credentials are revoked in `revokeUserBoundCredentials`.
 - Operational changes must preserve `/api/health` as dependency-free liveness
   and protect `/api/health/db` and `/api/internal/outbox` with their respective
   bearer secrets and generic unauthorized responses.

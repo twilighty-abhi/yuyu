@@ -16,12 +16,17 @@ would be allowed. `tests/unit/event-capabilities.test.ts` pins this table.
 - **OWNER / ADMIN**: organisation owners and admins. They can do everything on
   this page for every event and series in their organisation.
 - **MEMBER**: an organisation member. Members can open every event dashboard
-  read-only; they act on an event only through a collaborator grant on it.
+  read-only; they act on an event only through a collaborator grant on it, or
+  through their [custom role](#custom-roles): where this page says
+  "OWNER/ADMIN", read "holds the organisation permission the control needs"
+  (`events.manage` stands in for every grant, `guests.manage` for the guest
+  grants; see the catalogue below).
 - **Collaborator (co-organiser)**: a user (usually not a member) holding an
   `EventCollaborator` grant on one standalone event or one series, with one or
   more exact `EventPermission` values. A grant never implies another, and a
   grant never reaches organisation-level operations. Server checks go through
-  `canAccessEvent` (`lib/eventAccess.ts`): OWNER/ADMIN, or the exact grant on
+  `canAccessEvent` (`lib/eventAccess.ts`): an organisation permission that
+  covers the grant (`ORG_PERMISSIONS_COVERING_GRANT`), or the exact grant on
   that event or series. A member who also holds a grant gets the grant.
 
 Grants and invites follow changes to the people behind them:
@@ -34,7 +39,10 @@ Grants and invites follow changes to the people behind them:
   roles end. To keep someone as a non-member co-organiser, invite them again.
 - Removing, demoting to member, or the leaving of an owner or admin also
   deletes the unused organisation invite links and co-organiser invites they
-  created (`lib/memberInviteCleanup.ts`, audited as `invitesRevoked`).
+  created (`lib/memberInviteCleanup.ts`, audited as `invitesRevoked`). A role
+  change or custom role edit deletes only the kind the person can no longer
+  create (`revokeInvitesForLostPermissions`): member links with
+  `members.invite`, co-organiser invites with `events.collaborators`.
 - Revoking a co-organiser or changing their grants deletes the unused invites
   for their email on that event or series; a new invite replaces earlier
   unused ones for the same email and target, and accepting one retires the
@@ -47,9 +55,13 @@ Grants and invites follow changes to the people behind them:
 | `EDIT_DETAILS` | Event page content: page settings (tagline, logo, accent, sections, about), highlights, speakers, sponsors, resources, FAQs, venue, and their uploads; creating, renaming, reordering, archiving and restoring custom check-in lists |
 | `MANAGE_REGISTRATIONS` | The guest list: approve, decline, give a waitlist place, add a guest, edit and remove (with undo) registrations, the attendee CSV, registration numbers in the header, Overview and Analytics |
 | `MANAGE_INVITATIONS` | The event's (or series') invite list: add and remove invited emails |
-| `CHECK_IN` | The check-in desk and page: scan, search, preview, check in, undo, offline roster and sync, badge (ID card) printing; checking guests into and out of custom check-in lists. The desk reads the whole guest list: search covers every registration (any status, including pending and declined), and the offline roster holds every confirmed, waitlisted and pending registration with its registration answers, ticket link and pass scan code. Grant it only to people you would show the guest list |
-| `PUBLISH_AND_SCHEDULE` | The programme: schedule tracks, sessions and live delays (standalone events), and series schedule items. Despite the name, setting an event Live stays with owners and admins |
+| `CHECK_IN` | The check-in desk and page: scan, search, preview, check in, undo, offline roster and sync, badge (ID card) printing, saving the event's shared badge design and printing badges in bulk (each badge carries the guest's check-in QR); checking guests into and out of custom check-in lists. The desk reads the whole guest list: search covers every registration (any status, including pending and declined), and the offline roster holds every confirmed, waitlisted and pending registration with its registration answers, ticket link and pass scan code. Grant it only to people you would show the guest list |
+| `PUBLISH_AND_SCHEDULE` | The programme: schedule tracks, sessions and live delays (standalone events), the "Now and next" screen notice, and series schedule items. Despite the name, setting an event Live stays with owners and admins, as do "Now and next" display links |
+| `MANAGE_VOLUNTEERS` | Volunteer shifts ([Volunteer shifts](VOLUNTEER_SHIFTS.md)): the Guests · Shifts board, adding, editing and deleting shifts, putting crew on shifts and taking them off, shift check-in, check-out and hours from the board, the crew sign-up switch, **Send shift schedule**, shift-change emails and the hours CSV. It reads crew names, emails and crew roles (and food preferences as grouped counts) but does not add, edit or remove crew members (`MANAGE_REGISTRATIONS`). Standalone events only, never on a series; not in the mobile API yet. Not a column in the matrix below: its rows say where it applies⁶ |
 | `JUDGE` | The hackathon judging workspace only ([Hackathon judging](HACKATHON.md)): reading and scoring the submissions the judge may see, with private reviews. Standalone events only. It satisfies no other check, and a non-member whose only grant is `JUDGE` is *judge-only*: the dashboard shows the judging workspace and nothing else (`isJudgeOnly`) |
+| `REVIEW_PROPOSALS` | Proposal review ([Call for speakers](SPEAKER_CALL.md#reviewing-proposals)), shown as **Review proposals** in the grant picker: the event's proposal list and pages, writing, changing and removing one's own score, recommendation and private comment. Reviewers see submitted and decided proposals they are not a speaker on (never withdrawn ones, never email addresses or EMAIL/PHONE answers, never other reviewers' scores or comments, and no speaker names with anonymous review). Standalone events only (refused on a series, like `JUDGE`) and web-only (left out of the mobile API). It is isolated like `JUDGE`: it satisfies no other check, and a non-member whose grants are only isolated ones including it is *reviewer-only*: the dashboard shows the review link (and the judging workspace if they also judge) and nothing else (`isReviewerOnly`). `events.manage` covers it. Running the call (settings, formats, questions, opening and closing), every review, the averages and the CSV stay with owners and admins (`events.manage`). Not a column in the matrix below: its rows say where it applies⁸ |
+| `MANAGE_SPEAKERS` | The speaker portal ([Speaker portal](SPEAKER_PORTAL.md)), shown as **Speakers** in the grant picker: Event page · Speakers, speakers' private email addresses and portal links, the portal settings, approving or declining speakers' profile changes (which changes the public page), the private speaker questions and every speaker's answers, showing or hiding slides and downloading them, sending and removing speaker tickets, and emailing a speaker's share kit. Standalone events only (refused on a series) and web-only (left out of the mobile API). `events.manage` covers it; **Edit details** alone does not reach it. Not a column in the matrix below⁹ |
+| `MANAGE_SPONSORS` | The sponsor portal ([Sponsor portal](SPONSOR_PORTAL.md)), shown as **Sponsors** in the grant picker: Event page · Sponsors, sponsor contacts and their portal links, approving or declining sponsors' profile changes (which changes the public sponsor profile), the deliverables checklist, reviewing and downloading what sponsors sent, emailing share kits, and each sponsor's staff passes (setting the limit and removing passes, which cancels those tickets; `MANAGE_REGISTRATIONS` does not cover them, and Guests · People refuses to edit or remove them), each sponsor's lead capture (turning it on or off and replacing the booth code; the lead count only, never who shared), and each sponsor's report (reading its counts and showing it in the sponsor's portal). Standalone events only (refused on a series, like `JUDGE`) and web-only (the mobile API ignores it). It satisfies no other check: adding, editing and publishing sponsors in Page & programme stays `EDIT_DETAILS`. The table below has no column for it; it unlocks only the rows marked ⁷ |
 
 ## Event dashboard
 
@@ -82,27 +94,42 @@ Grants and invites follow changes to the people behind them:
 | Guests · People: undo check-in | `lib/core/checkin.ts`: `CHECK_IN` | Yes | — | — | — | — | — | — | — | Yes |
 | Guests · Teams (TEAM events): list, approve, decline, give spot, rename, move member, delete and undo | `app/actions/team-admin.ts` via `resolveOrganiserEvent` (`lib/core/teams.ts`): `canManageRegistrationsFor` | Yes | — | — | Yes | — | — | — | — | Yes |
 | Guests · Crew ([Event crew](CREW.md)): list and food summary, add, edit, show/hide, reorder, remove, photo upload, sign-up link create/rotate/disable | `app/actions/crew.ts` via `resolveOrganiserEvent` (`lib/core/teams.ts`): `canManageRegistrationsFor` | Yes | — | — | Yes | — | — | — | — | Yes |
+| Guests · Shifts ([Volunteer shifts](VOLUNTEER_SHIFTS.md)): board, add/edit/delete shifts, assign and take off crew, check in/out and hours from the board, sign-up switch, **Send shift schedule** (with the shift-change email on save), **CSV** (`GET /api/exports/events/:id/crew-hours`) | `lib/core/crewShifts.ts` `resolveVolunteerEvent(…, "manage")` via `app/actions/crew-shifts.ts`: `MANAGE_VOLUNTEERS`⁶ | Yes | — | — | — | — | — | — | — | Yes |
+| Check-in desk: **Crew shifts** (`?mode=shifts`; scan or search crew, check in to the current shift, check out, undo) | `resolveVolunteerEvent(…, "desk")`: `CHECK_IN` | Yes | — | — | — | — | Yes | — | — | Yes |
 | Guests · People: Export CSV / Export emails (current filters) | `GET /api/exports/events/:id/attendees`, `…/attendee-emails`: admin or `MANAGE_REGISTRATIONS` | Yes | — | — | Yes | — | — | — | — | Yes |
 | Guests · Teams: Export CSV (current filters) | `GET /api/exports/events/:id/teams` via `resolveOrganiserEvent`: admin or `MANAGE_REGISTRATIONS` | Yes | — | — | Yes | — | — | — | — | Yes |
 | Guests · Invites | `app/actions/invites.ts`: `MANAGE_INVITATIONS` | Yes | — | — | — | Yes | — | — | — | Yes |
 | Event page · Details (title, dates, venue, capacity, privacy, discovery, registration window, cover, logo) | `updateEvent`, `uploadEventCoverImage`: admin | Yes | — | — | — | — | — | — | — | — |
 | Event page · Page & programme: content editor | `app/actions/event-website.ts`: `EDIT_DETAILS` | Yes | — | Yes | — | — | — | — | — | Yes |
+| Event page · Page & programme: **Share kits** settings and each speaker's or sponsor's **Share kit** ([Features](FEATURES.md#share-kits)) | `updateShareKitSettingsForUser` in `lib/core/shareKits.ts`, audited: `EDIT_DETAILS`; the kit images themselves are public for published speakers and sponsors | Yes | — | Yes | — | — | — | — | — | Yes |
+| Event page · Sponsors: deliverables checklist, contacts, portal invitations and links, profile change approval, deliverable review, Email share kit, staff pass limit and removing staff passes, lead capture and booth codes, the sponsor report and showing it in the portal ([Sponsor portal](SPONSOR_PORTAL.md))⁷ | `lib/core/sponsorPortal.ts`, `lib/core/sponsorStaff.ts`, `lib/core/sponsorLeads.ts` and `lib/core/sponsorReport.ts` via `eventWebsiteContextForUser`, audited: `events.manage` (owners, admins, custom roles) or `MANAGE_SPONSORS` | Yes | — | — | — | — | — | — | — | Yes |
+| Event page · Sponsors: download a sponsor's deliverable file⁷ | `GET /api/events/:eventId/sponsor-files/:submissionId` (`loadSponsorFileForUser`): `events.manage` (owners, admins, custom roles) or `MANAGE_SPONSORS`; one empty 404 otherwise | Yes | — | — | — | — | — | — | — | Yes |
+| Event page · Speakers: private addresses, portal invitations and links, settings, profile change approval, private questions and answers, slides visibility, speaker tickets, Email share kit ([Speaker portal](SPEAKER_PORTAL.md))⁹ | `lib/core/speakerPortal.ts` via `eventWebsiteContextForUser`, audited: `events.manage` (owners, admins, custom roles) or `MANAGE_SPEAKERS` | Yes | — | — | — | — | — | — | — | Yes |
+| Event page · Speakers: download a speaker's slides⁹ | `GET /api/events/:eventId/speaker-slides/:resourceId` (`loadSpeakerSlidesForUser`): `events.manage` or `MANAGE_SPEAKERS`; one empty 404 otherwise | Yes | — | — | — | — | — | — | — | Yes |
 | Event page · Page & programme: "Open schedule" | schedule page and actions: `PUBLISH_AND_SCHEDULE` | Yes | — | — | — | — | — | Yes | — | Yes |
 | Event page · Registration form | `app/actions/registration-form.ts`: `requireOrgRole(ADMIN)` | Yes | — | — | — | — | — | — | — | — |
 | Emails: compose, test, send, history | `lib/core/broadcasts.ts`: admin | Yes | — | — | — | — | — | — | — | — |
 | Emails: Attendance confirmation card (preview, ask guests, ask newly confirmed guests, remind people who haven't replied, release-on-decline switch)⁴ | `lib/core/attendanceCheck.ts`: admin (`canManageEvents`, exactly as broadcasts) | Yes | — | — | — | — | — | — | — | — |
 | Guests · People: **Share attendance link** in a confirmed, non-crew guest's menu (one-off events, before the start)⁴ | `issueAttendanceLinkForUser` in `lib/core/attendanceCheck.ts`: admin (`canManageEvents`, the same rule as sending) | Yes | — | — | — | — | — | — | — | — |
 | Check-in: desk, counts, ID cards | `lib/core/checkin.ts`: `CHECK_IN` | Yes | — | — | — | — | Yes | — | — | Yes |
+| Check-in desk: badge designer **Save for all desks** (the event's shared badge design; the PIN station only reads it) | `saveBadgeDesignForUser` in `lib/core/badgeDesigns.ts`: `CHECK_IN`, `badgeDesign` rate limit, version check, audited (`BADGE_DESIGN_SAVED`) | Yes | — | — | — | — | Yes | — | — | Yes |
+| Check-in desk: **Print badges in bulk** (`…/check-in/badges`: start a print run, print its batches, **Print again**) | `createBadgePrintRunForUser` and `loadBadgePrintBatchForUser` in `lib/core/badgePrints.ts`: `CHECK_IN`, `badgePrintRun`/`badgePrintBatch` rate limits, a run's batches only for the person who started it within 24 hours, audited (`BADGES_PRINTED`) | Yes | — | — | — | — | Yes | — | — | Yes |
 | Check-in desk (events in a group that take walk-ins): **Add walk-in**, confirm a waitlisted pass while there is room; fast scan's walk-in admission | `admitWalkIn` in `lib/core/walkInEntry.ts` via `lib/core/checkin.ts`: `CHECK_IN` (the PIN station only with the switches below) | Yes | — | — | — | — | Yes | — | — | Yes |
 | Check-in desk (events in a group that take walk-ins): **Add over capacity** when the event is full (audited) | `admitWalkIn` in `lib/core/walkInEntry.ts`, re-checked under the Event row lock: `CHECK_IN` to reach the desk **and** admin or `MANAGE_REGISTRATIONS`⁵ (the PIN station only with **…when full**) | Yes | — | — | —⁵ | — | —⁵ | — | — | Yes |
 | Check-in desk (events in a group): **Check in all** for one booking | `checkInBookingForUser` in `lib/core/checkin.ts`: `CHECK_IN`. The PIN door station's `checkInBooking` action needs the station proof and a scanned code instead (no account), and the offline desk queues one ordinary check-in per person | Yes | — | — | — | — | Yes | — | — | Yes |
 | Check-in desk: attendance confirmation badge on a looked-up guest (no note) | `lib/core/checkin.ts`: `CHECK_IN` | Yes | — | — | — | — | Yes | — | — | Yes |
 | Check-in: check-in lists card, list switcher, scan/search into a list, undo, list guest view | `lib/core/checkinLists.ts` (`checkInToListForUser`, `undoListCheckInForUser`, `lookupListAttendeesForUser`): `CHECK_IN` (`canCheckInToLists`) | Yes | — | — | — | — | Yes | — | — | Yes |
 | Check-in: Manage lists (create, rename, reorder, archive, restore, requires entry check-in) | `lib/core/checkinLists.ts` (`createCheckInListForUser`, `updateCheckInListForUser`, `reorderCheckInListsForUser`): `EDIT_DETAILS` (`canManageCheckInLists`) | Yes | — | Yes² | — | — | — | — | — | Yes |
+| Check-in settings: **Track attendance at sessions**; **Only after entry check-in** on a session's desk ([Session check-in](SESSION_CHECK_IN.md)) | `setSessionCheckInForUser` in `lib/core/sessionCheckIn.ts`, `updateCheckInListForUser`: `EDIT_DETAILS` (`canManageCheckInLists`), audited | Yes | — | Yes² | — | — | — | — | — | Yes |
+| Check-in desk: **Choose a session**, **Room mode** (scan into the session running in a room) | `checkInToListForUser`, `checkInToRoomForUser` in `lib/core/sessionCheckIn.ts`: `CHECK_IN` (`canCheckInToLists`) | Yes | — | — | — | — | Yes | — | — | Yes |
+| Check-in settings: **Door station can check in to sessions**; **At the door station** on one of the organiser's own lists | `setStationSessionCheckInForUser`, `setCheckInListStationForUser` in `lib/core/sessionCheckIn.ts`: admin (`events.manage`), audited | Yes | — | — | — | — | — | — | — | — |
 | Check-in desk: search and offline roster (every registration, with answers, ticket links and pass scan codes); mobile guest list and guest detail | `lookupAttendeesForCheckInForUser`, `downloadOfflineCheckInRosterForUser` in `lib/core/checkin.ts`; mobile `GET …/guests`, `…/guests/:rsvpId` (`lib/mobile/permissions.ts`): `CHECK_IN` | Yes | — | — | — | — | Yes | — | — | Yes |
 | Check-in settings: **Separate check-in for each day** and **New day starts at** ([Per-day check-in](DAILY_CHECK_IN.md)) | `setDailyCheckInForUser` in `lib/core/checkInDays.ts`, under the Event row lock, audited: `EDIT_DETAILS` | Yes | — | Yes | — | — | — | — | — | Yes |
 | Check-in: door station PIN on/reveal/rotate/off | `app/actions/checkin-station.ts`: admin + fresh sign-in | Yes | — | — | — | — | — | — | — | — |
-| Check-in settings: walk-in **Entry** mode and **Places held for walk-ins** (grouped events; others see them read-only) | `setEntryModeForUser` in `lib/core/walkInSettings.ts`: admin (a co-organiser's `EDIT_DETAILS` is not enough, because it changes who can register and how many places are free) | Yes | — | — | — | — | — | — | — | — |
+| Check-in desk (individual events outside a group that take walk-ins, [Features](FEATURES.md#on-the-spot-registration)): **Add walk-in** (name, optional email, Ask at the door answers; registered, confirmed and checked in), and the same through the mobile app | `addWalkInForUser` in `lib/core/standaloneWalkInsDesk.ts` → `addStandaloneWalkIn`: `CHECK_IN` (the PIN station only with **Door station can add walk-ins**) | Yes | — | — | — | — | Yes | — | — | Yes |
+| Check-in desk (individual events outside a group): **Add over capacity** when the event is full (audited) | `addStandaloneWalkIn`, re-checked under the Event row lock: `CHECK_IN` **and** admin or `MANAGE_REGISTRATIONS`⁵ (the PIN station only with **…when full**) | Yes | — | — | —⁵ | — | —⁵ | — | — | Yes |
+| Check-in settings: **Door registration QR** (create, replace, turn off, opening time) | `createDoorLinkForUser`, `setDoorWindowForUser`, `turnOffDoorLinkForUser` in `lib/core/walkInSettings.ts`: admin (`events.manage`) | Yes | — | — | — | — | — | — | — | — |
+| Check-in settings: walk-in **Entry** mode and **Places held for walk-ins** (grouped events and individual events outside a group; never team events; others see them read-only) | `setEntryModeForUser` in `lib/core/walkInSettings.ts`: admin (a co-organiser's `EDIT_DETAILS` is not enough, because it changes who can register and how many places are free) | Yes | — | — | — | — | — | — | — | — |
 | Check-in settings: **Door station can add walk-ins** (and **…when full**) | `setStationWalkInsForUser` in `lib/core/walkInSettings.ts`: admin | Yes | — | — | — | — | — | — | — | — |
 | Check-in: Export attendance | attendee CSV route | Yes | — | — | —¹ | — | — | — | — | Yes |
 | Feedback: form, settings, certificate builder | `app/actions/feedback-form.ts`, `app/actions/certificate.ts`: admin | Yes | — | — | — | — | — | — | — | — |
@@ -110,6 +137,7 @@ Grants and invites follow changes to the people behind them:
 | Feedback: response summary (response rate, responses per day, rating and choice counts, latest written answers) | page render; `canViewFeedbackResponses`: admin; answers only, never joined to registrations (`lib/eventDashboard/feedback.ts`) | Yes | — | — | — | — | — | — | — | — |
 | Analytics: numbers (key numbers, funnel, sign-ups, sign-up heatmap, lead time and pace estimate, at the door, check-in list progress, attendance replies and reply times, teams, choice-answer counts) | page render; `canViewAnalytics`; counts only, never names, tokens or typed answers (`lib/eventDashboard/analytics.ts`, `lib/eventDashboard/timing.ts`) | Yes | — | — | Yes | — | — | — | — | Yes |
 | Analytics: compared with your other events (titles and counts of the organisation's other events) | page render; `permissions.isAdmin` (owner/admin), every query scoped by the organisation id (`lib/eventDashboard/benchmarks.ts`); a collaborator's grant covers this event only, so they don't see it | Yes | — | — | — | — | — | — | — | — |
+| Analytics: Session attendance (check-ins per session, stars, starred and came) | page render; `canViewAnalytics`; counts only (`lib/eventDashboard/sessionAttendance.ts`) | Yes | — | — | Yes | — | — | — | — | Yes |
 | Analytics: How the door ran (check-ins and undos, busiest minute, best five minutes, desk / app / station / offline, number of staff, each day, check-in lists) | page render; `canViewAnalytics`; counted in PostgreSQL, no guest data (`lib/eventDashboard/doorOps.ts`) | Yes | — | — | Yes | — | — | — | — | Yes |
 | Analytics: Who checked people in (check-ins and undos per team member, by name, never email) | page render; organisation owner/admin only (`permissions.isAdmin`, names loaded only then); others with Analytics see the number of people | Yes | — | — | — | — | — | — | — | — |
 | Analytics: Live now (`GET /api/events/:eventId/analytics/live`, polled every 15 seconds while visible) | route: session, organisation from the event row, `eventCapabilities(...).canViewAnalytics` (owner/admin or the exact `MANAGE_REGISTRATIONS` grant on the event), `analyticsLive` limit (60 a minute per user), counts only, `private, no-store`; the same empty 404 for every refusal | Yes | — | — | Yes | — | — | — | — | Yes |
@@ -123,9 +151,18 @@ Grants and invites follow changes to the people behind them:
 | Settings: embed snippets | none (public URLs); admin-only by product rule | Yes | — | — | — | — | — | — | — | — |
 | Settings: delete event | `deleteEvent`: admin | Yes | — | — | — | — | — | — | — | — |
 | Schedule page (`…/schedule`) | page and `saveSession`/track/delay actions: `PUBLISH_AND_SCHEDULE` | Yes | 404 | 404 | 404 | 404 | 404 | Yes | 404 | Yes |
+| Schedule page: "Now and next" notice | `setNowScreenNotice` (`lib/core/nowScreen.ts`): `PUBLISH_AND_SCHEDULE` | Yes | 404 | 404 | 404 | 404 | 404 | Yes | 404 | Yes |
+| Schedule page: "Now and next" display link (create, replace, turn off) | `createDisplayLink`/`revokeDisplayLink` (`lib/core/nowScreen.ts`): admin only, never a grant | Yes | 404 | 404 | 404 | 404 | 404 | — | 404 | — |
 | Check-in page (`…/check-in`) | page and check-in actions: `CHECK_IN` | Yes | 404 | 404 | 404 | 404 | Yes | 404 | 404 | Yes |
+| Print badges page (`…/check-in/badges`) | check-in layout guard and page: `CHECK_IN` | Yes | 404 | 404 | 404 | 404 | Yes | 404 | 404 | Yes |
 | Judging tab: shown | page render; `canJudge` or `canManageJudging`, and the event uses judging (`eventUsesJudging`) | Yes | — | — | — | — | — | — | Yes | Yes |
 | Judging: workspace (submissions to judge, scores, private review, Score next project) | `lib/judgingAccess.ts` `resolveJudgeContext`, `lib/core/judging.ts` (`nextSubmissionForJudge` uses the list's visibility query): admin or `JUDGE`; conflict-of-interest entries hidden | Yes | — | — | — | — | — | — | Yes | Yes |
+| Call for speakers (`/speaker-call`: start, settings, formats, questions, open and close, counts) | `speakerCallOrganiser` (`lib/core/speakerCalls.ts`) and the page guard: `events.manage` | Yes | — | — | — | — | — | — | — | — |
+| Proposal review (`/proposals`, `/proposals/:proposalId`): list, filters, proposal, own review (save, change, remove)⁸ | `resolveProposalReviewer` (`lib/core/proposalReviews.ts`), the layout guard and `app/actions/proposal-reviews.ts`: `events.manage` or `REVIEW_PROPOSALS`; one 404 otherwise; no one reviews a proposal they are a speaker on | Yes | 404 | 404 | 404 | 404 | 404 | 404 | 404 | Yes |
+| Proposal review: every review with comments, averages, withdrawn proposals | `loadProposalForReview`/`listProposalsForReview` with `organiser`: `events.manage` | Yes | — | — | — | — | — | — | — | — |
+| Proposal review: **Download CSV** (current filters) | `GET /api/exports/events/:id/proposals`: `events.manage` and `exports.attendees`; one empty 404 otherwise | Yes | — | — | — | — | — | — | — | — |
+| Proposal decisions: set a decision, **Send decisions** ([Call for speakers](SPEAKER_CALL.md#decisions)) | `setProposalDecision`/`sendProposalDecisions` (`lib/core/proposalDecisions.ts`): `events.manage`; never on a proposal the organiser is a speaker on; reviewers never see an unsent decision | Yes | — | — | — | — | — | — | — | — |
+| Schedule editor: the **Unscheduled** tray and **Place in schedule** | `loadUnscheduledProposals`/`scheduleProposal`: `events.manage` (which covers `PUBLISH_AND_SCHEDULE`); a co-organiser with only the schedule grant sees the schedule without the tray | Yes | — | — | — | — | — | — | — | — |
 | Judging: settings, window, rubric, assignments, judging status, Hackathon emails switches | `resolveJudgingOrganiser`: admin (`canManageJudging`) | Yes | — | — | — | — | — | — | — | — |
 | Judging: disqualify, reinstate, awards, Adjust for harsh/generous judges, publish and unpublish results | `resolveJudgingOrganiser`: admin | Yes | — | — | — | — | — | — | — | — |
 | Judging: Send results email now (`sendResultsAnnouncement`) | `resolveJudgingOrganiser`: admin (same as publishing results); broadcast rate-limit bucket | Yes | — | — | — | — | — | — | — | — |
@@ -171,6 +208,34 @@ override button. `admitWalkIn` re-reads the role and the grant under the
 Event row lock, so an override sent anyway is answered **Full** and nothing
 is created; an allowed override writes `EVENT_WALK_IN_CAPACITY_OVERRIDE` to
 the audit log. The PIN door station keeps its own **…when full** switch.
+
+⁶ `MANAGE_VOLUNTEERS` is the only grant that reaches the Guests · Shifts
+rows (with organisation owners and admins); no other grant, and no member
+role, does. A co-organiser whose only grant is `MANAGE_VOLUNTEERS` sees the
+Guests tab open on Shifts, and "You do not have permission" on People, Crew
+and Invites. Shift emails go to the crew only (never guests) and only by
+hand, which is why this grant may send them while emailing guests stays
+owner/admin only (footnote 4). The desk's Crew shifts mode follows
+`CHECK_IN`, the desk's own rule, so door staff can check crew in to shifts
+without managing them.
+
+⁷ `MANAGE_SPONSORS` has no column above: a co-organiser whose only grant
+is `MANAGE_SPONSORS` opens the dashboard, sees the Event page tab with
+**Sponsors** and "no permission" notes on the other sub-tabs, and nothing
+else; **Edit details** alone does not reach the sponsor portal. The
+sponsor's own portal (`/sponsor/:token`) needs no account: the emailed link
+is the only credential (see [Security](SECURITY.md#tokens-and-sensitive-links)).
+A custom role reaches the portal through `events.manage`, which stands in for
+`MANAGE_SPONSORS` like every other grant; `guests.manage` does not.
+
+⁸ `REVIEW_PROPOSALS` has no column above: it reaches only the proposal
+review rows. A non-member whose grants are only `REVIEW_PROPOSALS` (or it
+and `JUDGE`) opens the event dashboard to **Proposals to review** and nothing
+else; a member or a co-organiser with other grants sees the same card above
+the tabs. Reviewers never see a proposal they sent, that was sent to their
+account email, or that names that email as a co-speaker (the address counts
+whether or not it is verified, because the rule only ever hides). Owners and
+admins see such a proposal with a note but can't review it either.
 
 A saved view only selects filters inside a list. It is never an access
 grant: the list's own check runs first, a shared view is listed only to
@@ -222,6 +287,140 @@ scoped, so data the person may not see is never loaded.
 | Stats: sign-ups, check-ins, turnout, feedback counts, and the "N people signed up" greeting sentence | the same rules, counted only over the events the person may see; "—" when there are none | Yes | — | Yes | Check-ins only | — |
 | Needs you (pending approvals, drafts), management and check-in links | organisation owner/admin | Yes | — | — | — | — |
 
+## Organisation permission catalogue
+
+Organisation-level rules are named once, in `lib/permissionCatalogue.ts`:
+each permission has a stable id, a label and a description, and each
+built-in role is a set of permissions (`BUILT_IN_ROLE_PERMISSIONS`). Checks
+ask `hasOrgPermission(membership, permission)` (or `requireOrgPermission` /
+`guardOrgPermission` for pages) with a membership read by `getMembership`,
+which includes its custom role; the helpers in `lib/permissions.ts`
+(`canManageEvents`, `canCreateEvents`, `canPublishEvents`,
+`canManageWebhooks`, `canManageEmailTemplates`, `canManageMembers`,
+`canManageApiAccess`, `canDeleteOrg`) are one-line wrappers around it. There
+is no role-rank helper: a check names the permission it needs. The
+membership is read from the database for each request, so a role or custom
+role change applies at once. Collaborator grants (`EventPermission`, above)
+are a separate per-event model; a non-member holds no organisation
+permission.
+
+**Custom roles** says whether a [custom role](#custom-roles) may include the
+permission. Owner-only permissions are never grantable, and neither is
+managing co-organisers, because its holder could give themselves any grant,
+nor managing integrations, which copies guests' details outside Yuyu (owners
+and admins only, roadmap 7.2); so no custom role can reach more than an admin.
+**Checked by** names the server checks that enforce the permission.
+`tests/unit/permission-catalogue.test.ts` pins this table to the catalogue,
+and `tests/integration/permission-catalogue.db.test.ts` and
+`tests/integration/custom-roles.db.test.ts` check it against the real server
+checks for every built-in role and for custom roles.
+
+| Permission | Label | Owner | Admin | Member | Custom roles | Checked by |
+| --- | --- | --- | --- | --- | --- | --- |
+| `org.view` | See the organisation | Yes | Yes | Yes | Grantable | `requireOrgMembership` (`requireOrgPermission(org.view)`), `requireOrgDashboardAccess`, the Members layout; members open every event dashboard read-only (`loadEventDashboard`). Every custom role includes it |
+| `org.settings` | Edit organisation profile | Yes | Yes | — | Grantable | `updateOrganisation` (`app/actions/org.ts`), `uploadOrganisationLogo`, the profile form on Settings, `setOrganisationWalletPasses` (`lib/core/organisationWallet.ts`) and the wallet passes card; the Settings segment admits anyone holding one of `ORG_SETTINGS_PERMISSIONS` and each section checks its own |
+| `org.delete` | Delete the organisation | Yes | — | — | Never | `deleteOrganisation`: `canDeleteOrg` and a fresh sign-in |
+| `org.retention` | Set the retention policy | Yes | — | — | Never | `updateOrganisationRetentionAction` (`app/actions/retention.ts`): `canManageRetention`; admins see the policy read-only in Settings. Roadmap 2.3, see [Retention policies](RETENTION.md) |
+| `org.transferOwnership` | Hand over ownership | Yes | — | — | Never | Reserved: ownership can't be handed over in the app yet |
+| `events.create` | Create events | Yes | Yes | — | Grantable | `createEvent`, `createEventSeries`: `canCreateEvents`; `createEventGroupAction` (with `events.manage`); `cloneEvent` (with `events.manage`); `uploadEventCoverImage` (`events.create` or `events.manage`); the create buttons on the dashboard home and overview |
+| `events.manage` | Manage every event | Yes | Yes | — | Grantable | `canManageEvents` (`updateEvent`, `deleteEvent`, `updateEventSlug`, series edits, event groups, short links, passes); stands in for every co-organiser grant on every event (`ORG_PERMISSIONS_COVERING_GRANT` in `canAccessEvent`, `guardEventPermission`, `eventCapabilities`, the check-in and series pages, the live door analytics route and the mobile event context); `requireOrgPermission(events.manage)` in the registration form, feedback form, certificate and door station actions and the event group pages; `feedbackAccessForUser` (web and mobile); walk-in settings (`lib/core/walkInSettings.ts`); the door-station switches for sessions and lists (`lib/core/sessionCheckIn.ts`); judging (`resolveJudgingOrganiser`, `resolveJudgeContext`, judge eligibility via `membershipsHoldingWhere`) and judging saved views; an event's shorter retention period (`updateEventRetentionAction`, `app/actions/retention.ts`: `canManageEvents`) |
+| `events.publish` | Publish events | Yes | Yes | — | Grantable | `publishEvent`, a status change in `createEvent`/`updateEvent`/`createEventSeries`/`updateEventSeriesMeta`, the registration window core: `canPublishEvents`; `setEventGroupPublishedAction` (with `events.manage`); "Now and next" display links (`lib/core/nowScreen.ts`, the schedule page), never a grant |
+| `events.collaborators` | Manage co-organisers | Yes | Yes | — | Never | `app/actions/event-collaborators.ts`; co-organiser presets (`lib/core/organisationRoles.ts`) |
+| `guests.manage` | Manage guests on every event | Yes | Yes | — | Grantable | Stands in for `MANAGE_REGISTRATIONS`, `MANAGE_INVITATIONS` and `CHECK_IN` on every event and series (`canAccessEvent`, `canManageRegistrationsFor`, walk-in desk admission); the attendee scope of the dashboard home and overview (`buildAttendeeScope`) and the pending-approval counts (`lib/appShell.ts`, `lib/dashboardHome.ts`) |
+| `guests.email` | Email guests | Yes | Yes | — | Grantable | `lib/core/broadcasts.ts`, `lib/core/attendanceCheck.ts`, "Send push" (`lib/core/push.ts`, [Push notifications](PUSH_NOTIFICATIONS.md)); results emails (`publishJudgingResults` when the email switch is on, `sendResultsAnnouncement`) |
+| `followers.email` | Email followers | Yes | Yes | — | Grantable | `announceEventToFollowersForUser` and `canEmailFollowers` (`lib/core/followers.ts`): `hasOrgPermission`; the publish dialog and the Emails tab only offer it to holders. Follower counts are under `analytics.view` (organisation analytics) |
+| `exports.attendees` | Export guest data | Yes | Yes | — | Grantable | `/api/exports/events/:id/attendees` and `/teams` (`canExportEventGuests`: this permission or the real `MANAGE_REGISTRATIONS` grant on that event), `/feedback`, `/judging` |
+| `analytics.view` | View analytics | Yes | Yes | — | Grantable | Analytics layout and page `requireOrgPermission(analytics.view)`, `/api/exports/orgs/:orgSlug/analytics`, the report PDF routes, event comparisons (`canCompareEvents`) and `canDownloadReports` |
+| `members.invite` | Invite members | Yes | Yes | — | Grantable | `createOrgInvite`, `revokeOrgInvite`; emails and invite links on the Members page; the overview's "Invite people" shortcut |
+| `members.remove` | Remove members | Yes | Yes | — | Grantable | `removeMember` with the target rules in `lib/memberRemoval.ts` (mirrored on the Members page) |
+| `members.roles` | Change roles | Yes | — | — | Never | `updateMemberRole` (`setMemberRole`): `canManageMembers` and a fresh sign-in; Settings → Roles (`lib/core/organisationRoles.ts`, a fresh sign-in); a custom role on an invite link |
+| `webhooks.manage` | Manage webhooks | Yes | Yes | — | Grantable | `app/actions/webhooks.ts`: `canManageWebhooks`; webhook pages `requireOrgPermission(webhooks.manage)`, the list layout and `guardWebhookEndpoint` |
+| `api.manage` | Manage API access | Yes | — | — | Never | `app/actions/api-clients.ts`: `canManageApiAccess` and a fresh sign-in; API pages and layout `requireOrgPermission(api.manage)`; the API access card in Settings |
+| `mcp.manage` | Manage AI assistants (MCP) | Yes | — | — | Never | `lib/core/mcpSettings.ts` (`updateMcpSettings`, called by `app/actions/mcp-settings.ts`): a fresh sign-in to give assistants more access; the AI assistants page and layout `requireOrgPermission(mcp.manage)`; the AI assistants card in Settings; listing and disconnecting members' OAuth-connected assistants (`revokeOrganisationMcpConnection` in `lib/core/mcpConnections.ts`) ([MCP](MCP.md)). Connecting an assistant through OAuth needs no catalogue permission: any member may, and the assistant's scopes count only while the member's permissions allow the same data ([MCP](MCP.md#scopes-and-permissions)) |
+| `emailTemplates.manage` | Design emails | Yes | Yes | — | Grantable | `app/actions/email-templates.ts`: `canManageEmailTemplates`; email template pages and the list layout `requireOrgPermission(emailTemplates.manage)` |
+| `integrations.manage` | Manage integrations | Yes | Yes | — | Never | `lib/core/integrations.ts` (`requireIntegrationAdmin`: `hasOrgPermission(…, "integrations.manage")` on a membership loaded with its custom role, behind `app/actions/integrations.ts`); the Integrations layout and page `requireOrgPermission(integrations.manage)`; the Integrations card in Settings. Starting a sync or adding columns also needs a fresh sign-in ([Integrations](INTEGRATIONS.md)). Not grantable: it copies guests' details outside Yuyu, so roadmap 7.2 keeps it to owners and admins |
+
+Target rules stay next to the check and are not permissions: nobody removes
+or changes the owner, an admin removes anyone with the Member role, a custom
+role holding `members.remove` removes only plain members (no active custom
+role), invite links always create members, and custom roles are for the
+Member role only.
+
+## Custom roles
+
+An owner can define custom roles in **Settings → Roles**
+(`app/dashboard/[orgSlug]/settings/roles`, `lib/core/organisationRoles.ts`).
+A custom role (`OrganisationRole`) is a name, a description and a list of
+grantable catalogue permissions.
+
+- **Members only.** A custom role applies to a membership with the Member
+  role (`Membership.customRoleId`, a CHECK enforces the pairing). Its holder
+  has `org.view` plus the role's permissions. Owners and admins keep their
+  fixed sets; making someone an admin clears their custom role.
+- **No escalation.** `grantable: false` permissions (owner-only ones,
+  `events.collaborators` and `integrations.manage`) are refused when a role is saved and ignored if
+  they are ever stored, so a custom role never reaches more than an admin.
+  `orgPermissionsFor` also ignores unknown ids, an archived role, and a role
+  of another organisation.
+- **Who manages them.** Creating, editing, archiving and restoring roles, and
+  assigning them, need `members.roles` (the owner) and a sign-in within the
+  last 10 minutes. Editing shows who gains or loses what, and the save is
+  refused if the role changed since the editor opened (`expectedUpdatedAt`).
+  Assigning a role on the Members page shows the same diff for that person.
+- **Archiving** returns every holder to the plain Member role at once and
+  takes the role off unused invite links; restoring gives it back to nobody.
+  Active role names are unique per organisation, ignoring case.
+- **Invites.** The owner may pick a custom role for an invite link; the
+  newcomer joins with it if it is still active when they accept.
+  Anyone with `members.invite` can create plain Member links.
+- **Applies at once.** Permissions are read per request on the web and in
+  the mobile API (`eventPermissionsFor` takes the same permission set), so a
+  change reaches the next request. Losing `members.invite` or
+  `events.collaborators` (a role edit, archive or reassignment) deletes the
+  unused invites the person created that need it.
+- **Event grants.** `events.manage` stands in for every co-organiser grant
+  on every event, and `guests.manage` for `MANAGE_REGISTRATIONS`,
+  `MANAGE_INVITATIONS` and `CHECK_IN` (`ORG_PERMISSIONS_COVERING_GRANT`).
+  CSV downloads still need `exports.attendees` or the real grant.
+- **Audited.** `ORGANISATION_ROLE_CREATED`, `_UPDATED` (gained and lost
+  permission ids, holder count), `_ARCHIVED`, `_RESTORED`, and
+  `MEMBERSHIP_ROLE_CHANGED` (role, custom role id, gained and lost ids). No
+  names or emails in metadata.
+
+**Co-organiser presets** (`CollaboratorPreset`) are saved sets of event
+grants, managed by anyone with `events.collaborators` on the same page and
+offered as **Start from a preset** in the co-organiser invite form. Picking
+one only fills in the form: grants never link back to a preset, so editing
+or deleting it changes nobody's access (audited as
+`COLLABORATOR_PRESET_CREATED`, `_UPDATED`, `_DELETED`).
+
+## Direct organisation role checks
+
+Files that still test the organisation role directly (`isOrgAdmin`,
+`requireOrgRole`, `guardOrgRole`, `hasRoleAtLeast`, a literal
+`role === "OWNER"`/`"ADMIN"` comparison, or a `role: { in: ["OWNER", "ADMIN"] }`
+query) instead of asking `hasOrgPermission`. Since custom roles, every
+permission check goes through the catalogue, so every file left here is a
+display label or a target rule (**none**).
+`tests/unit/permission-catalogue.test.ts` scans `app/`, `components/` and
+`lib/` and fails when a file with a direct check is missing from this list,
+a listed file no longer has one, or a listed file enforces a permission.
+
+| File | Permission | What it checks |
+| --- | --- | --- |
+| `app/actions/account-organisations.ts` | none | Target rule: the only owner cannot leave |
+| `app/join/org/[token]/page.tsx` | none | Display: "as an Admin" wording |
+| `app/super-admin/orgs/[orgId]/page.tsx` | none | Display: role chip |
+| `app/super-admin/users/[userId]/page.tsx` | none | Display: role chip |
+| `components/account/organisations/data.ts` | none | Target rule: the only owner cannot leave |
+| `components/members/MemberRoleActions.tsx` | none | Display: the current choice in the role menu; the owner's row is never editable |
+| `components/members/memberSummary.ts` | none | Display: the "admins" filter |
+| `lib/accountLifecycleMail.ts` | none | Recipient rule: a crew removal notice goes only to someone who is still an owner or admin |
+| `lib/core/organisationRoles.ts` | none | Target rules: the owner's role never changes, custom roles are for members |
+| `lib/dashboardHome.ts` | none | Display: the role label on organisation cards |
+| `lib/help/access.ts` | none | Which help articles to show |
+| `lib/memberRemoval.ts` | none | Target rules: who may remove whom |
+
 ## Organisation-level screens
 
 Creating events, series and event groups, organisation settings, members and invitations,
@@ -256,20 +455,60 @@ co-organise on `/dashboard/:orgSlug`.
 `checkIn` and `schedule` match the web (`CHECK_IN`, `PUBLISH_AND_SCHEDULE`;
 reading the programme is open to every organiser of the event, while setting
 a live delay needs `schedule`);
-`sendEmails`, `manageFeedback` and `manageRegistrationWindow` are admin-only on
-both. `manageRegistrations` is still admin-only in the mobile contract, while
-the web guest list and the shared RSVP cores now also accept the
-`MANAGE_REGISTRATIONS` grant. The flag only hides controls: a mobile client
+`sendEmails` (`guests.email`), `manageFeedback` (`events.manage`) and
+`manageRegistrationWindow` (`events.publish`) follow the same organisation
+permissions as the web, custom roles included: `eventPermissionsFor` takes
+the caller's `orgPermissionsFor` set. `manageRegistrations` follows the
+organisation permissions that cover `MANAGE_REGISTRATIONS` (`events.manage`,
+`guests.manage`) but not the per-event grant, while the web guest list and
+the shared RSVP cores also accept the `MANAGE_REGISTRATIONS` grant. The flag only hides controls: a mobile client
 that calls a guest action for a collaborator with that grant gets the same
 result as the web. Aligning the flag is a mobile contract change and is left
 for a mobile release. Mobile collaborations list standalone-event grants only.
-`judge` mirrors `canJudge` (OWNER/ADMIN or `JUDGE`) on events with submissions
+`judge` mirrors `canJudge` (`events.manage` or `JUDGE`) on events with submissions
 switched on; the mobile judging routes resolve judges with the web's
 `resolveJudgeContext`, and a `JUDGE`-only collaborator reaches nothing else
-(organiser routes answer `NOT_FOUND`). The mobile Teams view and whole-team
+(organiser routes answer `NOT_FOUND`). `MANAGE_VOLUNTEERS` and
+`MANAGE_SPONSORS` are web-only like `JUDGE`: `GET /me` leaves them out of
+collaborations, and a grant made only of web-only permissions opens no
+organiser route (`hasMobileOrganiserPermission`).
+The mobile Teams view and whole-team
 actions use the web's `canManageRegistrationsFor` (so the
 `MANAGE_REGISTRATIONS` grant works there, unlike the `manageRegistrations`
 flag).
+Check-in lists and room mode in the mobile API (contract 1.9.0) need
+`checkIn`, like the web list desk: the routes answer `FORBIDDEN` without it
+and the shared cores in `lib/core/checkinLists.ts` and
+`lib/core/sessionCheckIn.ts` re-check the event's `CHECK_IN` access
+(organisation `events.manage`/`guests.manage` or the grant). Setting lists
+up (`EDIT_DETAILS`) and the door-station switches (`events.manage`) stay
+web-only.
+
+## Machine API clients
+
+A machine API client is not a member and holds no role or event grant. The
+core mutations (`lib/core/actor.ts`) authorise an API-client actor by its
+credential's organisation plus one explicit scope, never through the
+catalogue above ([API](API.md#writes),
+[Decisions](DECISIONS.md), 2026-12-25):
+
+| Core mutation | User actor (unchanged) | API-client actor |
+| --- | --- | --- |
+| Organiser-side registration (`addManualRsvpForActor`) | `events.manage` (owners, admins, custom roles) or `MANAGE_REGISTRATIONS` on the event | `registrations:write` |
+| Cancel on the guest's behalf, approve, reject, promote | `events.manage` or `MANAGE_REGISTRATIONS` on the event or series | `registrations:manage` |
+| Check in by registration id, undo | `events.manage` or `CHECK_IN` on the event | `checkins:write` |
+| Create an event | `events.create` (plus `events.publish` for any status but draft) | `events:write`, drafts only |
+| Edit an event | `events.manage` (plus `events.publish` to change its status) | `events:write`, drafts only |
+| Publish an event | `events.publish` | `events:publish` |
+| Save an email template draft (`saveEmailTemplateDraftForActor`, MCP `save_email_template_draft`) | `emailTemplates.manage` | `email_templates:write`; the draft is used only after a member with `emailTemplates.manage` saves it in the editor |
+
+Only the organisation owner grants these scopes (`api.manage`, Settings →
+API access), each one separately; the write routes
+([API](API.md#writes)) and the MCP tools that change data
+([MCP](MCP.md#tools-part-b-changes-data)) check the scope before calling the
+core, which checks it again. Reviewing, saving and discarding an assistant's
+email template draft in the editor need `emailTemplates.manage`, like every
+email template action.
 
 ## Help centre
 
@@ -289,7 +528,20 @@ out of navigation, and is left out of the search index.
   co-organiser edits page content but not the title or dates. Splitting the
   form would let the grant cover the descriptive fields.
 - The registration form questions are owner/admin only; no grant covers them.
-- Custom check-in lists are web-only for now: the mobile API, offline check-in,
-  the venue station and series occurrences do not reach them. The cores in
-  `lib/core/checkinLists.ts` already take a `source` (`mobile-scan`,
-  `mobile-manual`) so the mobile API can reuse them unchanged.
+- Custom check-in lists are checked into on the web desk, at the PIN door
+  station and in the mobile API (contract 1.9.0), but setting them up is
+  web-only, and offline check-in and series occurrences do not reach them.
+  The PIN door station reaches only the lists an organisation admin allows
+  ([Session check-in](SESSION_CHECK_IN.md#door-station)), so a
+  co-organiser's `EDIT_DETAILS` grant can set up lists but never open them
+  to anyone holding the station PIN.
+
+⁹ `MANAGE_SPEAKERS` has no column above: a co-organiser whose only grant
+is `MANAGE_SPEAKERS` opens the dashboard, sees the Event page tab with
+**Speakers** and "no permission" notes on the other sub-tabs, and nothing
+else. The speaker's own portal (`/speaker/:token`, or Account → Speaking
+for a verified matching address while the link is on) needs no grant: the
+emailed link is the credential. A custom role reaches Event page · Speakers
+through `events.manage`; `guests.manage` does not. Deleting a speaker in
+Page & programme (`EDIT_DETAILS`) is refused while they hold a speaker
+ticket.

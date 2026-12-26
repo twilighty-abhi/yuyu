@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ChevronRight, Layers } from "lucide-react";
 import type { Metadata } from "next";
-import { requireOrgRole } from "@/lib/permissions";
+import { requireOrgPermission } from "@/lib/permissions";
 import { listEventGroups } from "@/lib/core/eventGroups";
 import { formatDayShort } from "@/lib/format/datetime";
 import { Chip, EmptyState, PageHeader } from "@/components/ui/display";
@@ -14,7 +14,7 @@ type Props = { params: Promise<{ orgSlug: string }> };
 /** Event groups (docs/EVENT_GROUPS.md): organisation owners and admins only, like creating events. */
 export default async function EventGroupsPage({ params }: Props) {
   const { orgSlug } = await params;
-  const { organisation } = await requireOrgRole(orgSlug, "ADMIN");
+  const { organisation } = await requireOrgPermission(orgSlug, "events.manage");
   const groups = await listEventGroups(organisation.id);
   const now = new Date();
   const base = `/dashboard/${organisation.slug}/groups`;

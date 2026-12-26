@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   sendMail: vi.fn(),
   closeTransport: vi.fn(),
   reportOpsAlert: vi.fn(),
+  bounceEnvelope: vi.fn(),
+  clearRefusal: vi.fn(),
 }));
 
 vi.mock("@/lib/permissions", () => ({ requireSuperAdminMfa: mocks.requireSuperAdminMfa }));
@@ -35,6 +37,8 @@ vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidate }));
 vi.mock("@/lib/email/transporter", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/email/transporter")>()),
   getEmailTransport: mocks.getTransport,
+  bounceTestEnvelope: mocks.bounceEnvelope,
+  clearVerpSenderRefusal: mocks.clearRefusal,
 }));
 vi.mock("@/lib/opsAlerts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/opsAlerts")>()),
@@ -57,6 +61,7 @@ beforeEach(() => {
   mocks.sendMail.mockResolvedValue({ accepted: ["operator@example.test"], rejected: [] });
   mocks.getTransport.mockResolvedValue({ from: "Yuyu <noreply@example.test>", source: "database", transporter: { sendMail: mocks.sendMail, close: mocks.closeTransport } });
   mocks.rateLimit.mockResolvedValue(false);
+  mocks.bounceEnvelope.mockResolvedValue(null);
   mocks.findSetting.mockResolvedValue(null);
   mocks.encrypt.mockImplementation((value: string) => `encrypted:${value}`);
   mocks.deliver.mockResolvedValue({ sent: 1, failed: 0 });
@@ -280,12 +285,32 @@ describe("super-admin test email", () => {
   });
 
   it("sends to the super-admin's own address and audits without it", async () => {
-    await expect(sendInstanceTestEmail()).resolves.toEqual({ ok: true });
+    await expect(sendInstanceTestEmail()).resolves.toEqual({ ok: true, data: { bounceEnvelope: false } });
     expect(mocks.sendMail).toHaveBeenCalledWith(expect.objectContaining({ to: "operator@example.test", from: "Yuyu <noreply@example.test>" }));
     expect(mocks.closeTransport).toHaveBeenCalled();
-    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "INSTANCE_TEST_EMAIL_SENT", metadata: { delivered: true, source: "database", error: null } }));
+    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "INSTANCE_TEST_EMAIL_SENT", metadata: { delivered: true, source: "database", error: null, bounceEnvelope: false } }));
+    expect(mocks.sendMail.mock.calls[0]![0]).not.toHaveProperty("envelope");
     expect(JSON.stringify(mocks.audit.mock.calls)).not.toContain("@");
     expect(mocks.reportOpsAlert).not.toHaveBeenCalled();
+  });
+
+  it("uses the bounce mailbox's VERP envelope sender while it is on, so a refusal shows up at once", async () => {
+    const bounceAddress = { local: "bounces", domain: "mail.example.test" };
+    const envelope = { from: "bounces+test0123456789abcdef0123.abcdefghijklm@mail.example.test", to: ["operator@example.test"] };
+    mocks.bounceEnvelope.mockResolvedValue({ envelope, bounceAddress });
+    await expect(sendInstanceTestEmail()).resolves.toEqual({ ok: true, data: { bounceEnvelope: true } });
+    expect(mocks.bounceEnvelope).toHaveBeenCalledWith("operator@example.test");
+    expect(mocks.sendMail).toHaveBeenCalledWith(expect.objectContaining({ envelope, from: "Yuyu <noreply@example.test>" }));
+    expect(mocks.clearRefusal).toHaveBeenCalledWith(bounceAddress);
+    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ delivered: true, bounceEnvelope: true }) }));
+
+    vi.clearAllMocks();
+    mocks.bounceEnvelope.mockResolvedValue({ envelope, bounceAddress });
+    mocks.sendMail.mockRejectedValue(Object.assign(new Error("Mail command failed: 553 5.7.1 Sender address rejected: not owned by user"), { code: "EENVELOPE", command: "MAIL FROM", responseCode: 553 }));
+    const result = await sendInstanceTestEmail();
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining("refused the bounce mailbox's envelope sender") });
+    expect(JSON.stringify(result)).not.toContain("@");
+    expect(mocks.clearRefusal).not.toHaveBeenCalled();
   });
 
   it("returns a UI-safe error and alerts on SMTP failure", async () => {

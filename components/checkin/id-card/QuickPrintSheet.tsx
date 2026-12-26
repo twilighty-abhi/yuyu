@@ -7,6 +7,8 @@ import { Callout } from "@/components/ui/display";
 import { BadgeCanvas } from "./BadgeCanvas";
 import { printCard } from "./printCards";
 import { safeLogoUrl, type IdCardAttendee, useIdCardSettings } from "./shared";
+import { useSharedDesignSave } from "./SharedDesignControls";
+import type { SharedBadgeDesign } from "@/lib/badgeDesign";
 
 /**
  * The desk's everyday screen after a check-in: this person's real badge and
@@ -15,21 +17,29 @@ import { safeLogoUrl, type IdCardAttendee, useIdCardSettings } from "./shared";
 export function QuickPrintSheet({
   eventId,
   eventTitle,
+  organisationSlug,
   organisationName,
   organisationLogoUrl,
+  sharedDesign,
+  canSaveSharedDesign,
   attendee,
   onEditDesign,
   onClose,
 }: {
   eventId: string;
   eventTitle: string;
+  organisationSlug: string;
   organisationName: string;
+  sharedDesign: SharedBadgeDesign | null;
+  canSaveSharedDesign: boolean;
   organisationLogoUrl: string | null;
   attendee: IdCardAttendee;
   onEditDesign: () => void;
   onClose: () => void;
 }) {
-  const { settings } = useIdCardSettings(eventId, eventTitle, organisationName);
+  const store = useIdCardSettings({ eventId, eventTitle, organisationName, sharedDesign, canSaveSharedDesign });
+  const { settings } = store;
+  const sharing = useSharedDesignSave(store, { organisationSlug, eventId });
   const [state, setState] = useState<"idle" | "printing" | "sent" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
   const printButton = useRef<HTMLButtonElement>(null);
@@ -72,6 +82,21 @@ export function QuickPrintSheet({
               {settings.widthMm} × {settings.heightMm} mm · print at 100% (actual size)
             </p>
           </div>
+          {store.status === "changed" ? (
+            <p className="text-caption text-ink-muted">This desk prints its own design changes, not the event&apos;s shared design.</p>
+          ) : null}
+          {store.offerSave ? (
+            <p className="flex flex-wrap items-center gap-x-2 text-caption text-ink-muted">
+              This badge design is only on this device.
+              <Button size="sm" variant="quiet" disabled={sharing.saving} onClick={() => void sharing.save()}>Save for all desks</Button>
+            </p>
+          ) : null}
+          {sharing.conflict ? (
+            <Callout tone="warning" role="alert" action={<Button size="sm" variant="secondary" onClick={sharing.takeTheirs}>Use it</Button>}>
+              Someone else saved a shared badge design for this event first.
+            </Callout>
+          ) : null}
+          {sharing.message ? <Callout tone={sharing.message.tone} role={sharing.message.tone === "danger" ? "alert" : "status"}>{sharing.message.text}</Callout> : null}
           {error ? <Callout tone="danger" role="alert">{error}</Callout> : null}
           {state === "sent" ? <Callout tone="success" role="status">Sent to the print window. Print again if it didn&apos;t come out.</Callout> : null}
           <div className="flex flex-col gap-2">

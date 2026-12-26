@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   broadcast: vi.fn(),
   broadcastFind: vi.fn(),
   eventFind: vi.fn(),
+  eventFindFirst: vi.fn(),
   queryRaw: vi.fn(),
   broadcastTally: vi.fn(),
 }));
@@ -25,7 +26,7 @@ vi.mock("@/lib/db", () => {
     updateMany: mocks.updateMany,
     findMany: mocks.findMany,
     deleteMany: mocks.deleteMany,
-  }, rSVP: { findUnique: mocks.rsvpFind, findFirst: mocks.rsvpFindFirst }, eventBroadcast: { findUnique: mocks.broadcastFind, updateMany: mocks.broadcastTally }, event: { findUnique: mocks.eventFind }, $queryRaw: mocks.queryRaw,
+  }, rSVP: { findUnique: mocks.rsvpFind, findFirst: mocks.rsvpFindFirst }, eventBroadcast: { findUnique: mocks.broadcastFind, updateMany: mocks.broadcastTally }, event: { findUnique: mocks.eventFind, findFirst: mocks.eventFindFirst }, $queryRaw: mocks.queryRaw,
   // A broadcast recipient's message is finished in a transaction with its delivery count.
   $transaction: (fn: (tx: unknown) => Promise<unknown>) => fn(prisma) };
   return { prisma };
@@ -37,10 +38,12 @@ vi.mock("@/lib/email", () => ({
   sendCollaboratorInvitation: mocks.collaborator,
   sendEventBroadcast: mocks.broadcast,
 }));
+// Non-essential kinds ask for the recipient's email preferences at delivery (docs/EMAIL_PREFERENCES.md).
+vi.mock("@/lib/email/preferences", () => ({ deliveryPreference: async () => ({ optedOut: false, unsubscribe: null }) }));
 vi.mock("@/lib/email/passwordReset", () => ({ sendPasswordResetEmail: mocks.passwordReset }));
 vi.mock("@/lib/email/emailVerification", () => ({ sendEmailVerificationEmail: mocks.verification }));
 
-import { deliverOutboxBatch } from "@/lib/outbox";
+import { deliverOutboxBatch, deliverOutboxBatchWithCount } from "@/lib/outbox";
 
 // Expected links below use this base URL; pin it so a release environment's
 // NEXT_PUBLIC_BASE_URL cannot change them.
@@ -100,6 +103,33 @@ describe("outbox delivery", () => {
     expect(mocks.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: OutboxStatus.SENT }) }));
   });
 
+  it("gives the confirmation invite the stable calendar UID of the event or series date", async () => {
+    const event = { id: "evt_1", startDateTime: new Date("2030-01-01T10:00:00Z"), endDateTime: new Date("2030-01-01T11:00:00Z"), timezone: "UTC", location: "Hall", calendarSequence: 2 };
+    mocks.rsvpFind.mockResolvedValue({ status: RsvpStatus.CONFIRMED, guestEmail: "attendee@example.test", event });
+    const confirmation = () => message({
+      kind: "rsvp-confirmation",
+      payload: { to: "attendee@example.test", eventTitle: "Event", status: RsvpStatus.CONFIRMED, checkInToken: "ticket-secret" },
+    });
+    mocks.findMany.mockResolvedValue([confirmation()]);
+    await deliverOutboxBatch();
+    expect(mocks.rsvp).toHaveBeenCalledWith(expect.objectContaining({
+      calendarEvent: { startDateTime: event.startDateTime, endDateTime: event.endDateTime, timezone: "UTC", location: "Hall", uid: "yuyu-event-evt_1", sequence: 2 },
+    }));
+
+    mocks.rsvp.mockClear();
+    mocks.rsvpFind.mockResolvedValue({
+      status: RsvpStatus.CONFIRMED,
+      guestEmail: "attendee@example.test",
+      event: null,
+      eventInstance: { id: "inst_1", startDateTime: event.startDateTime, endDateTime: event.endDateTime, series: { timezone: "UTC" } },
+    });
+    mocks.findMany.mockResolvedValue([confirmation()]);
+    await deliverOutboxBatch();
+    expect(mocks.rsvp).toHaveBeenCalledWith(expect.objectContaining({
+      calendarEvent: { startDateTime: event.startDateTime, endDateTime: event.endDateTime, timezone: "UTC", uid: "yuyu-instance-inst_1" },
+    }));
+  });
+
   it("words the confirmation from the RSVP's current crew flag", async () => {
     mocks.rsvpFind.mockResolvedValue({ status: RsvpStatus.CONFIRMED, isCrew: true, guestName: "Asha", guestEmail: null, crewMember: { email: "crew@example.test" } });
     mocks.findMany.mockResolvedValue([message({
@@ -132,6 +162,25 @@ describe("outbox delivery", () => {
     expect(mocks.deleteMany).toHaveBeenCalledWith({ where: expect.objectContaining({ id: "msg_1", status: OutboxStatus.PROCESSING }) });
   });
 
+  it("drops a message to an anonymised placeholder address before it uses the send allowance", async () => {
+    // Anonymising keeps the registration with a placeholder address (docs/PERSONAL_DATA.md).
+    const placeholder = "removed+rsvp_1@anonymised.invalid";
+    mocks.rsvpFind.mockResolvedValue({ status: RsvpStatus.CONFIRMED, guestEmail: placeholder });
+    mocks.findMany.mockResolvedValue([
+      message({ kind: "rsvp-confirmation", payload: { to: placeholder, eventTitle: "Event", status: RsvpStatus.CONFIRMED, checkInToken: "ticket-secret" } }),
+      message({ id: "msg_2", kind: "group-booking", payload: { to: "Removed+booking_1@Anonymised.Invalid", bookingId: "booking_1", manageToken: "manage-secret", reason: "booked" } }),
+    ]);
+    const reserve = vi.fn().mockResolvedValue(true);
+
+    await expect(deliverOutboxBatchWithCount(20, { reserve })).resolves.toMatchObject({ sent: 0, failed: 0, stopped: null });
+    expect(reserve).not.toHaveBeenCalled();
+    expect(mocks.rsvp).not.toHaveBeenCalled();
+    expect(mocks.rsvpFind).not.toHaveBeenCalled();
+    for (const id of ["msg_1", "msg_2"]) {
+      expect(mocks.deleteMany).toHaveBeenCalledWith({ where: { id, status: OutboxStatus.PROCESSING, lockedAt: expect.any(Date) } });
+    }
+  });
+
   it("drops a stale RSVP confirmation instead of sending an out-of-date status", async () => {
     mocks.rsvpFind.mockResolvedValue({ status: RsvpStatus.CONFIRMED });
     mocks.findMany.mockResolvedValue([message({
@@ -146,6 +195,7 @@ describe("outbox delivery", () => {
 
   it("stores only bounded failure metadata and releases the claim for a retry", async () => {
     mocks.eventInvite.mockRejectedValue(Object.assign(new Error("private@example.test token-secret"), { code: "ETIMEDOUT" }));
+    mocks.eventFindFirst.mockResolvedValue({ id: "evt_1", slug: "event", organisationId: "org_1", organisation: { slug: "org" } });
     mocks.findMany.mockResolvedValue([message({
       payload: { to: "person@example.test", eventTitle: "Event", organisationName: "Org", orgSlug: "org", eventSlug: "event", expiresAt: "2035-01-01T00:00:00.000Z" },
     })]);
@@ -299,6 +349,17 @@ describe("event broadcast delivery", () => {
     await expect(deliverOutboxBatch()).resolves.toEqual({ sent: 0, failed: 0 });
     expect(mocks.broadcast).not.toHaveBeenCalled();
     expect(mocks.deleteMany).toHaveBeenCalledWith({ where: expect.objectContaining({ id: "msg_1", status: OutboxStatus.PROCESSING }) });
+  });
+
+  it("counts a recipient anonymised after queuing as skipped and sends nothing", async () => {
+    const placeholder = "removed+rsvp_1@anonymised.invalid";
+    mocks.rsvpFind.mockResolvedValue({ eventId: "event_1", status: RsvpStatus.CONFIRMED, checkedInAt: null, checkInToken: "ticket-secret", guestName: "Deleted person", guestEmail: placeholder, user: null });
+    mocks.findMany.mockResolvedValue([message({ kind: "event-broadcast", payload: { to: placeholder, broadcastId: "broadcast_1", rsvpId: "rsvp_1" } })]);
+
+    await expect(deliverOutboxBatch()).resolves.toEqual({ sent: 0, failed: 0 });
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+    expect(mocks.deleteMany).toHaveBeenCalledWith({ where: expect.objectContaining({ id: "msg_1", status: OutboxStatus.PROCESSING }) });
+    expect(mocks.broadcastTally).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: "broadcast_1" }) }));
   });
 
   it("drops a recipient whose registration belongs to a different event than the broadcast", async () => {

@@ -8,7 +8,7 @@ import {
   variablesFor,
   type EmailTemplateKindId,
 } from "@/lib/emailTemplates/catalog";
-import { emailHtmlToText, parseTemplate, readableTextOn, renderTemplate } from "@/lib/emailTemplates/engine";
+import { emailHtmlToText, parseTemplate, readableTextOn, renderTemplate, shownWheneverSet } from "@/lib/emailTemplates/engine";
 import { CONTENT_PRESETS, LAYOUT_PRESETS } from "@/lib/emailTemplates/presets";
 import { checkEmailSubject, checkEmailTemplate, cleanCss, sanitizeEmailTemplateHtml } from "@/lib/emailTemplates/sanitize";
 import { composeTemplatedEmail, type LayoutContext } from "@/lib/emailTemplates/render";
@@ -144,6 +144,90 @@ describe("checking templates", () => {
 
   it("refuses templates over the size limit", () => {
     expect(checkEmailTemplate(EMAIL_LAYOUT_KIND, "x".repeat(100_001), null).ok).toBe(false);
+  });
+});
+
+describe("required values must be shown, not only tested", () => {
+  const check = (html: string, kind: EmailTemplateKindId = "registration-confirmed") => checkEmailTemplate(kind, html, "Your ticket");
+  const requiredErrors = (html: string, kind: EmailTemplateKindId = "registration-confirmed") => errors(check(html, kind).issues).filter((message) => /must (?:include|show)/.test(message));
+  const ticketUrl = String(sampleValues("registration-confirmed").ticketUrl);
+  const send = (html: string, values: Record<string, string | boolean> = {}) =>
+    composeTemplatedEmail({ kind: "registration-confirmed", content: { html, subject: "Your ticket" }, layout: null, context, values: { ...sampleValues("registration-confirmed"), ...values } });
+
+  it("counts a value inserted as a whole href or as visible text", () => {
+    expect(requiredErrors('<p><a href="{{ticketUrl}}">Open my ticket</a></p>')).toEqual([]);
+    expect(requiredErrors("<p>Your ticket: {{ticketUrl}}</p>")).toEqual([]);
+    expect(send('<p><a href="{{ticketUrl}}">Open my ticket</a></p>')!.html).toContain(`href="${ticketUrl}"`);
+  });
+
+  it("counts a value inside a condition on itself", () => {
+    expect(requiredErrors('{{#if ticketUrl}}<p><a href="{{ticketUrl}}">Open my ticket</a></p>{{/if}}')).toEqual([]);
+    expect(requiredErrors('{{#unless ticketUrl}}<p>No ticket yet.</p>{{else}}<p><a href="{{ticketUrl}}">Open</a></p>{{/unless}}')).toEqual([]);
+    expect(requiredErrors('{{#if ticketUrl}}{{#if teamName}}<p>For {{teamName}}:</p>{{/if}}<a href="{{ticketUrl}}">Open</a>{{/if}}')).toEqual([]);
+    expect(send('{{#if ticketUrl}}<p><a href="{{ticketUrl}}">Open my ticket</a></p>{{/if}}')!.html).toContain(`href="${ticketUrl}"`);
+  });
+
+  it("counts a value shown in both branches of a condition on another value", () => {
+    expect(requiredErrors('{{#if teamName}}<a href="{{ticketUrl}}">Team ticket</a>{{else}}<a href="{{ticketUrl}}">My ticket</a>{{/if}}')).toEqual([]);
+    expect(send('{{#if teamName}}<a href="{{ticketUrl}}">Team ticket</a>{{else}}<a href="{{ticketUrl}}">My ticket</a>{{/if}}', { teamName: "" })!.html).toContain(`href="${ticketUrl}"`);
+  });
+
+  it("refuses a value that is only tested, and says it must be shown", () => {
+    const [message, ...rest] = requiredErrors("<p>{{greeting}}</p>{{#if ticketUrl}}<p>Your ticket is ready.</p>{{/if}}");
+    expect(rest).toEqual([]);
+    expect(message).toMatch(/must show \{\{ticketUrl\}\}, not only test it/);
+    expect(message).toMatch(/href="\{\{ticketUrl\}\}"/);
+    expect(requiredErrors("{{#unless ticketUrl}}<p>No ticket.</p>{{/unless}}")[0]).toMatch(/not only test it/);
+  });
+
+  it("refuses a value inserted only in the {{else}} of its own condition", () => {
+    expect(requiredErrors('{{#if ticketUrl}}<p>Ready.</p>{{else}}<a href="{{ticketUrl}}">Open</a>{{/if}}')[0]).toMatch(/must show \{\{ticketUrl\}\} every time it is sent/);
+    expect(requiredErrors('{{#unless ticketUrl}}<a href="{{ticketUrl}}">Open</a>{{/unless}}')[0]).toMatch(/every time it is sent/);
+  });
+
+  it("refuses a value inserted only under a condition on another value", () => {
+    expect(requiredErrors('{{#if teamName}}<a href="{{ticketUrl}}">Team ticket</a>{{/if}}')[0]).toMatch(/every time it is sent/);
+    expect(requiredErrors('{{#if ticketUrl}}{{#if teamName}}<a href="{{ticketUrl}}">Team ticket</a>{{/if}}{{/if}}')[0]).toMatch(/every time it is sent/);
+    expect(requiredErrors('{{#unless teamName}}<a href="{{ticketUrl}}">Ticket</a>{{/unless}}')[0]).toMatch(/every time it is sent/);
+  });
+
+  it("does not count a value only where nobody sees it", () => {
+    expect(requiredErrors("<html><head><title>{{eventUrl}}</title></head><body><p>{{event}}</p></body></html>", "event-invite")[0]).toMatch(/every time it is sent/);
+  });
+
+  it("applies the same rule to required blocks and to the layout's {{content}}", () => {
+    expect(requiredErrors("{{#if shifts}}<p>Your shifts are ready.</p>{{/if}}", "crew-shift-schedule")[0]).toMatch(/must show \{\{shifts\}\}, not only test it: [\s\S]*on its own between tags/);
+    expect(requiredErrors("<p>Your shifts:</p>\n{{shifts}}", "crew-shift-schedule")).toEqual([]);
+    const layout = (html: string) => errors(checkEmailTemplate(EMAIL_LAYOUT_KIND, html, null).issues).filter((message) => message.includes("{{content}}"));
+    expect(layout("<html><body>{{#if content}}<p>Hi</p>{{/if}}</body></html>")[0]).toMatch(/must show \{\{content\}\}, not only test it/);
+    expect(layout("<html><body>{{#if organisationLogoUrl}}<div>{{content}}</div>{{/if}}</body></html>")[0]).toMatch(/in every email/);
+    expect(layout("<html><body>{{#if content}}<div>{{content}}</div>{{/if}}</body></html>")).toEqual([]);
+  });
+
+  it("walks conditions by the value they test (engine)", () => {
+    const shown = (source: string) => shownWheneverSet(parseTemplate(source).nodes, "x");
+    expect(shown("{{x}}")).toBe(true);
+    expect(shown("{{#if x}}{{x}}{{/if}}")).toBe(true);
+    expect(shown("{{#if x}}{{/if}}")).toBe(false);
+    expect(shown("{{#if x}}a{{else}}{{x}}{{/if}}")).toBe(false);
+    expect(shown("{{#if y}}{{x}}{{/if}}")).toBe(false);
+    expect(shown("{{#if y}}{{x}}{{else}}{{x}}{{/if}}")).toBe(true);
+    expect(shown("{{#unless x}}a{{else}}{{x}}{{/unless}}")).toBe(true);
+    expect(shown("{{#if x}}{{#unless x}}{{x}}{{/unless}}{{/if}}")).toBe(false);
+    expect(shownWheneverSet(parseTemplate("{{x}}").nodes, "x", () => false)).toBe(false);
+  });
+
+  it("never sends a stored template that fails the rule: Yuyu's email goes instead", () => {
+    // Saved under the old rule (the value was only tested): delivery checks it again.
+    expect(send("<p>{{greeting}}</p>{{#if ticketUrl}}<p>Your ticket is ready.</p>{{/if}}")).toBeNull();
+    expect(send('{{#if ticketUrl}}<p>Ready.</p>{{else}}<a href="{{ticketUrl}}">Open</a>{{/if}}')).toBeNull();
+    expect(send('{{#if teamName}}<a href="{{ticketUrl}}">Team ticket</a>{{/if}}', { teamName: "Night Owls" })).toBeNull();
+  });
+
+  it("checks the rendered email too: a required link that renders as nothing means Yuyu's email", () => {
+    expect(send('<a href="{{ticketUrl}}">Open</a>', { ticketUrl: "not a link" })).toBeNull();
+    expect(send('<a href="{{ticketUrl}}">Open</a>', { ticketUrl: "javascript:alert(1)" })).toBeNull();
+    expect(send('<a href="{{ticketUrl}}">Open</a>')).not.toBeNull();
   });
 });
 

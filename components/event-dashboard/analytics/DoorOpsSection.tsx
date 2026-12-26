@@ -22,6 +22,7 @@ const SOURCE_ORDER: Array<{ key: DoorSource; tone: string }> = [
   { key: "mobile", tone: "bg-primary" },
   { key: "station", tone: "bg-success-solid" },
   { key: "offline", tone: "bg-brand-marigold" },
+  { key: "api", tone: "bg-ink-muted" },
 ];
 
 function plural(count: number, one: string, many = `${one}s`) {
@@ -36,7 +37,7 @@ export async function DoorOpsSection({ ctx }: { ctx: EventDashboardContext }) {
     loadDoorOps(event, permissions.isAdmin),
     live ? loadLiveDoor(event, now) : null,
     live
-      ? prisma.checkInList.findMany({ where: { eventId: event.id, archived: false }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], select: { id: true, name: true } })
+      ? prisma.checkInList.findMany({ where: { eventId: event.id, archived: false, sessionId: null }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], select: { id: true, name: true } })
       : [],
   ]);
   if (!ops && !liveDoor) return null;
@@ -184,7 +185,7 @@ function DoorOpsCard({ ops, timeZone, multiDay, isAdmin }: { ops: DoorOps; timeZ
               ) : null}
             </TBody>
           </Table>
-          <p className="text-caption text-ink-muted">Only organisation owners and admins see names here.</p>
+          <p className="text-caption text-ink-muted">Only owners, admins and roles that manage every event see names here.</p>
         </div>
       ) : null}
 

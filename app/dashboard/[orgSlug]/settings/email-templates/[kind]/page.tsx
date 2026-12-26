@@ -2,25 +2,28 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
-import { requireOrgRole } from "@/lib/permissions";
+import { requireOrgPermission } from "@/lib/permissions";
 import { PageHeader } from "@/components/ui/display";
 import { EmailTemplateEditor } from "@/components/email-templates/EmailTemplateEditor";
 import { EMAIL_LAYOUT, EMAIL_LAYOUT_KIND, emailTemplateKind, isEmailTemplateId } from "@/lib/emailTemplates/catalog";
 import { DEFAULT_TEMPLATE_ACCENT } from "@/lib/emailTemplates/engine";
-import { getOrganisationEmailTemplate } from "@/lib/emailTemplates/management";
+import { getOrganisationEmailTemplate, getOrganisationEmailTemplateDraft } from "@/lib/emailTemplates/management";
 import { standardContentPreset, standardLayoutPreset } from "@/lib/emailTemplates/presets";
+import { formatRelativeTime } from "@/lib/format/datetime";
 
 export const metadata: Metadata = { title: "Edit email template", description: "Design one of your organisation's emails." };
 
 export default async function EmailTemplateEditorPage({ params }: { params: Promise<{ orgSlug: string; kind: string }> }) {
   const { orgSlug, kind } = await params;
   // Owners and admins only; members and co-organisers are redirected away.
-  const { organisation } = await requireOrgRole(orgSlug, "ADMIN");
+  const { organisation } = await requireOrgPermission(orgSlug, "emailTemplates.manage");
   if (!isEmailTemplateId(kind)) notFound();
 
-  const [stored, layout] = await Promise.all([
+  const [stored, layout, assistantDraft] = await Promise.all([
     getOrganisationEmailTemplate(organisation.id, kind),
     kind === EMAIL_LAYOUT_KIND ? Promise.resolve(null) : getOrganisationEmailTemplate(organisation.id, EMAIL_LAYOUT_KIND),
+    // A draft an AI assistant saved (docs/EMAIL_TEMPLATES.md): offered for review, never used until saved here.
+    getOrganisationEmailTemplateDraft(organisation.id, kind),
   ]);
   const isLayout = kind === EMAIL_LAYOUT_KIND;
   const definition = isLayout ? null : emailTemplateKind(kind);
@@ -49,6 +52,7 @@ export default async function EmailTemplateEditorPage({ params }: { params: Prom
         customised={Boolean(stored)}
         layoutCustomised={isLayout ? Boolean(stored) : Boolean(layout)}
         layoutHref={`/dashboard/${organisation.slug}/settings/email-templates/${EMAIL_LAYOUT_KIND}`}
+        assistantDraft={assistantDraft ? { ...assistantDraft, savedLabel: formatRelativeTime(new Date(assistantDraft.savedAt), "UTC", new Date()) } : null}
       />
     </div>
   );

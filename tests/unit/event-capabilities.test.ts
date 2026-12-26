@@ -8,8 +8,8 @@ import { eventCapabilities, seriesCapabilities, type EventCapabilities, type Ser
  * `grant` names the single EventPermission that unlocks a flag for someone
  * who is not an organisation owner/admin; `null` means owners/admins only.
  */
-/** `isJudgeOnly` describes the viewer rather than unlocking a control; checked separately below. */
-type EventMatrixKey = Exclude<keyof EventCapabilities, "isJudgeOnly">;
+/** `isJudgeOnly` and `isReviewerOnly` describe the viewer rather than unlocking a control; checked separately below. */
+type EventMatrixKey = Exclude<keyof EventCapabilities, "isJudgeOnly" | "isReviewerOnly">;
 
 const EVENT_MATRIX: Record<EventMatrixKey, EventPermission | null> = {
   isAdmin: null,
@@ -31,13 +31,18 @@ const EVENT_MATRIX: Record<EventMatrixKey, EventPermission | null> = {
   canManageFeedback: null,
   canViewFeedbackResponses: null,
   canDownloadReports: null,
+  canCompareEvents: null,
   canChangeEventAddress: null,
   canCloneEvent: null,
   canEmbedEvent: null,
   canDeleteEvent: null,
   canManageCollaborators: null,
+  canManageVolunteers: EventPermission.MANAGE_VOLUNTEERS,
   canJudge: EventPermission.JUDGE,
   canManageJudging: null,
+  canManageSponsors: EventPermission.MANAGE_SPONSORS,
+  canManageSpeakers: EventPermission.MANAGE_SPEAKERS,
+  canReviewProposals: EventPermission.REVIEW_PROPOSALS,
 };
 
 const SERIES_MATRIX: Record<keyof SeriesCapabilities, EventPermission | null> = {
@@ -68,12 +73,13 @@ const cases = ROLES.flatMap((role) => GRANTS.map(([name, grant]) => [role ?? "no
 
 describe("eventCapabilities", () => {
   it("covers every flag in the matrix", () => {
-    expect(Object.keys(eventCapabilities(null, [])).sort()).toEqual([...Object.keys(EVENT_MATRIX), "isJudgeOnly"].sort());
+    expect(Object.keys(eventCapabilities(null, [])).sort()).toEqual([...Object.keys(EVENT_MATRIX), "isJudgeOnly", "isReviewerOnly"].sort());
   });
 
   it.each(cases)("%s with %s", (_role, _grant, role, grant) => {
     const judgeOnly = role === null && grant.length > 0 && grant.every((permission) => permission === EventPermission.JUDGE);
-    expect(eventCapabilities(role, grant)).toEqual({ ...expected(EVENT_MATRIX, role, grant), isJudgeOnly: judgeOnly });
+    const reviewerOnly = role === null && grant.length > 0 && grant.every((permission) => permission === EventPermission.REVIEW_PROPOSALS);
+    expect(eventCapabilities(role, grant)).toEqual({ ...expected(EVENT_MATRIX, role, grant), isJudgeOnly: judgeOnly, isReviewerOnly: reviewerOnly });
   });
 
   it("gives a JUDGE-only collaborator the judging workspace and nothing else (docs/HACKATHON.md)", () => {
@@ -88,6 +94,21 @@ describe("eventCapabilities", () => {
     expect(eventCapabilities(MembershipRole.ADMIN, [])).toMatchObject({ canJudge: true, canManageJudging: true, isJudgeOnly: false });
     // A judge who also holds another grant is not judge-only.
     expect(eventCapabilities(null, [EventPermission.JUDGE, EventPermission.CHECK_IN]).isJudgeOnly).toBe(false);
+  });
+
+  it("gives a REVIEW_PROPOSALS-only collaborator proposal review and nothing else (docs/SPEAKER_CALL.md)", () => {
+    const can = eventCapabilities(null, [EventPermission.REVIEW_PROPOSALS]);
+    expect(can).toMatchObject({ canReviewProposals: true, isReviewerOnly: true, isJudgeOnly: false });
+    const others = Object.entries(can).filter(([key]) => key !== "canReviewProposals" && key !== "isReviewerOnly");
+    expect(others.filter(([, value]) => value)).toEqual([]);
+    // With JUDGE too, the page shows both isolated workspaces and nothing else.
+    expect(eventCapabilities(null, [EventPermission.JUDGE, EventPermission.REVIEW_PROPOSALS])).toMatchObject({ canJudge: true, canReviewProposals: true, isJudgeOnly: true, isReviewerOnly: true });
+    // Another grant, or a membership, means the full dashboard.
+    expect(eventCapabilities(null, [EventPermission.REVIEW_PROPOSALS, EventPermission.CHECK_IN]).isReviewerOnly).toBe(false);
+    expect(eventCapabilities(MembershipRole.MEMBER, [EventPermission.REVIEW_PROPOSALS])).toMatchObject({ canReviewProposals: true, isReviewerOnly: false });
+    // events.manage covers the grant on every event.
+    expect(eventCapabilities(MembershipRole.ADMIN, [])).toMatchObject({ canReviewProposals: true, isReviewerOnly: false });
+    expect(eventCapabilities(new Set(["org.view", "guests.manage"] as const), []).canReviewProposals).toBe(false);
   });
 
   it("never lets a co-organiser with every grant delete, clone, embed, publish or manage collaborators", () => {

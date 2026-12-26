@@ -1,26 +1,47 @@
-import type { Membership, MembershipRole } from "@prisma/client";
+import type { Membership, MembershipRole, Prisma } from "@prisma/client";
 import { notFound, redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { hasValidSuperAdminMfaProof, SUPER_ADMIN_MFA_COOKIE } from "@/lib/superAdminMfa";
 import type { Session } from "next-auth";
+import { BUILT_IN_ROLE_PERMISSIONS, CUSTOM_ROLE_GRANT_SELECT, hasAnyOrgPermission, hasOrgPermission, isGrantableOrgPermission, type CustomRoleGrant, type OrgPermission } from "@/lib/permissionCatalogue";
 
-const roleRank: Record<MembershipRole, number> = {
-  MEMBER: 0,
-  ADMIN: 1,
-  OWNER: 2,
-};
+export { hasAnyOrgPermission, hasOrgPermission, orgPermissionsCoverGrant, orgPermissionsFor } from "@/lib/permissionCatalogue";
+export type { OrgPermission } from "@/lib/permissionCatalogue";
 
+/** A membership with the custom role that decides its permissions (`getMembership`). */
+export type OrgMembership = Membership & { customRole: CustomRoleGrant | null };
+
+/**
+ * The caller's membership with its custom role, read from the database for
+ * every request so a role or permission change applies at once.
+ */
 export async function getMembership(
   userId: string,
   organisationId: string,
-): Promise<Membership | null> {
+): Promise<OrgMembership | null> {
   return prisma.membership.findUnique({
     where: {
       userId_organisationId: { userId, organisationId },
     },
+    include: { customRole: CUSTOM_ROLE_GRANT_SELECT },
   });
+}
+
+/**
+ * The memberships of one organisation that hold a permission, as a Prisma
+ * filter: the built-in roles that include it, plus members whose active
+ * custom role of the same organisation lists it (never for a non-grantable
+ * permission). Mirrors `orgPermissionsFor` for queries over many people.
+ */
+export function membershipsHoldingWhere(organisationId: string, permission: OrgPermission): Prisma.MembershipWhereInput {
+  const roles = (Object.keys(BUILT_IN_ROLE_PERMISSIONS) as MembershipRole[]).filter((role) => BUILT_IN_ROLE_PERMISSIONS[role].has(permission));
+  const branches: Prisma.MembershipWhereInput[] = [{ role: { in: roles } }];
+  if (isGrantableOrgPermission(permission)) {
+    branches.push({ role: "MEMBER", customRole: { is: { organisationId, archivedAt: null, permissions: { has: permission } } } });
+  }
+  return { organisationId, OR: branches };
 }
 
 /** Read from the database for mutation gates; session JWTs can be stale. */
@@ -29,48 +50,65 @@ export async function isUserEmailVerified(userId: string): Promise<boolean> {
   return user?.emailVerified != null;
 }
 
-export function hasRoleAtLeast(
-  role: MembershipRole,
-  min: MembershipRole,
-): boolean {
-  return roleRank[role] >= roleRank[min];
+/*
+ * Organisation-level checks go through the permission catalogue
+ * (lib/permissionCatalogue.ts, docs/PERMISSIONS.md): `hasOrgPermission` with
+ * a membership from `getMembership`, so custom roles count. There is no
+ * role-rank helper on purpose: a check names the permission it needs. The
+ * helpers below are one-line wrappers kept so existing call sites read the same.
+ */
+
+/** Edit, clone and delete every event, series and event group — `events.manage`. */
+export function canManageEvents(m: OrgMembership | null): boolean {
+  return hasOrgPermission(m, "events.manage");
 }
 
-export function isOrgAdmin(role: MembershipRole): boolean {
-  return role === "OWNER" || role === "ADMIN";
+/** Create events, series and event groups — `events.create`. */
+export function canCreateEvents(m: OrgMembership | null): boolean {
+  return hasOrgPermission(m, "events.create");
 }
 
-/** Create, edit, delete events and manage attendees — OWNER or ADMIN. */
-export function canManageEvents(m: Membership | null): boolean {
-  return m != null && isOrgAdmin(m.role);
+/** Publish, set PUBLISHED/HIDDEN on create or update — `events.publish`. */
+export function canPublishEvents(m: OrgMembership | null): boolean {
+  return hasOrgPermission(m, "events.publish");
 }
 
-/** @deprecated Use canManageEvents — kept name for gradual migration */
-export function canCreateEvent(m: Membership | null): m is Membership {
-  return canManageEvents(m);
+/** Outgoing webhooks: endpoints, secrets, tests and delivery logs — `webhooks.manage`. */
+export function canManageWebhooks(m: OrgMembership | null): boolean {
+  return hasOrgPermission(m, "webhooks.manage");
 }
 
-/** Publish, set PUBLISHED/HIDDEN on create or update — OWNER/ADMIN. */
-export function canPublishEvents(m: Membership | null): boolean {
-  return canManageEvents(m);
+/** The organisation's email designs (docs/EMAIL_TEMPLATES.md) — `emailTemplates.manage`. */
+export function canManageEmailTemplates(m: OrgMembership | null): boolean {
+  return hasOrgPermission(m, "emailTemplates.manage");
 }
 
-/** Outgoing webhooks: endpoints, secrets, tests and delivery logs — OWNER/ADMIN only. */
-export function canManageWebhooks(m: Membership | null): boolean {
-  return m != null && isOrgAdmin(m.role);
+/**
+ * Integrations (docs/INTEGRATIONS.md): connections, syncs, Resync, disconnect —
+ * `integrations.manage` (OWNER or ADMIN; never part of a custom role).
+ */
+export function canManageIntegrations(m: OrgMembership | null): boolean {
+  return hasOrgPermission(m, "integrations.manage");
 }
 
-/** The organisation's email designs (docs/EMAIL_TEMPLATES.md) — OWNER/ADMIN only. */
-export function canManageEmailTemplates(m: Membership | null): boolean {
-  return m != null && isOrgAdmin(m.role);
+/** Change member roles, assign custom roles and remove admins — `members.roles` (OWNER only). */
+export function canManageMembers(m: OrgMembership | null): boolean {
+  return hasOrgPermission(m, "members.roles");
 }
 
-export function canManageMembers(m: Membership | null): boolean {
-  return m?.role === "OWNER";
+/** Machine API clients and credentials — `api.manage` (OWNER only). */
+export function canManageApiAccess(m: OrgMembership | null): boolean {
+  return hasOrgPermission(m, "api.manage");
 }
 
-export function canDeleteOrg(m: Membership | null): boolean {
-  return m?.role === "OWNER";
+/** The organisation's retention policy (docs/RETENTION.md) — `org.retention` (OWNER only). */
+export function canManageRetention(m: OrgMembership | null): boolean {
+  return hasOrgPermission(m, "org.retention");
+}
+
+/** Delete the organisation — `org.delete` (OWNER only). */
+export function canDeleteOrg(m: OrgMembership | null): boolean {
+  return hasOrgPermission(m, "org.delete");
 }
 
 export async function requireAuth(): Promise<Session & { user: { id: string } }> {
@@ -143,14 +181,11 @@ export async function requireSuperAdminMfa() {
 
 export type OrgAccessContext = {
   organisation: { id: string; slug: string; name: string };
-  membership: Membership;
+  membership: OrgMembership;
   userId: string;
 };
 
-export async function requireOrgRole(
-  orgSlug: string,
-  minRole: MembershipRole,
-): Promise<OrgAccessContext> {
+async function requireOrgMember(orgSlug: string): Promise<OrgAccessContext> {
   const session = await requireAuth();
   const org = await prisma.organisation.findUnique({
     where: { slug: orgSlug },
@@ -159,9 +194,6 @@ export async function requireOrgRole(
 
   const membership = await getMembership(session.user.id, org.id);
   if (!membership) redirect("/dashboard");
-  if (!hasRoleAtLeast(membership.role, minRole)) {
-    redirect(`/dashboard/${orgSlug}`);
-  }
 
   return {
     organisation: { id: org.id, slug: org.slug, name: org.name },
@@ -170,14 +202,29 @@ export async function requireOrgRole(
   };
 }
 
+/**
+ * Organisation membership holding at least one of `permissions`
+ * (lib/permissionCatalogue.ts). Non-members are redirected to the dashboard,
+ * members without the permission to the organisation.
+ */
+export async function requireOrgPermission(
+  orgSlug: string,
+  permissions: OrgPermission | readonly OrgPermission[],
+): Promise<OrgAccessContext> {
+  const access = await requireOrgMember(orgSlug);
+  const wanted = typeof permissions === "string" ? [permissions] : permissions;
+  if (!hasAnyOrgPermission(access.membership, wanted)) redirect(`/dashboard/${orgSlug}`);
+  return access;
+}
+
 export async function requireOrgMembership(
   orgSlug: string,
 ): Promise<OrgAccessContext> {
-  return requireOrgRole(orgSlug, "MEMBER");
+  return requireOrgPermission(orgSlug, "org.view");
 }
 
 /** Dashboard access may also be granted by an event/series collaborator assignment. */
-export async function requireOrgDashboardAccess(orgSlug: string): Promise<Omit<OrgAccessContext, "membership"> & { membership: Membership | null; isCollaborator: boolean }> {
+export async function requireOrgDashboardAccess(orgSlug: string): Promise<Omit<OrgAccessContext, "membership"> & { membership: OrgMembership | null; isCollaborator: boolean }> {
   const session = await requireAuth();
   const org = await prisma.organisation.findUnique({ where: { slug: orgSlug } });
   if (!org) redirect("/dashboard");

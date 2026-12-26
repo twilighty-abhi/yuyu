@@ -7,6 +7,7 @@ import { prisma } from "@/lib/db";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { recordAuditEvent } from "@/lib/audit";
 import { lockUserRow, removeCoOrganiserAccess, revokeInvitesCreatedBy } from "@/lib/memberInviteCleanup";
+import { revokeMcpGrantsForMembership } from "@/lib/core/mcpConnections";
 import type { ActionResult } from "./org";
 import { flattenZodErrors } from "./utils";
 
@@ -56,8 +57,9 @@ export async function leaveOrganisation(input: unknown): Promise<ActionResult> {
     });
     if (!membership) return "not-member" as const;
     if (membership.role === "OWNER") {
-      const owners = await tx.membership.count({ where: { organisationId: org.id, role: "OWNER" } });
-      if (owners <= 1) return "sole-owner" as const;
+      // An owner whose account deletion is pending is leaving too (lib/core/accountDeletion.ts).
+      const otherOwners = await tx.membership.count({ where: { organisationId: org.id, role: "OWNER", userId: { not: userId }, user: { deleteScheduledAt: null } } });
+      if (otherOwners < 1) return "sole-owner" as const;
     }
     await lockUserRow(tx, userId);
     // Scoped to the caller's own user id as well as the row id.
@@ -67,6 +69,8 @@ export async function leaveOrganisation(input: unknown): Promise<ActionResult> {
     const revoked = await revokeInvitesCreatedBy(tx, org.id, userId);
     const user = await tx.user.findUnique({ where: { id: userId }, select: { email: true } });
     const access = await removeCoOrganiserAccess(tx, org.id, { id: userId, email: user?.email ?? null });
+    // Their AI assistants here stop too, and do not come back if they rejoin (docs/MCP.md).
+    const assistants = await revokeMcpGrantsForMembership(tx, org.id, userId);
     await recordAuditEvent({
       action: "ORGANISATION_MEMBER_LEFT",
       actorUserId: userId,
@@ -77,6 +81,7 @@ export async function leaveOrganisation(input: unknown): Promise<ActionResult> {
         role: membership.role,
         invitesRevoked: revoked.organisationInvites + revoked.collaboratorInvites + access.invitesRevoked,
         coOrganiserGrantsRemoved: access.grantsRemoved,
+        assistantConnectionsRevoked: assistants,
       },
       client: tx,
     });

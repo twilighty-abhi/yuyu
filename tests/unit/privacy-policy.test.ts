@@ -34,8 +34,8 @@ const render = (policy: ReturnType<typeof resolvePrivacyPolicy>) =>
 
 describe("privacy page with nothing saved", () => {
   it("keeps the built-in wording byte for byte (changing it must be deliberate)", () => {
-    expect(createHash("sha256").update(JSON.stringify(BASE_PRIVACY_SECTIONS)).digest("hex")).toBe("77a92599feb7174ce017c7c8ee47265cf1f58650455e48d68d72eeac3b43f232");
-    expect(BASE_PRIVACY_UPDATED).toBe("25 December 2026");
+    expect(createHash("sha256").update(JSON.stringify(BASE_PRIVACY_SECTIONS)).digest("hex")).toBe("3f8c53542550e53766ffc5952f1b051128ede6e1d87c26f4b83d06f9b8aaf0f2");
+    expect(BASE_PRIVACY_UPDATED).toBe("26 December 2026");
   });
 
   it.each([
@@ -50,7 +50,7 @@ describe("privacy page with nothing saved", () => {
     expect(section(policy, "contact").body).toBe(ORIGINAL_CONTACT);
     const html = render(policy);
     expect(html).toContain("Yuyu is not designed for children.");
-    expect(html).toContain("Last updated 25 December 2026");
+    expect(html).toContain("Last updated 26 December 2026");
   });
 
   it("never hands out the shared constant for mutation", () => {

@@ -1,7 +1,7 @@
 import { auth } from "@/lib/auth";
 import { recordAuditEvent } from "@/lib/audit";
 import { createEventReportPdf, getOccurrenceReportMetrics, isReportAvailable, reportFilename } from "@/lib/eventReport";
-import { getMembership, isOrgAdmin } from "@/lib/permissions";
+import { getMembership, hasOrgPermission } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
 import { isUserRateLimited } from "@/lib/actionRateLimit";
 
@@ -29,7 +29,7 @@ export async function GET(_request: Request, context: ReportRouteContext) {
   const instance = await prisma.eventInstance.findUnique({ where: { id: instanceId }, select: { endDateTime: true, series: { select: { organisationId: true } } } });
   if (!instance || !isReportAvailable(instance.endDateTime)) return missing();
   const membership = await getMembership(session.user.id, instance.series.organisationId);
-  if (!membership || !isOrgAdmin(membership.role)) return missing();
+  if (!hasOrgPermission(membership, "analytics.view")) return missing();
   if (await isUserRateLimited("report", session.user.id)) return tooMany();
 
   const metrics = await getOccurrenceReportMetrics(instanceId);

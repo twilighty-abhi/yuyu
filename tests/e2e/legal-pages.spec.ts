@@ -174,7 +174,7 @@ test("a super-admin edits the terms, the public page shows them, a reset restore
 
   await publicPage.goto("/terms");
   await expect(publicPage.getByRole("heading", { name: "Free events only" })).toBeVisible();
-  await expect(publicPage.getByText("Last updated 23 December 2026")).toBeVisible();
+  await expect(publicPage.getByText("Last updated 26 December 2026")).toBeVisible();
   await expect(publicPage.getByRole("heading", { name: heading })).toHaveCount(0);
 
   // Super admin → Adoption (lib/featureAdoption.ts), while still signed in:
@@ -188,6 +188,34 @@ test("a super-admin edits the terms, the public page shows them, a reset restore
   // The page says whether page visit counting is on and links to the switch in Settings.
   await expect(page.getByText(/Page visit counting is (on|off) on this instance/)).toBeVisible();
   await expect(page.getByRole("link", { name: "Settings → Count page visits and registration form use" })).toHaveAttribute("href", "/super-admin/settings");
+  // The bounce mailbox line (docs/EMAIL_BOUNCES.md, source 2) links to its settings.
+  await expect(page.getByText(/The bounce mailbox is (on|off)/)).toBeVisible();
+  await page.getByRole("link", { name: "Email → Bounce mailbox" }).click();
+
+  // Super admin → Email → Bounce mailbox: the IMAP password is write-only.
+  // Saved switched off, so no scheduler pass tries the fictional server.
+  await expect(page.getByRole("heading", { name: "Email", level: 1 })).toBeVisible();
+  const mailboxForm = page.getByRole("form", { name: "Bounce mailbox settings" });
+  await hydrated(mailboxForm.getByRole("button", { name: "Save bounce mailbox" }));
+  await mailboxForm.getByLabel("Bounce address").fill("bounces@mail.example.org");
+  await mailboxForm.getByLabel("IMAP host").fill("imap.example.org");
+  await mailboxForm.getByLabel("Username").fill("bounces");
+  await mailboxForm.getByLabel("Password", { exact: true }).fill("e2e-imap-password");
+  await mailboxForm.getByRole("button", { name: "Save bounce mailbox" }).click();
+  await expect(mailboxForm.getByRole("status").filter({ hasText: "Bounce mailbox settings saved. It is off." })).toBeVisible({ timeout: 30_000 });
+  const mailbox = await prisma.instanceSetting.findUniqueOrThrow({ where: { id: "global" }, select: { bounceMailboxEnabled: true, bounceMailboxAddress: true, bounceImapPasswordEncrypted: true } });
+  expect(mailbox.bounceMailboxEnabled).toBe(false);
+  expect(mailbox.bounceMailboxAddress).toBe("bounces@mail.example.org");
+  expect(mailbox.bounceImapPasswordEncrypted).toMatch(/^v1\./);
+  expect(mailbox.bounceImapPasswordEncrypted).not.toContain("e2e-imap-password");
+  await page.reload();
+  const reloaded = page.getByRole("form", { name: "Bounce mailbox settings" });
+  await expect(reloaded.getByLabel("Password (leave blank to keep current)")).toHaveValue("");
+  expect(await page.content()).not.toContain("e2e-imap-password");
+  await hydrated(reloaded.getByRole("button", { name: "Check now" }));
+  await reloaded.getByRole("button", { name: "Check now" }).click();
+  await expect(reloaded.getByRole("alert").filter({ hasText: "Turn the bounce mailbox on and save its settings first." })).toBeVisible({ timeout: 30_000 });
+  await prisma.instanceSetting.update({ where: { id: "global" }, data: { bounceMailboxAddress: null, bounceImapHost: null, bounceImapUser: null, bounceImapPasswordEncrypted: null } });
 
   expect(errors).toEqual([]);
   await visitor.close();

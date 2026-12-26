@@ -273,8 +273,8 @@ describe.sequential("list check-ins with exports, removal and deletion", () => {
     const response = await exportAttendees(new Request(`https://events.example.test/api/exports/events/${eventId}/attendees`), { params: Promise.resolve({ eventId }) });
     const [header, row] = (await response.text()).replace(/^﻿/, "").split("\n");
     // The attendance confirmation columns come last (blank: nobody at this event was asked).
-    expect(header!.endsWith(",Check-in: Badge pickup,Check-in: Old (archived),Attendance confirmation,Attendance note")).toBe(true);
-    expect(row!.endsWith(`,${checkedInAt.toISOString()},${checkedInAt.toISOString()},,`)).toBe(true);
+    expect(header!.endsWith(",Check-in: Badge pickup,Check-in: Old (archived),Attendance confirmation,Attendance note,Unsubscribed from event emails")).toBe(true);
+    expect(row!.endsWith(`,${checkedInAt.toISOString()},${checkedInAt.toISOString()},,,`)).toBe(true);
 
     // A CHECK_IN-only co-organiser still cannot download it.
     await prisma.eventCollaborator.create({ data: { eventId, userId: ids.checker, permissions: [EventPermission.CHECK_IN] } });
@@ -323,7 +323,9 @@ describe.sequential("list check-ins with exports, removal and deletion", () => {
     const guest = await makeRsvp(RsvpStatus.CONFIRMED);
     await prisma.checkInListRecord.create({ data: { listId: list.id, rsvpId: guest.id, source: "online" } });
     await expect(prisma.checkInListRecord.create({ data: { listId: list.id, rsvpId: guest.id, source: "online" } })).rejects.toMatchObject({ code: "P2002" });
-    await expect(prisma.checkInListRecord.create({ data: { listId: list.id, rsvpId: (await makeRsvp(RsvpStatus.CONFIRMED)).id, source: "venue-station" } })).rejects.toThrow();
+    await expect(prisma.checkInListRecord.create({ data: { listId: list.id, rsvpId: (await makeRsvp(RsvpStatus.CONFIRMED)).id, source: "kiosk" } })).rejects.toThrow();
+    // The PIN door station's source (docs/SESSION_CHECK_IN.md) is known.
+    await expect(prisma.checkInListRecord.create({ data: { listId: list.id, rsvpId: (await makeRsvp(RsvpStatus.CONFIRMED)).id, source: "venue-station" } })).resolves.toMatchObject({ source: "venue-station" });
     await expect(prisma.checkInList.create({ data: { eventId: ids.eventA, name: "CONSTRAINT" } })).rejects.toMatchObject({ code: "P2002" });
     await expect(prisma.checkInList.create({ data: { eventId: ids.eventA, name: " padded " } })).rejects.toThrow();
   });

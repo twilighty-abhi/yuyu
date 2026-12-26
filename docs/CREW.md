@@ -37,7 +37,9 @@ per event.
 
 Crew count in the event's headcount (they are confirmed and "going"), but
 **never against `Event.capacity`**. Every capacity count spreads
-`takesCapacity` (`{ isCrew: false }`, `lib/teamUnits.ts`) into its query:
+`takesCapacity` (`{ isCrew: false, sponsorId: null }`,
+`lib/registrationKinds.ts`, re-exported by `lib/teamUnits.ts`; sponsor staff
+passes are left out the same way, [Sponsor portal](SPONSOR_PORTAL.md#staff-passes)) into its query:
 `countConfirmedForCapacity`, `countConfirmedUnits` (team events), the
 capacity helpers in `lib/rsvpCapacity.ts`, and `reserveRsvp` in
 `lib/rsvpCore.ts`. An event with capacity 1 and two crew still takes one
@@ -128,13 +130,20 @@ shows food preferences grouped for catering.
   (`updateRsvpRegistrationForUser`, `deleteRsvpForUser` in
   `lib/core/rsvpAdmin.ts`): crew are managed in Guests → Crew.
 - Team joins, *Looking for a team* listings, invitations, and moves into a
-  team (`lib/core/teams.ts` filters `isCrew: false`).
+  team (`lib/core/teams.ts` spreads `guestRegistration`, which also leaves
+  out sponsor staff passes).
 - Hackathon projects: crew are not entrants, cannot draft or submit, cannot
   request a submission link, and are not listed under *Not submitted*
   (`lib/core/judging.ts`, `lib/core/judgingEntrants.ts`).
 - A second registration with the same email, through the usual duplicate-RSVP
   protection, also when the person later signs in with an account on that
   email (`findPersonRegistrationTx` in `lib/rsvpCore.ts`).
+
+## Volunteer shifts
+
+Crew can be put on volunteer shifts, check in to them at the desk and see
+them on their crew ticket: see [Volunteer shifts](VOLUNTEER_SHIFTS.md). Shifts
+never change a crew ticket, and removing a crew member removes their shifts.
 
 ## Code and tests
 

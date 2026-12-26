@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Yuyu Mobile API
-  version: "1.6.0"
+  version: "1.10.0"
   summary: User-authenticated REST API for the Yuyu mobile apps (Android and iOS).
   description: |
     Machine-readable contract for `/api/mobile/v1`. The prose guide is
@@ -51,6 +51,40 @@ info:
     grants no access on its own. Without the header nothing changes, and a
     server before 1.6.0 ignores it, so earlier clients and servers keep
     working unchanged.
+
+    1.7.0 adds Add walk-in for individual events outside an event group
+    (docs/FEATURES.md, "On-the-spot registration"):
+    `GET` and `POST /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/walk-ins`.
+    The `GET` says whether the event takes walk-ins from this person, with
+    the questions marked "Ask at the door" and the places taken; the `POST`
+    registers, confirms and checks someone in. Nothing else changes, so
+    earlier clients keep working unchanged.
+
+    1.8.0 adds the personal agenda (docs/FEATURES.md, "Personal agenda"):
+    `GET /api/mobile/v1/me/registrations/{rsvpId}/agenda` reads the
+    sessions the caller starred for one of their own registrations, and `PUT`
+    and `DELETE` on `.../agenda/{sessionId}` star and unstar a published
+    session of that registration's event (`PublicEvent.schedule` session
+    ids). New paths only, so earlier clients keep working unchanged.
+
+    1.9.0 adds check-in lists and room mode at the signed-in desk
+    (docs/SESSION_CHECK_IN.md): `GET .../check-in/lists` lists the open
+    check-in lists (the organiser's own, then session lists) and the rooms
+    with tracked sessions; `POST .../check-in/lists/{listId}` checks a guest in
+    to one list, with `.../undo`, `.../lookup` and `.../guests` beside it;
+    `POST .../check-in/rooms/{trackId}` checks a guest in to the session the
+    server finds open in that room now. A new error code, `NO_SESSION`
+    (409), says nothing is open in the room. New paths and one new code only,
+    so earlier clients keep working unchanged.
+
+    1.10.0 adds push notifications in the apps (docs/PUSH_NOTIFICATIONS.md):
+    `GET` and `POST /api/mobile/v1/me/push-devices` list the caller's push
+    devices and register this phone's FCM (Android) or APNs (iOS) token,
+    and `PATCH` and `DELETE` on `.../push-devices/{deviceId}` choose a
+    device's categories and remove it. Notifications carry a title, a body
+    and `data.url` (or the top-level `url` on iOS), a path on this site to
+    open; never a token. New paths only, so earlier clients keep working
+    unchanged.
 
     Every response is JSON with `Cache-Control: no-store`. Success:
     `{ "ok": true, "data": ... }`. Failure: `ErrorEnvelope`.
@@ -258,6 +292,188 @@ paths:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/MyTeamResponse" } } } }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/me/registrations/{rsvpId}/agenda:
+    get:
+      tags: [Me]
+      summary: The personal agenda of one of the caller's own registrations
+      description: |
+        The published sessions the caller starred for this registration, at
+        live times (planned times moved by `delayMinutes`), soonest first,
+        each with the other starred sessions it overlaps (`clashesWith`).
+        `open` is false, with no sessions, while the event isn't live
+        (draft, offline, cancelled or website not released) or its
+        organisers haven't turned personal agendas on, for a series date
+        and for a declined registration. Anyone else's RSVP is
+        `NOT_FOUND`.
+      parameters: [{ $ref: "#/components/parameters/rsvpId" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AgendaResponse" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/me/registrations/{rsvpId}/agenda/{sessionId}:
+    put:
+      tags: [Me]
+      summary: Star a session in the caller's agenda
+      description: |
+        Adds a published session of the registration's event (a session id
+        from `PublicEvent.schedule`). Idempotent; answers the updated agenda.
+        An unknown or unpublished session, another event's session and
+        anyone else's RSVP are `NOT_FOUND`; an event that isn't live, or
+        whose organisers haven't turned personal agendas on, is `CONFLICT`.
+      parameters: [{ $ref: "#/components/parameters/rsvpId" }, { $ref: "#/components/parameters/sessionId" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AgendaResponse" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [Me]
+      summary: Unstar a session in the caller's agenda
+      description: Idempotent (unstarring a session that isn't starred is fine); answers the updated agenda.
+      parameters: [{ $ref: "#/components/parameters/rsvpId" }, { $ref: "#/components/parameters/sessionId" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AgendaResponse" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/me/following:
+    get:
+      tags: [Me]
+      summary: Organisations the caller follows
+      description: |
+        Confirmed follows of the account (docs/FOLLOWERS.md): its own, and
+        any made with its verified email address. Names and logos only.
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/FollowingResponse" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/me/following/{orgSlug}:
+    put:
+      tags: [Me]
+      summary: Follow an organisation
+      description: |
+        Idempotent. An account with a verified email address follows at
+        once (`following`); otherwise a confirmation link is emailed to the
+        account's address and nothing changes until it is opened
+        (`confirmation_sent`). Following removes an earlier unsubscribe from
+        the organisation's announcements. Rate limited per user.
+      parameters: [{ $ref: "#/components/parameters/orgSlug" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/FollowResultResponse" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [Me]
+      summary: Stop following an organisation
+      description: Idempotent; succeeds when the caller did not follow it.
+      parameters: [{ $ref: "#/components/parameters/orgSlug" }]
+      responses:
+        "200": { $ref: "#/components/responses/NullData" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/me/push-devices:
+    get:
+      tags: [Me]
+      summary: The caller's push notification devices
+      description: |
+        Contract 1.10.0 (docs/PUSH_NOTIFICATIONS.md). `available` says which
+        app channels this server has turned on: register only when your
+        platform's is `true`. `devices` lists the account's browsers and
+        phones that get notifications (descriptions, dates and the
+        categories each turned off; never an endpoint or token), with
+        `thisApp` marking the one this app session registered.
+        `categories` gives every category with the wording to show.
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/PushDevicesResponse" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Me]
+      summary: Register this phone for push notifications
+      description: |
+        Sends this phone's push token: the FCM registration token on Android,
+        the APNs device token as hex on iOS. Call it after sign-in and
+        whenever the platform gives the app a new token. Idempotent for the
+        same token; a new token from the same app session replaces the old
+        one, and a token another account registered moves to this account.
+        The device lasts as long as this app session: signing the app out,
+        "sign out everywhere" or a password change deletes it, so register
+        again after the next sign-in. Its categories are kept on a repeat
+        registration; change them with `PATCH`. `409 CONFLICT` when the
+        server has not turned on push for this platform. Rate limited per
+        user. Never log the token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [platform, token]
+              properties:
+                platform: { $ref: "#/components/schemas/Platform" }
+                token: { type: string, maxLength: 1024, description: "FCM registration token (Android) or APNs device token in hex (iOS). A bearer value." }
+                deviceName: { type: string, maxLength: 120, description: "Shown to the account owner, such as `Pixel 8`. Defaults to the session's device name." }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/PushDeviceResponse" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/me/push-devices/{deviceId}:
+    patch:
+      tags: [Me]
+      summary: Choose which categories a device gets
+      description: |
+        Replaces the categories the device turned off. Any of the caller's
+        own devices, browsers included; anyone else's is `NOT_FOUND`.
+      parameters: [{ $ref: "#/components/parameters/deviceId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [mutedCategories]
+              properties:
+                mutedCategories: { type: array, maxItems: 4, items: { $ref: "#/components/schemas/PushCategory" } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/PushDeviceResponse" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [Me]
+      summary: Remove a push device
+      description: |
+        Stops notifications to one of the caller's own devices. `NOT_FOUND`
+        when it is already gone or was never the caller's; treat both as
+        removed.
+      parameters: [{ $ref: "#/components/parameters/deviceId" }]
+      responses:
+        "200": { $ref: "#/components/responses/NullData" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
 
   /api/mobile/v1/public/discover:
@@ -754,6 +970,58 @@ paths:
         "409": { description: "`NEEDS_FORCE` (retry with `force: true`), `NOT_REGISTERED` (an event-group pass that isn't registered for this event) or `CONFLICT`.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
         default: { $ref: "#/components/responses/Error" }
 
+  /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/walk-ins:
+    get:
+      tags: [Check-in]
+      summary: "1.7.0: Whether this event takes walk-ins from the caller, and the Add walk-in form"
+      description: |
+        Individual events outside an event group whose entry is "Walk-in only"
+        or "Registration and walk-in" (docs/FEATURES.md, "On-the-spot
+        registration"). `available` is false for every other event (then the
+        lists are empty and the counts null). `questions` are the ones the
+        organiser marked "Ask at the door"; `canOverride` says whether this
+        person may add someone although the event is full (registration
+        managers). Needs `permissions.checkIn`.
+      parameters: [{ $ref: "#/components/parameters/orgSlug" }, { $ref: "#/components/parameters/eventId" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/WalkInFormResponse" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Check-in]
+      summary: "1.7.0: Add a walk-in: registered, confirmed and checked in"
+      description: |
+        Places are counted on the server under the event's row lock. A full
+        event answers `409 CAPACITY_FULL` and adds nobody unless
+        `overrideCapacity` is true and the caller manages registrations (the
+        override is audited). An email that already holds a registration for
+        the event answers `409 CONFLICT`: check that person in instead. With
+        an email the person is sent their ticket. The ticket token is never
+        returned. Needs `permissions.checkIn`.
+      parameters: [{ $ref: "#/components/parameters/orgSlug" }, { $ref: "#/components/parameters/eventId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 200 }
+                email: { type: string, maxLength: 254, description: "Optional; empty means none." }
+                answers: { type: object, description: "Answers to the questions marked Ask at the door, keyed by question key." }
+                overrideCapacity: { type: boolean, default: false }
+                day: { type: string, pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Per-day check-in only: the event day (YYYY-MM-DD). Omitted means today." }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/WalkInAddedResponse" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { description: "`CAPACITY_FULL`, or `CONFLICT` (walk-ins are off, the event isn't open, or the email is already registered).", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        default: { $ref: "#/components/responses/Error" }
+
   /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/undo:
     post:
       tags: [Check-in]
@@ -847,6 +1115,145 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/lists:
+    get:
+      tags: [Check-in]
+      summary: Open check-in lists and rooms (1.9.0)
+      description: |
+        The organiser's own open lists in their order, then open session lists
+        of published sessions by live start, each with collected / eligible
+        counts; and the rooms (programme tracks) with tracked sessions, each
+        with the session open there when the response was made and the next
+        one. Requires `checkIn`. Archived lists are left out.
+      parameters: [{ $ref: "#/components/parameters/orgSlug" }, { $ref: "#/components/parameters/eventId" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/CheckInListsResponse" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/lists/{listId}:
+    post:
+      tags: [Check-in]
+      summary: Check a guest in to a list (1.9.0)
+      description: |
+        Same rules as the web list desk: confirmed guests pass, the waitlist
+        needs `force` (`NEEDS_FORCE` first), pending and declined guests are
+        refused, a list that requires entry check-in refuses guests not yet
+        checked in at entry (`CONFLICT`), and an archived list is read-only
+        (`CONFLICT`). A guest already in the list is answered with
+        `alreadyCheckedIn: true` and the earlier time. Never changes entry
+        check-in or the live ticket. Uses the caller's check-in rate limit.
+      parameters: [{ $ref: "#/components/parameters/orgSlug" }, { $ref: "#/components/parameters/eventId" }, { $ref: "#/components/parameters/listId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              description: Exactly one of `rawInput` and `rsvpId`.
+              properties:
+                rawInput: { type: string, maxLength: 2048, description: "QR payload, ticket URL, typed code or event-group pass code." }
+                rsvpId: { type: string, maxLength: 128, description: A guest picked from this list's lookup or guests. }
+                force: { type: boolean, default: false }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ListCheckInResultResponse" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { description: "`NEEDS_FORCE`, `NOT_REGISTERED` or `CONFLICT` (not eligible, archived list).", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/lists/{listId}/undo:
+    post:
+      tags: [Check-in]
+      summary: Undo a guest's check-in to a list (1.9.0)
+      parameters: [{ $ref: "#/components/parameters/orgSlug" }, { $ref: "#/components/parameters/eventId" }, { $ref: "#/components/parameters/listId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [rsvpId]
+              properties:
+                rsvpId: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        "200": { $ref: "#/components/responses/NullData" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { description: "`CONFLICT`: the guest is not in the list, or the list is archived.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/lists/{listId}/lookup:
+    get:
+      tags: [Check-in]
+      summary: Search guests for a list (max 12; 1.9.0)
+      parameters:
+        - { $ref: "#/components/parameters/orgSlug" }
+        - { $ref: "#/components/parameters/eventId" }
+        - { $ref: "#/components/parameters/listId" }
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 2, maxLength: 200 } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ListLookupResponse" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/lists/{listId}/guests:
+    get:
+      tags: [Check-in]
+      summary: Guests for a list, 100 a page (1.9.0)
+      description: Confirmed guests plus anyone already in the list, in registration order. `counts` comes with the first page only.
+      parameters:
+        - { $ref: "#/components/parameters/orgSlug" }
+        - { $ref: "#/components/parameters/eventId" }
+        - { $ref: "#/components/parameters/listId" }
+        - { name: filter, in: query, schema: { type: string, enum: [all, collected, notCollected], default: all } }
+        - { name: q, in: query, schema: { type: string, maxLength: 100 }, description: "Name or email, wildcards literal." }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 160 }, description: "`nextCursor` from the previous page, unchanged." }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ListRosterResponse" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/rooms/{trackId}:
+    post:
+      tags: [Check-in]
+      summary: Room mode, check a guest in to the session open in a room now (1.9.0)
+      description: |
+        The server picks the session for every request from its own clock
+        and the live programme: a session takes scans from 15 minutes before
+        its live start to its live end (delays included); where two overlap,
+        the one that starts later wins. `NO_SESSION` (409) when nothing is
+        open in the room, with the next session's title in the message. The
+        result names the chosen `session`; undo with
+        `.../check-in/lists/{listId}/undo` and the result's `listId`.
+      parameters: [{ $ref: "#/components/parameters/orgSlug" }, { $ref: "#/components/parameters/eventId" }, { $ref: "#/components/parameters/trackId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              description: Exactly one of `rawInput` and `rsvpId`.
+              properties:
+                rawInput: { type: string, maxLength: 2048 }
+                rsvpId: { type: string, maxLength: 128 }
+                force: { type: boolean, default: false }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ListCheckInResultResponse" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { description: "`NO_SESSION`, `NEEDS_FORCE`, `NOT_REGISTERED` or `CONFLICT` (not eligible).", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
         default: { $ref: "#/components/responses/Error" }
 
   /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/broadcasts/meta:
@@ -1142,6 +1549,10 @@ components:
     rsvpId: { name: rsvpId, in: path, required: true, schema: { type: string } }
     teamId: { name: teamId, in: path, required: true, schema: { type: string } }
     submissionId: { name: submissionId, in: path, required: true, schema: { type: string } }
+    sessionId: { name: sessionId, in: path, required: true, schema: { type: string } }
+    listId: { name: listId, in: path, required: true, schema: { type: string } }
+    trackId: { name: trackId, in: path, required: true, schema: { type: string }, description: A room (programme track) from `CheckInLists.rooms`. }
+    deviceId: { name: deviceId, in: path, required: true, schema: { type: string } }
 
   responses:
     Error:
@@ -1187,7 +1598,7 @@ components:
           additionalProperties: false
           required: [code, message]
           properties:
-            code: { type: string, enum: [INVALID_REQUEST, UNAUTHENTICATED, MFA_REQUIRED, EMAIL_VERIFICATION_REQUIRED, FORBIDDEN, NOT_FOUND, CONFLICT, NEEDS_FORCE, RATE_LIMITED, TEAM_REQUIRED, PASS_REQUIRED, TEAM_MEMBER, TEAM_INCOMPLETE, CAPACITY_FULL, JUDGING_CLOSED, INCOMPLETE_SCORES, NOT_VISIBLE, NOT_REGISTERED, INTERNAL_ERROR] }
+            code: { type: string, enum: [INVALID_REQUEST, UNAUTHENTICATED, MFA_REQUIRED, EMAIL_VERIFICATION_REQUIRED, FORBIDDEN, NOT_FOUND, CONFLICT, NEEDS_FORCE, RATE_LIMITED, TEAM_REQUIRED, PASS_REQUIRED, TEAM_MEMBER, TEAM_INCOMPLETE, CAPACITY_FULL, JUDGING_CLOSED, INCOMPLETE_SCORES, NOT_VISIBLE, NOT_REGISTERED, NO_SESSION, INTERNAL_ERROR] }
             message: { type: string, description: UI-safe text. }
             fieldErrors: { type: object, additionalProperties: { type: array, items: { type: string } } }
 
@@ -1252,6 +1663,10 @@ components:
     Collaboration:
       type: object
       additionalProperties: false
+      description: >-
+        A standalone-event co-organiser grant. Web-only grants (JUDGE, listed
+        under `judging` instead, and MANAGE_VOLUNTEERS for volunteer shifts)
+        are left out, and a grant made only of them is not listed.
       required: [organisation, eventId, eventTitle, permissions]
       properties:
         organisation: { type: object, additionalProperties: false, required: [slug, name], properties: { slug: { type: string }, name: { type: string } } }
@@ -1368,6 +1783,31 @@ components:
           oneOf:
             - { $ref: "#/components/schemas/MyTeam" }
             - { type: "null" }
+
+    AgendaSession:
+      type: object
+      additionalProperties: false
+      description: One starred, published session. Times are live times (delays included).
+      required: [id, slug, title, type, trackName, startDateTime, endDateTime, delayMinutes, speakers, clashesWith]
+      properties:
+        id: { type: string }
+        slug: { type: string }
+        title: { type: string }
+        type: { type: string }
+        trackName: { type: string }
+        startDateTime: { type: string, format: date-time }
+        endDateTime: { type: string, format: date-time }
+        delayMinutes: { type: integer, description: Minutes the session runs late; already included in the two times. }
+        speakers: { type: array, items: { type: string } }
+        clashesWith: { type: array, items: { type: string }, description: Ids of the other starred sessions that overlap this one at live times, counting this session's own overrun. }
+
+    Agenda:
+      type: object
+      additionalProperties: false
+      required: [open, sessions]
+      properties:
+        open: { type: boolean, description: False while the event isn't live or its organisers haven't turned personal agendas on; sessions is then empty and nothing can be starred. }
+        sessions: { type: array, items: { $ref: "#/components/schemas/AgendaSession" } }
 
     Registrations:
       type: object
@@ -1706,6 +2146,28 @@ components:
         firstCheckedInAt: { $ref: "#/components/schemas/NullableDateTime", description: "Per-day check-in only: the first entry on any day." }
         notAtMainEntryToday: { const: true, description: "1.2.0, event-group activities only: a main entry of the group runs today and this pass has no check-in there today. A note for staff; never blocks entry." }
 
+    WalkInForm:
+      type: object
+      additionalProperties: false
+      required: [available, questions, placesTaken, capacity, full, canOverride]
+      properties:
+        available: { type: boolean }
+        questions: { type: array, items: { $ref: "#/components/schemas/RegistrationField" } }
+        placesTaken: { type: [integer, "null"] }
+        capacity: { type: [integer, "null"] }
+        full: { type: boolean }
+        canOverride: { type: boolean }
+
+    WalkInAdded:
+      type: object
+      additionalProperties: false
+      required: [result, placesTaken, capacity, emailed]
+      properties:
+        result: { $ref: "#/components/schemas/CheckInResult" }
+        placesTaken: { type: integer }
+        capacity: { type: [integer, "null"] }
+        emailed: { type: boolean, description: The ticket was sent to the email given. }
+
     CheckInPreview:
       unevaluatedProperties: false
       allOf:
@@ -1731,6 +2193,150 @@ components:
       required: [rows]
       properties:
         rows: { type: array, items: { $ref: "#/components/schemas/Guest" } }
+
+    CheckInListSession:
+      type: object
+      additionalProperties: false
+      description: "1.9.0: a session list's programme session, at live times (delays included)."
+      required: [id, trackId, trackName, startDateTime, endDateTime]
+      properties:
+        id: { type: string }
+        trackId: { type: string, description: The room (programme track). }
+        trackName: { type: string }
+        startDateTime: { $ref: "#/components/schemas/DateTime" }
+        endDateTime: { $ref: "#/components/schemas/DateTime" }
+
+    CheckInList:
+      type: object
+      additionalProperties: false
+      description: "1.9.0: an open check-in list, the organiser's own (`session: null`) or a session list."
+      required: [id, name, requiresEntryCheckIn, eventDay, collected, eligible, session]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        requiresEntryCheckIn: { type: boolean, description: Guests must be checked in at entry first (on the list's day for per-day events). }
+        eventDay: { type: [string, "null"], pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Per-day check-in: the day this list belongs to, or null for any day." }
+        collected: { type: integer, description: Guests checked in to the list. }
+        eligible: { type: integer, description: "Confirmed guests, or those already checked in at entry when the list requires it." }
+        session:
+          oneOf:
+            - { $ref: "#/components/schemas/CheckInListSession" }
+            - { type: "null" }
+
+    RoomSession:
+      type: object
+      additionalProperties: false
+      description: "1.9.0: a session as room mode sees it. Scans go to it from `opensAt` (15 minutes before its live start) to its live end."
+      required: [listId, sessionId, title, startDateTime, endDateTime, opensAt]
+      properties:
+        listId: { type: string }
+        sessionId: { type: string }
+        title: { type: string }
+        startDateTime: { $ref: "#/components/schemas/DateTime" }
+        endDateTime: { $ref: "#/components/schemas/DateTime" }
+        opensAt: { $ref: "#/components/schemas/DateTime" }
+
+    CheckInRoom:
+      type: object
+      additionalProperties: false
+      required: [id, name, current, next]
+      properties:
+        id: { type: string, description: "The track id; use it with `.../check-in/rooms/{trackId}`." }
+        name: { type: string }
+        current:
+          description: The session open in this room when the response was made, or null.
+          oneOf:
+            - { $ref: "#/components/schemas/RoomSession" }
+            - { type: "null" }
+        next:
+          description: The next session to open in this room, or null.
+          oneOf:
+            - { $ref: "#/components/schemas/RoomSession" }
+            - { type: "null" }
+
+    CheckInLists:
+      type: object
+      additionalProperties: false
+      required: [generatedAt, lists, rooms]
+      properties:
+        generatedAt: { $ref: "#/components/schemas/DateTime" }
+        lists: { type: array, items: { $ref: "#/components/schemas/CheckInList" } }
+        rooms: { type: array, items: { $ref: "#/components/schemas/CheckInRoom" } }
+
+    ListCheckInResult:
+      type: object
+      additionalProperties: false
+      required: [listId, listName, rsvpId, displayName, email, status, alreadyCheckedIn, checkedInAt, entryCheckedInAt, message]
+      properties:
+        listId: { type: string }
+        listName: { type: string }
+        rsvpId: { type: string }
+        displayName: { type: string }
+        email: { type: [string, "null"] }
+        status: { $ref: "#/components/schemas/RsvpStatus" }
+        alreadyCheckedIn: { type: boolean }
+        checkedInAt: { $ref: "#/components/schemas/DateTime", description: "When the guest was checked in to the list (the earlier time when `alreadyCheckedIn`)." }
+        entryCheckedInAt: { $ref: "#/components/schemas/NullableDateTime", description: "Entry check-in, unchanged by list check-ins; for per-day events, entry on the list's day (or today)." }
+        message: { type: string, description: "\"Checked in to Swag\" or \"Already checked in to Swag at 10:42\", in the event's time zone." }
+        session:
+          type: object
+          additionalProperties: false
+          description: Room mode only, the session the server chose.
+          required: [id, title]
+          properties:
+            id: { type: string }
+            title: { type: string }
+
+    ListGuest:
+      type: object
+      additionalProperties: false
+      required: [rsvpId, displayName, email, status, entryCheckedInAt, listCheckedInAt]
+      properties:
+        rsvpId: { type: string }
+        displayName: { type: string }
+        email: { type: [string, "null"] }
+        status: { $ref: "#/components/schemas/RsvpStatus" }
+        entryCheckedInAt: { $ref: "#/components/schemas/NullableDateTime" }
+        listCheckedInAt: { $ref: "#/components/schemas/NullableDateTime" }
+
+    ListLookup:
+      type: object
+      additionalProperties: false
+      required: [rows]
+      properties:
+        rows: { type: array, items: { $ref: "#/components/schemas/ListGuest" } }
+
+    ListRosterGuest:
+      type: object
+      additionalProperties: false
+      required: [rsvpId, displayName, email, status, entryCheckedInAt, listCheckedInAt, eligible]
+      properties:
+        rsvpId: { type: string }
+        displayName: { type: string }
+        email: { type: [string, "null"] }
+        status: { $ref: "#/components/schemas/RsvpStatus" }
+        entryCheckedInAt: { $ref: "#/components/schemas/NullableDateTime" }
+        listCheckedInAt: { $ref: "#/components/schemas/NullableDateTime" }
+        eligible: { type: boolean, description: "Counted in the list's `eligible` number." }
+
+    ListRoster:
+      type: object
+      additionalProperties: false
+      required: [guests, nextCursor, counts]
+      properties:
+        guests: { type: array, items: { $ref: "#/components/schemas/ListRosterGuest" } }
+        nextCursor: { type: [string, "null"] }
+        counts:
+          description: Filter counts under the current search; first page only (null with a cursor).
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [all, collected, notCollected]
+              properties:
+                all: { type: integer }
+                collected: { type: integer }
+                notCollected: { type: integer }
+            - { type: "null" }
 
     CheckInStats:
       type: object
@@ -2091,10 +2697,16 @@ components:
     GuestDetailResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/GuestDetail" } } }
     UndoResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/Undo" } } }
     CheckInResultResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/CheckInResult" } } }
+    WalkInFormResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/WalkInForm" } } }
+    WalkInAddedResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/WalkInAdded" } } }
     CheckInPreviewResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/CheckInPreview" } } }
     LookupResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/Lookup" } } }
     CheckInStatsResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/CheckInStats" } } }
     RosterResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/Roster" } } }
+    CheckInListsResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/CheckInLists" } } }
+    ListCheckInResultResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/ListCheckInResult" } } }
+    ListLookupResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/ListLookup" } } }
+    ListRosterResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/ListRoster" } } }
     SyncResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/SyncResult" } } }
     BroadcastsMetaResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/BroadcastsMeta" } } }
     BroadcastCountResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { type: object, additionalProperties: false, required: [count], properties: { count: { type: integer } } } } }
@@ -2113,7 +2725,76 @@ components:
         registrationClosedReason: { type: [string, "null"], description: UI-safe reason when registration is closed. }
         registrationManuallyClosed: { type: boolean }
     RegistrationStateResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/RegistrationState" } } }
+    Following:
+      type: object
+      additionalProperties: false
+      required: [organisations]
+      properties:
+        organisations:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [slug, name, logoUrl, followingSince]
+            properties:
+              slug: { type: string }
+              name: { type: string }
+              logoUrl: { type: [string, "null"], format: uri }
+              followingSince: { type: string, format: date-time }
+    FollowResult:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { type: string, enum: [following, confirmation_sent] }
+    PushCategory: { type: string, enum: [essential, event_messages, org_announcements, organiser] }
+    PushDevice:
+      type: object
+      additionalProperties: false
+      required: [id, platform, label, createdAt, lastSuccessAt, mutedCategories, thisApp]
+      properties:
+        id: { type: string }
+        platform: { type: string, enum: [web, android, ios] }
+        label: { type: [string, "null"], description: "Such as `Firefox on Android` or `Pixel 8 (Android app)`." }
+        createdAt: { type: string, format: date-time }
+        lastSuccessAt: { $ref: "#/components/schemas/NullableDateTime" }
+        mutedCategories: { type: array, items: { $ref: "#/components/schemas/PushCategory" } }
+        thisApp: { type: boolean, description: Registered by the app session making the request. }
+    PushDevices:
+      type: object
+      additionalProperties: false
+      required: [available, categories, devices]
+      properties:
+        available:
+          type: object
+          additionalProperties: false
+          required: [android, ios]
+          properties:
+            android: { type: boolean }
+            ios: { type: boolean }
+        categories:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [key, label, description]
+            properties:
+              key: { $ref: "#/components/schemas/PushCategory" }
+              label: { type: string }
+              description: { type: string }
+        devices: { type: array, items: { $ref: "#/components/schemas/PushDevice" } }
+    PushDeviceResult:
+      type: object
+      additionalProperties: false
+      required: [device]
+      properties:
+        device: { $ref: "#/components/schemas/PushDevice" }
+    PushDevicesResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/PushDevices" } } }
+    PushDeviceResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/PushDeviceResult" } } }
+    FollowingResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/Following" } } }
+    FollowResultResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/FollowResult" } } }
     MyTeamResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/MyTeamResult" } } }
+    AgendaResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/Agenda" } } }
     TeamListResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/TeamList" } } }
     TeamResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/OrganiserTeam" } } }
     JudgeSubmissionListResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/JudgeSubmissionList" } } }

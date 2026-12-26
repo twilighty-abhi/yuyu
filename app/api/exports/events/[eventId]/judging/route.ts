@@ -4,6 +4,7 @@ import { planJudgingResultsExport, planJudgingSubmissionsExport } from "@/lib/co
 import { csvStreamResponse, exportFilename, exportFilterNames, exportNotFound } from "@/lib/csvExport";
 import { prisma } from "@/lib/db";
 import { resolveJudgingOrganiser } from "@/lib/judgingAccess";
+import { getMembership, hasOrgPermission } from "@/lib/permissions";
 import { parseJudgingExportSearchParams } from "@/lib/judgingExport";
 
 export const dynamic = "force-dynamic";
@@ -50,6 +51,8 @@ export async function GET(request: Request, context: RouteContext) {
 
   const ctx = await resolveJudgingOrganiser(userId, event.organisation.slug, event.id);
   if (!ctx) return exportNotFound();
+  // Judging CSVs are guest data downloads too (exports.attendees).
+  if (!hasOrgPermission(await getMembership(userId, ctx.organisationId), "exports.attendees")) return exportNotFound();
 
   if (view.view === "submissions") {
     const plan = await planJudgingSubmissionsExport(ctx, { query: view.query, status: view.status });

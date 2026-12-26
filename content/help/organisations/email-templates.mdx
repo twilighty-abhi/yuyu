@@ -49,7 +49,13 @@ Values are written in double curly brackets and are filled in for each recipient
 - **Blocks** such as `{{childTickets}}` or `{{passes}}` are ready-made lists Yuyu builds, for example every child's ticket.
 - **Yes/no switches** show part of an email only sometimes: `{{#if isReminder}}This is a reminder.{{/if}}`. Use `{{else}}` for the other case, and `{{#if teamName}}…{{/if}}` to show something only when a value is there.
 
-Each email has one link it exists to deliver, such as the ticket in **Registration confirmed**. You can't save the email without it.
+Each email has one link it exists to deliver, such as the ticket in **Registration confirmed**. You can't save the email without it, and it has to be shown, not only tested: `{{#if ticketUrl}}Your ticket is ready.{{/if}}` checks that there is a ticket but never puts the link in the email. Put the link where everyone sees it, for example `<a href="{{ticketUrl}}">Open my ticket</a>`, outside any condition or inside `{{#if ticketUrl}}`. A link that only appears under a condition on something else (such as `{{#if teamName}}`), or only after `{{else}}`, is an error too, because some people would get the email without it.
+
+### The unsubscribe link
+
+Guests can stop invitations, **Are you still coming?** questions and results announcements (see [Stopping emails from an organiser](/help/attending/stopping-emails)). Those emails, and your layout, offer `{{unsubscribeUrl}}`: the recipient's own page for stopping these emails. It is a private link, so use it as a whole link, for example `{{#if unsubscribeUrl}}<a href="{{unsubscribeUrl}}">Unsubscribe</a>{{/if}}`. It is empty in emails people can't unsubscribe from, such as tickets, so the `{{#if}}` hides the link there.
+
+Every layout preset already includes it. If your layout, or a complete HTML email, leaves it out, the check shows a note under **Worth a look** and Yuyu adds its own short unsubscribe line at the bottom of those emails, so the link is never missing.
 
 ## Upload your own HTML
 
@@ -63,6 +69,14 @@ Before anything is saved, Yuyu checks and cleans the HTML:
 
 **Download** saves the editor's HTML as a file, so you can keep a copy or edit it elsewhere.
 
+### Drafting with an AI assistant
+
+An AI assistant can draft a template for you. Tell it which email you want and which values it may use (**Insert value** lists them). Then paste its draft into the editor, read the preview and any errors, and send yourself a test before you save. Check that the button or link the email exists for, such as the ticket link, is really there. The editor's check is what counts, whoever wrote the HTML.
+
+## Drafts from an AI assistant
+
+If your organisation lets an AI assistant (connected through MCP) work on email templates, it can save a design as a draft. A draft never changes the emails Yuyu sends. Emails with a draft are marked **Draft to review** in the list. Open one and you'll see **Draft from an AI assistant**: choose **Review draft** to load it into the editor with its preview, then save it to start using it, or **Discard draft** to throw it away.
+
 ## Go back to Yuyu's design
 
 Open the email or the layout and choose **Use Yuyu's email** or **Use Yuyu's layout**. Your version is deleted.
@@ -71,6 +85,7 @@ Open the email or the layout and choose **Use Yuyu's email** or **Use Yuyu's lay
 
 - A saved design is used from the next email Yuyu sends, including emails still waiting in the queue. Emails already delivered don't change.
 - If a saved design ever can't be used for one email, for example because a value it needs is missing, Yuyu sends its own version of that email instead, so nobody misses a ticket.
+- A saved design that no longer passes the checks, for example one saved before a check was tightened, is marked **Needs attention** in the list. Yuyu sends its own email (or, for the layout, its own design) until you open it, fix what it lists under **Errors**, and save.
 - The plain-text version that some email apps show is made from your design automatically.
 - Emails over about 100 KB are cut short by Gmail, so templates are limited to that size.
 - Organiser emails sent from an event's **Emails** tab have their own designs and are not changed here.

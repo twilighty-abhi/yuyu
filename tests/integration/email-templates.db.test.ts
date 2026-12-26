@@ -36,6 +36,7 @@ vi.mock("@/lib/email/transporter", async (importOriginal) => ({
 import { prisma } from "@/lib/db";
 import { previewEmailTemplate, resetEmailTemplate, saveEmailTemplate, sendEmailTemplateTest } from "@/app/actions/email-templates";
 import { deliverOutboxBatch, enqueueRsvpConfirmation } from "@/lib/outbox";
+import { listOrganisationEmailTemplates } from "@/lib/emailTemplates/management";
 import { clearOutboxQueue } from "../helpers/queues";
 
 const suffix = randomUUID().replace(/-/g, "").slice(0, 12);
@@ -114,7 +115,7 @@ describe("organisation email templates", () => {
     const draft = { organisationSlug: orgSlug, kind: "registration-confirmed", html: ticketTemplate, subject: "Hi {{event}}" };
     expect((await saveEmailTemplate(draft)).ok).toBe(false);
     as(memberId);
-    expect(await saveEmailTemplate(draft)).toMatchObject({ ok: false, error: expect.stringMatching(/owners and admins/) });
+    expect(await saveEmailTemplate(draft)).toMatchObject({ ok: false, error: expect.stringMatching(/do not have permission/) });
     expect((await previewEmailTemplate(draft)).ok).toBe(false);
     expect((await resetEmailTemplate({ organisationSlug: orgSlug, kind: "registration-confirmed" })).ok).toBe(false);
     as(otherAdminId);
@@ -202,6 +203,38 @@ describe("organisation email templates", () => {
     const [message] = await deliverAndTake();
     expect(message?.subject).toBe(`RSVP Confirmed: Meetup meetup-${suffix}`);
     expect(message?.html).toContain("View Your Ticket");
+  });
+
+  it("falls back to Yuyu's email for a stored template that only tests its required link, and marks it for attention", async () => {
+    // Passed the check before a required value had to be shown, not only tested.
+    const onlyTested = "<p>{{greeting}}</p>{{#if ticketUrl}}<p>Your ticket is ready.</p>{{/if}}";
+    await prisma.organisationEmailTemplate.update({
+      where: { organisationId_kind: { organisationId: orgId, kind: "registration-confirmed" } },
+      data: { html: onlyTested },
+    });
+    const rows = await listOrganisationEmailTemplates(orgId);
+    expect(rows.find((row) => row.id === "registration-confirmed")?.needsAttention).toBe(true);
+    expect(rows.find((row) => row.id === "layout")?.needsAttention).toBe(false);
+
+    await guestTicket(eventId, `guest-r-${suffix}@example.test`);
+    const [message] = await deliverAndTake();
+    expect(message?.subject).toBe(`RSVP Confirmed: Meetup meetup-${suffix}`);
+    expect(message?.html).toContain("View Your Ticket");
+    expect(message?.html).toMatch(/href="https?:\/\/[^"]+\/ticket\/[^"]+"/);
+    expect(message?.html).not.toContain("Your ticket is ready.");
+
+    as(ownerId);
+    const result = await saveEmailTemplate({ organisationSlug: orgSlug, kind: "registration-confirmed", html: onlyTested, subject: "Hi {{event}}" });
+    expect(result.ok).toBe(false);
+    expect(result.issues?.filter((issue) => issue.severity === "error").map((issue) => issue.message).join("\n")).toMatch(/must show \{\{ticketUrl\}\}, not only test it/);
+
+    // Fixed: shown inside its own condition, it is used again and no longer flagged.
+    expect((await saveEmailTemplate({ organisationSlug: orgSlug, kind: "registration-confirmed", html: '{{#if ticketUrl}}<p id="own-condition"><a href="{{ticketUrl}}">Ticket</a></p>{{/if}}', subject: "Hi {{event}}" })).ok).toBe(true);
+    expect((await listOrganisationEmailTemplates(orgId)).find((row) => row.id === "registration-confirmed")?.needsAttention).toBe(false);
+    await guestTicket(eventId, `guest-s-${suffix}@example.test`);
+    const [fixed] = await deliverAndTake();
+    expect(fixed?.html).toContain('id="own-condition"');
+    expect(fixed?.html).toMatch(/href="https?:\/\/[^"]+\/ticket\/[^"]+"/);
   });
 
   it("previews a draft with sample values", async () => {

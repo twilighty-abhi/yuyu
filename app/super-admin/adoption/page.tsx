@@ -30,6 +30,11 @@ export default async function SuperAdminAdoptionPage() {
         <StatTile className="rounded-2xl" label={`Events, last ${RECENT_DAYS} days`} value={data.recentEvents.toLocaleString("en-GB")} hint="Started in that time" />
         <StatTile className="rounded-2xl" label="Active organisers" value={data.activeOrganisers.week.toLocaleString("en-GB")} hint={`Changed something this week · ${data.activeOrganisers.month.toLocaleString("en-GB")} in 4 weeks`} />
         <StatTile className="rounded-2xl" label="App users" value={data.appUsers.toLocaleString("en-GB")} hint={`Used the Yuyu app in the last ${ACTIVE_DAYS} days`} />
+        <StatTile className="rounded-2xl" label="Accounts deleted" value={data.accountLifecycle.deletedRecently.toLocaleString("en-GB")} hint={`Last ${RECENT_DAYS} days · ${data.accountLifecycle.pendingDeletions.toLocaleString("en-GB")} waiting`} href="/super-admin/deletions" />
+        <StatTile className="rounded-2xl" label="Email addresses changed" value={data.accountLifecycle.emailChangesRecently.toLocaleString("en-GB")} hint={`By their owners, last ${RECENT_DAYS} days`} />
+        <StatTile className="rounded-2xl" label="Guests' data links sent" value={data.guestDataRequests.linksSent.toLocaleString("en-GB")} hint={`From Your registrations, last ${RECENT_DAYS} days · ${data.guestDataRequests.removals.toLocaleString("en-GB")} removals of details`} />
+        <StatTile className="rounded-2xl" label="Personal calendar feeds" value={data.calendarFeeds.links.toLocaleString("en-GB")} hint={`${data.calendarFeeds.used.toLocaleString("en-GB")} read by a calendar app in the last ${ACTIVE_DAYS} days`} />
+        <StatTile className="rounded-2xl" label="Push notification devices" value={data.pushDevices.total.toLocaleString("en-GB")} hint={`${data.pushDevices.tickets.toLocaleString("en-GB")} turned on from a ticket page, ${data.pushDevices.apps.toLocaleString("en-GB")} in the Yuyu apps`} />
       </div>
 
       <p className="text-body-ui text-ink-muted">
@@ -37,6 +42,15 @@ export default async function SuperAdminAdoptionPage() {
         {data.pageAnalyticsEnabled ? "" : ", so no new visits are counted"}. Change it under{" "}
         <Link href="/super-admin/settings" className="font-semibold text-ink underline underline-offset-2 hover:no-underline">
           Settings → Count page visits and registration form use
+        </Link>
+        .
+      </p>
+
+      <p className="text-body-ui text-ink-muted">
+        The bounce mailbox is <strong className="font-semibold text-ink">{data.bounceMailbox.enabled ? "on" : "off"}</strong>
+        {data.bounceMailbox.enabled || data.bounceMailbox.recorded > 0 ? `; it recorded ${data.bounceMailbox.recorded.toLocaleString("en-GB")} new suppression${data.bounceMailbox.recorded === 1 ? "" : "s"} in the last ${RECENT_DAYS} days` : ""}. Set it up under{" "}
+        <Link href="/super-admin/email" className="font-semibold text-ink underline underline-offset-2 hover:no-underline">
+          Email → Bounce mailbox
         </Link>
         .
       </p>
@@ -66,7 +80,7 @@ export default async function SuperAdminAdoptionPage() {
                     <TD className="text-right tabular-nums">{feature.organisations.toLocaleString("en-GB")}</TD>
                     <TD className="text-right tabular-nums">{formatShare(feature.organisations, base)}</TD>
                     <TD className="text-right tabular-nums">
-                      {feature.recent == null ? "—" : group === "Organisation" ? `${feature.recent.toLocaleString("en-GB")} new` : `${feature.recent.toLocaleString("en-GB")} · ${formatShare(feature.recent, data.recentEvents)}`}
+                      {feature.recent == null ? "—" : group === "Organisation" ? `${feature.recent.toLocaleString("en-GB")} ${feature.recentLabel ?? "new"}` : `${feature.recent.toLocaleString("en-GB")} · ${formatShare(feature.recent, data.recentEvents)}`}
                     </TD>
                   </TR>
                 ))}

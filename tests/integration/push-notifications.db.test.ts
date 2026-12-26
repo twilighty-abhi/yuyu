@@ -37,7 +37,7 @@ import {
   subscribeTicketPushDevice,
   ticketPushOffer,
 } from "@/lib/core/push";
-import { generateWebPushKeyPair, removeWebPushKeyPair, setWebPushEnabled } from "@/lib/core/pushSettings";
+import { generateWebPushKeyPair, removeWebPushKeyPair, setWebPushEnabled, setWebPushSubject } from "@/lib/core/pushSettings";
 import { getWebPushPublicKey, loadWebPushSender } from "@/lib/push/settings";
 import { decryptWebPushSubscription } from "@/lib/push/secrets";
 import { effectiveStarts, loadProgrammeSessions, queueEventChangedPush, queueFollowerNewEventPush, queueStarredSessionsMovedPush } from "@/lib/push/notify";
@@ -128,11 +128,14 @@ beforeEach(async () => {
   await clearPushQueue();
   await generateWebPushKeyPair();
   await setWebPushEnabled(true);
+  // A saved contact: the test environment's public address may be http:, which is no subject.
+  await setWebPushSubject("mailto:ops@example.org");
 });
 
 afterAll(async () => {
   identity.id = "";
   await removeWebPushKeyPair();
+  await setWebPushSubject("");
   await prisma.auditEvent.deleteMany({ where: { organisationId: { in: [ids.orgA, ids.orgB] } } });
   await prisma.organisation.deleteMany({ where: { id: { in: [ids.orgA, ids.orgB] } } });
   await prisma.user.deleteMany({ where: { email: { endsWith: `-${suffix}@example.test` } } });
@@ -153,6 +156,21 @@ describe("instance settings", () => {
     const sender = await loadWebPushSender();
     expect(sender?.keys.publicKey).toBe(publicKey);
     expect(row.webPushPrivateKeyEncrypted).not.toContain(sender!.keys.privateKey);
+  });
+
+  it("signs nothing without a usable contact: an http: public address is no subject", async () => {
+    try {
+      vi.stubEnv("AUTH_URL", "");
+      vi.stubEnv("NEXT_PUBLIC_BASE_URL", "http://events.example.org");
+      await setWebPushSubject("");
+      expect(await loadWebPushSender()).toBeNull();
+      vi.stubEnv("NEXT_PUBLIC_BASE_URL", "https://events.example.org");
+      expect((await loadWebPushSender())?.subject).toBe("https://events.example.org");
+      await setWebPushSubject("mailto:ops@example.org");
+      expect((await loadWebPushSender())?.subject).toBe("mailto:ops@example.org");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("refuses devices and queues nothing while it is off", async () => {

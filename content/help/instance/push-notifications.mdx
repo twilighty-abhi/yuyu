@@ -1,4 +1,4 @@
-Push notifications let people get notifications in their browser or the installed web app: you're in, an event cancelled or moved, a starred session moved, organisers' **Send push** messages, new events from organisations they follow, and new sign-ups for organisers to approve. They are off until you turn them on here; until then nobody sees any change.
+Push notifications let people get notifications in their browser, the installed web app or the Yuyu apps for Android and iOS: you're in, an event cancelled or moved, a starred session moved, organisers' **Send push** messages, new events from organisations they follow, and new sign-ups for organisers to approve. They are off until you turn them on here; until then nobody sees any change. Browsers, the Android app and the iOS app are three separate channels: turn on the ones you use.
 
 ## Turn on push notifications
 
@@ -21,19 +21,55 @@ People can now turn notifications on in **Account** → **Notifications** and, a
 
 Turning the switch off stops sending and hides the options, but keeps the devices people turned on, so turning it back on resumes.
 
+## Turn on notifications in the Android app
+
+The Android app receives notifications through Firebase Cloud Messaging. You need the Firebase project the app is built with.
+
+<Steps>
+
+1. In the Firebase console, open the project, then **Project settings** → **Service accounts**, and choose **Generate new private key**. A JSON file downloads.
+2. In Yuyu, open **Super admin** → **Settings** → **Push notifications** → **Android app (Firebase Cloud Messaging)**.
+3. Paste the whole file into **Service account key file** and choose **Save service account**. Only the project id is shown afterwards; the key is stored encrypted.
+4. Turn on **Android app notifications**.
+
+</Steps>
+
+## Turn on notifications in the iOS app
+
+The iOS app receives notifications through the Apple Push Notification service, with a signing key from the Apple developer account that publishes the app.
+
+<Steps>
+
+1. In the Apple developer account, open **Certificates, Identifiers & Profiles** → **Keys** and create a key with **Apple Push Notifications service (APNs)** enabled. Download the `.p8` file (Apple lets you download it once) and note its **Key ID** and your **Team ID**.
+2. In Yuyu, open **Super admin** → **Settings** → **Push notifications** → **iOS app (Apple Push Notification service)**.
+3. Enter the **Team ID**, the **Key ID** and the app's **Bundle ID**, paste the contents of the `.p8` file into **Signing key** and choose **Save APNs settings**. Later, leave the key blank to keep the saved one.
+4. Turn on **Use Apple's development service** only for builds installed from Xcode; App Store and TestFlight builds use the production service.
+5. Turn on **iOS app notifications**.
+
+</Steps>
+
+People who signed in to the app can then allow notifications there. Their phones show in **Account** → **Notifications** with their browsers.
+
+<Callout kind="warning">
+
+A phone's registration works only with the Firebase project, or the bundle ID and Apple service, it was made for. Saving a different project, bundle ID or service, or choosing **Remove**, forgets that platform's phones. The app registers again the next time it opens. A new key for the same project or app keeps them.
+
+</Callout>
+
 ## What the server needs
 
 - Outgoing HTTPS to the browsers' push services: `fcm.googleapis.com` (Chrome, Edge on Android and most Android browsers), `updates.push.services.mozilla.com` (Firefox), `web.push.apple.com` (Safari) and hosts under `notify.windows.com` (Edge on Windows). Allow them if your server's outgoing traffic is filtered. Yuyu sends to no other address.
 - The same `MFA_ENCRYPTION_KEY` on every replica. If it changes, the saved key can't be read and nothing is sent; the settings card says so, and generating a new key pair fixes it.
+- For the apps: outgoing HTTPS to `oauth2.googleapis.com` and `fcm.googleapis.com` (Android) and to `api.push.apple.com` over HTTP/2 (iOS; `api.sandbox.push.apple.com` for development builds).
 - The scheduler that sends email also sends notifications, once a minute, outside the email sending rate.
 
 ## How sending works
 
-Each notification is encrypted for the one browser it is for, so the push service carrying it can't read it, and holds short text and a link to a page of this site, never a ticket. Notifications that can't be delivered in time are dropped (a session change after a few hours, others after one to three days). A device the push service reports as gone is removed at once; one that fails five notifications in a row is removed too.
+Each notification for a browser is encrypted for that browser, so the push service carrying it can't read it. App notifications go through Google's and Apple's services. Every notification holds short text and a link to a page of this site, never a ticket. Notifications that can't be delivered in time are dropped (a session change after a few hours, others after one to three days). A device the push service reports as gone is removed at once; one that fails five notifications in a row is removed too. A failure caused by the saved credentials (a revoked service account or key) never removes anyone's phone: fix the settings and sending resumes.
 
-Every change on this card is recorded in the audit log as `WEB_PUSH_SETTINGS_UPDATED`, without any key. **Adoption** shows how many devices have notifications on and how many organisations used **Send push**.
+Every change is recorded in the audit log, as `WEB_PUSH_SETTINGS_UPDATED` for browsers and `APP_PUSH_SETTINGS_UPDATED` for the apps, without any key. **Adoption** shows how many devices have notifications on, how many are phones, and how many organisations used **Send push**.
 
 ## Good to know
 
-- Apps for Android and iOS will use the same notifications through their own push services in a later release.
+- A phone stops getting notifications when someone signs out of the app, uses **Sign out everywhere** or changes their password; the app registers it again after the next sign-in.
 - See [Personal data in Yuyu](/help/instance/personal-data) for what is kept about devices and for how long.

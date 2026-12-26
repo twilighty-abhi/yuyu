@@ -154,13 +154,14 @@ Roadmap 4.1. Off by default (roadmap rule 1): an organiser with **Publish and sc
 
 ### Push notifications
 
-[Push notifications](PUSH_NOTIFICATIONS.md) (roadmap 5.4, part 1: web push). Off until a super admin generates a key pair and turns it on in **Super admin → Settings → Push notifications**.
+[Push notifications](PUSH_NOTIFICATIONS.md) (roadmap 5.4: web push, and the Yuyu Android and iOS apps). Off until a super admin turns a channel on in **Super admin → Settings → Push notifications**: web push with a generated key pair, the Android app through Firebase Cloud Messaging (HTTP v1) with the Firebase project's service account, the iOS app through APNs with a token-auth signing key. Each channel is separate and off by default.
 
 - People turn notifications on in their browser or the installed web app: **Account → Notifications** for an account (this browser, and every device with its own categories and **Remove**), or **Notifications** on the ticket page for a guest without an account (owner decision). Signing out removes the account's device in that browser; **Sign out everywhere** stops every browser.
 - **What is pushed**: you're in (approved or off the waitlist); an event cancelled or moved (a live event's date, time or place); a starred session moved or running late; an organiser's **Send push**; a new event from an organisation you follow (with the organiser's announcement); and, for organisers, new sign-ups waiting for approval (hourly digest). Each device chooses categories (**Your registrations**, **Messages from organisers**, **Organisations you follow**, **For organisers**), separate from email preferences.
 - **Send push** on the event's Emails tab: up to 180 characters to the chosen guests' devices, titled with the event and opening its page; `guests.email`, shows the reach first, confirmed, audited with counts only.
 - Its own queue (`PushMessage`), outside the email send rate, taking turns between organisations; encrypted to each browser (RFC 8291) and signed with VAPID; devices the push service reports gone, or that fail five messages in a row, are removed. Short text and a link on this site only, never a ticket link.
-- Devices are in the personal data export (never the endpoint) and deleted with the account; ticket devices go 7 days after the event. The Android and iOS apps follow in part 2.
+- **The Yuyu apps** register the phone through the mobile API (`GET`/`POST /api/mobile/v1/me/push-devices`, `PATCH`/`DELETE .../:deviceId`, contract 1.9.0): its FCM or APNs token, tied to the app session, so signing the app out (or **Sign out everywhere**, or a password change) removes the phone. Phones show in Account → Notifications beside browsers, with their own categories. A tap opens a path on this site; payloads never carry a token.
+- Devices are in the personal data export (never the endpoint or token) and deleted with the account; ticket devices go 7 days after the event. The app changes themselves are planned in the Android and iOS repositories.
 
 ### Bounce and complaint handling
 

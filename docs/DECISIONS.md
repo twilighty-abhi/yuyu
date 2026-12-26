@@ -723,6 +723,20 @@ the plan left room:
   would also sort before `20270205020000_speaker_call`, which creates the
   table).
 
+## 2026-12-25: Push notifications, part 2: app channels per platform, phones tied to their app session
+
+Roadmap item 5.4 ([Push notifications](PUSH_NOTIFICATIONS.md#the-yuyu-apps)), part 2 (`feat/push-mobile`: FCM, APNs and the mobile API). Decisions this work relies on:
+
+- **Guests without an account may allow push from the ticket page** (open question 7, recommended option accepted by the owner, 2026-12-25). Part 2 changes nothing there: the apps are for accounts, and a phone registers only through a signed-in mobile session.
+- **Each app channel is its own switch**, separate from web push and off by default (roadmap rule 1), with write-only encrypted credentials like the other instance secrets. Push counts as on, for queueing, Account → Notifications and **Send push**, when any channel is on; only devices of channels that are on are queued or claimed, so turning one channel off never fails the others' notices, and its queued rows wait and expire.
+- **FCM HTTP v1 and APNs token auth, on `jose` and `node:http2`, no new dependency.** The legacy FCM API is gone and certificate-based APNs needs a yearly certificate; a token-auth key does not expire. The OAuth access token and the APNs provider token are cached per credential (a minute before expiry, and 50 minutes, within Apple's 20 to 60 minute window). Only the fixed Google and Apple hosts are called; the key file's `token_uri` is ignored.
+- **A phone is tied to its app session** (`PushSubscription.mobileSessionId`, which part 1 created for this). Signing the app out, **Sign out everywhere**, a password change and a refresh-token reuse delete it in the same transaction; a session revoked another way or no longer refreshable gets nothing and is purged hourly. One app session holds one token, so a rotated token replaces the old row. A token another account registered moves to the new account, as browsers do.
+- **The digest of an app token is taken over `<platform>:<token>`** and the ciphertext carries the platform, so an Android and an iOS token can never be confused and a stored token is used only on its own channel. APNs tokens are stored lower-case.
+- **Only "gone" deletes a phone at once** (FCM `404`/`UNREGISTERED`, APNs `410`). APNs `BadDeviceToken` and `DeviceTokenNotForTopic` fail the message and count toward the five-in-a-row rule rather than deleting at once: a wrong development/production setting would otherwise wipe every iPhone in one pass. Refusals of our own credentials or settings (FCM `401`/`403`, `SENDER_ID_MISMATCH`, `THIRD_PARTY_AUTH_ERROR`; APNs `403` and topic errors) are the channel's fault and never count against a device.
+- **Changing the Firebase project, the bundle ID or the APNs environment, or removing a channel's credentials, deletes that platform's phones**, because their tokens no longer work; a new key for the same project or app keeps them. The apps register again the next time they open.
+- **The mobile API adds four routes and no error code**: a channel that is off answers `409 CONFLICT` with a message, so contract 1.9.0 is additive. A registration keeps the device's categories (changed with `PATCH`), so an app re-registering on every launch never resets them. Device changes are personal preferences and not audited, as on the web.
+- **The migration is named `20270210180000_push_app_channels`**, not the reserved `20270203180000_…`, so it sorts after the migrations already merged into the roadmap branch (roadmap rule 4, `scripts/check-migration-order.mjs`). It adds only `InstanceSetting` columns: no enum value.
+
 ## 2026-12-25: Push notifications, part 1: per-device choices, the browsers' push services only, notices queued with the change they describe
 
 Roadmap item 5.4 ([Push notifications](PUSH_NOTIFICATIONS.md)), part 1 (web push and the queue). Decisions this work relies on:

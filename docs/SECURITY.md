@@ -154,6 +154,24 @@ only. Payloads hold short text and a path on this site (a database CHECK
 refuses any other link), never a ticket or other bearer link; the service
 worker opens only same-origin paths.
 
+The Yuyu apps' device tokens (FCM registration tokens, APNs device tokens)
+are bearer values too: registered only through a live mobile session of the
+account (`POST /api/mobile/v1/me/push-devices`), checked for their
+platform's shape before they are stored or placed in a request path, kept
+as AES-GCM ciphertext bound to their platform, found by a SHA-256 digest of
+`<platform>:<token>`, and never returned, logged, audited or exported. A
+phone is tied to the app session that registered it: signing out, **Sign
+out everywhere**, a password change and a refresh-token reuse delete it,
+and a revoked or expired session gets nothing. The app routes act on the
+caller's own devices only; anyone else's device is `NOT_FOUND`. The FCM
+service account and the APNs signing key are write-only super-admin
+inputs, encrypted with a purpose prefix under the domain-separated instance
+key and decrypted only by the worker to send; the worker calls only
+`oauth2.googleapis.com`, `fcm.googleapis.com` and Apple's two APNs hosts
+(never a `token_uri` from the key file), with timeouts and no redirects, and
+keeps only FCM's error code or Apple's `reason` from an answer. A refusal of
+our credentials never counts toward deleting a device.
+
 ### Guests' data request links
 
 `/my-data` ([Account deletion](ACCOUNT_DELETION.md#guests-without-an-account))

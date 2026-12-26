@@ -2255,3 +2255,36 @@ if they really are invalid. A cleared image simply disappears from its page.
   rollback expire unsent (the clean-up drops them after the roll-forward).
   An image-only rollback is safe. To remove everything after rolling back for
   good: `DROP TABLE "PushMessage", "PushSubscription"; ALTER TABLE "InstanceSetting" DROP COLUMN "webPushEnabled", DROP COLUMN "webPushPublicKey", DROP COLUMN "webPushPrivateKeyEncrypted", DROP COLUMN "webPushSubject";`.
+
+### `20270210180000_push_app_channels`
+
+- **What it adds.** Push notifications, part 2 ([Push notifications](PUSH_NOTIFICATIONS.md#the-app-channels)):
+  nine columns on `InstanceSetting` for the app channels: `fcmEnabled`
+  (default false), `fcmProjectId`, `fcmServiceAccountEncrypted`,
+  `apnsEnabled` (default false), `apnsTeamId`, `apnsKeyId`, `apnsBundleId`,
+  `apnsPrivateKeyEncrypted` and `apnsSandbox` (default false). No new table,
+  constraint or enum value; app devices use the existing `PushSubscription`
+  rows (`platform` `android` or `ios`, with `mobileSessionId`).
+- **Locks.** One `ALTER TABLE` on the one-row `InstanceSetting` adding
+  nullable columns and constant defaults: a catalogue-only change under a
+  brief ACCESS EXCLUSIVE lock on that table alone. Nothing else is locked or
+  scanned.
+- **Configuration.** None by default: both app channels are off. To use
+  them, a super admin saves the Firebase project's service account key file
+  (Android) and the APNs Team ID, Key ID, bundle ID and `.p8` signing key
+  (iOS) in Super admin → Settings → Push notifications and turns each on. The
+  instance must reach `oauth2.googleapis.com` and `fcm.googleapis.com`
+  (Android) and `api.push.apple.com` over HTTP/2 (iOS; or
+  `api.sandbox.push.apple.com` for development builds) over HTTPS; allow
+  them in an egress firewall. The secrets are encrypted with
+  `MFA_ENCRYPTION_KEY`; rotating that key makes them unreadable (paste them
+  again). Delivery runs in the existing scheduler pass.
+- **Mobile API.** Contract 1.9.0 adds `/api/mobile/v1/me/push-devices`
+  (new paths only). Apps that do not call it are unaffected.
+- **Rollback.** The previous release ignores the columns. While web push is
+  on, its worker fails queued notifications for `android` and `ios` devices
+  (it has no app channel) and, after five, deletes the phone; its mobile API
+  has no route to register one. Phones get nothing until the roll-forward,
+  and the app registers again then. An image-only
+  rollback is safe. To remove the columns after rolling back for good:
+  `ALTER TABLE "InstanceSetting" DROP COLUMN "fcmEnabled", DROP COLUMN "fcmProjectId", DROP COLUMN "fcmServiceAccountEncrypted", DROP COLUMN "apnsEnabled", DROP COLUMN "apnsTeamId", DROP COLUMN "apnsKeyId", DROP COLUMN "apnsBundleId", DROP COLUMN "apnsPrivateKeyEncrypted", DROP COLUMN "apnsSandbox"; DELETE FROM "PushSubscription" WHERE "platform" IN ('android', 'ios');`.

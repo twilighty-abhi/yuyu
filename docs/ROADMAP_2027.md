@@ -15,7 +15,7 @@ The 22 features the owner chose, grouped into seven phases, and Phase 8, added o
 | 2 | Privacy lifecycle | 2.1 Personal data registry · 2.2 Self-service account deletion · 2.3 Retention policies | 1.2 |
 | 3 | Reach | 3.1 Event structured data · 3.2 Calendar feeds · 3.3 Follow an organisation · 3.4 Speaker and sponsor share kits | 1.2, 2.1 |
 | 4 | Programme | 4.1 Personal agenda · 4.2 Session check-in · 4.3 "Now and next" screen · 4.5 Speaker portal (4.4 Call for speakers shipped: [Call for speakers](SPEAKER_CALL.md)) | 1.1, 2.1, 3.2 |
-| 5 | Venue day | 5.1 On-the-spot registration · 5.4 Push notifications (5.3 Wallet passes shipped: [Wallet passes](WALLET_PASSES.md)) | 1.2, 4.1 |
+| 5 | Venue day | 5.1 On-the-spot registration (5.3 Wallet passes shipped: [Wallet passes](WALLET_PASSES.md); 5.4 Push notifications shipped: [Push notifications](PUSH_NOTIFICATIONS.md)) | 1.2, 4.1 |
 | 6 | People | 6.1 Volunteer shifts · 6.3 Custom roles and per-action permissions (6.2 Sponsor portal shipped: [Sponsor portal](SPONSOR_PORTAL.md)) | 1.1, 2.1 |
 | 7 | Integrations | 7.2 Google Sheets and Notion sync (7.1 Machine API writes and wider reads shipped: [API](API.md)) | 1.1, 2.1 |
 | 8 | AI assistants | 8.1 Agent reference for email templates · 8.2 MCP server for organisations | 1.2, 7.1 |
@@ -259,7 +259,7 @@ and account deletion; Account → Organisations lists who you follow.
 
 ### 4.1 Personal agenda · M
 
-**Built** in `feat/personal-agenda` (see [Features](FEATURES.md#personal-agenda) and [Decisions](DECISIONS.md)): stars on the programme and session pages (off by default; organisers turn them on per event), browser stars offered back after registering, **My agenda** on the ticket page and in Account → Registrations with live-delay clash warnings, starred sessions in the personal calendar feed, **N starred** in the schedule editor, and the mobile API read and change (contract 1.8.0). Push for changes to starred sessions comes with 5.4 (hook: `AgendaItem` rows per session, `loadSessionStarCounts`/`agendaItem.findMany` by `sessionId` in `lib/core/agenda.ts`).
+**Built** in `feat/personal-agenda` (see [Features](FEATURES.md#personal-agenda) and [Decisions](DECISIONS.md)): stars on the programme and session pages (off by default; organisers turn them on per event), browser stars offered back after registering, **My agenda** on the ticket page and in Account → Registrations with live-delay clash warnings, starred sessions in the personal calendar feed, **N starred** in the schedule editor, and the mobile API read and change (contract 1.8.0). Push for changes to starred sessions shipped with 5.4 ([Push notifications](PUSH_NOTIFICATIONS.md)).
 
 ### 4.2 Session check-in · L
 
@@ -333,36 +333,6 @@ events, reusing `lib/walkInRules.ts` and `lib/core/walkInEntry.ts`.
   walk-in endpoint.
 
 **Branch** `feat/standalone-walk-ins`.
-
-### 5.4 Push notifications · L
-
-**Status: part 1 built** (`feat/push-web`): the data, the `PushMessage`
-queue, per-device choices by the 1.2 categories, web push (VAPID and the
-service worker) and every notification below; see
-[Push notifications](PUSH_NOTIFICATIONS.md),
-[Features](FEATURES.md#push-notifications) and [Decisions](DECISIONS.md).
-Part 2 (`feat/push-mobile`, FCM, APNs and the mobile API) remains.
-
-- **Channels**: web push (VAPID, through the installed web app's service
-  worker), Android (FCM HTTP v1), iOS (APNs token auth). Instance settings,
-  encrypted.
-- **Data.** `PushSubscription`: `userId` or `rsvpId` (guests without an account
-  can allow push from their ticket page), `mobileSessionId` (cascade, so "sign
-  out everywhere" removes it), platform, encrypted endpoint or token,
-  `lastSuccessAt`, `failureCount` (removed after repeated failures).
-- **What is pushed**: registration approved or off the waitlist; event
-  cancelled or moved; a starred session moved or delayed (4.1); an organiser
-  **Send push** next to broadcasts (category `event_messages`, organiser
-  action); a new event from a followed organisation (3.3); for organisers, new
-  sign-ups awaiting approval (a digest).
-- Preferences use the categories from 1.2, per channel.
-- Its own queue (`PushMessage`, turn-taking by organisation like email),
-  outside the email send rate. Payloads have short text and a deep link, never
-  tokens.
-- Mobile API: register and remove a device, OpenAPI and fixtures. The Android
-  and iOS app changes are planned separately in their repositories.
-
-**Branch** `feat/push-web`, `feat/push-mobile`.
 
 ---
 
@@ -571,7 +541,9 @@ Answer these before starting the phase named. Each answer goes into
    attendee-initiated only (recommended option accepted by the owner,
    2026-12-25).*
 7. **Push for guests without accounts (5.4)**: allowed from the ticket page
-   (recommended), or signed-in users only?
+   (recommended), or signed-in users only? *Answered: allowed from the ticket
+   page (recommended option accepted by the owner, 2026-12-25); 5.4 has
+   shipped ([Push notifications](PUSH_NOTIFICATIONS.md)).*
 8. **Ticket links in the machine API (7.1)**: never (recommended), or behind a
    separate `tickets:issue` scope for integrators who send their own tickets?
    *Answered: never (owner decision, 2026-12-25; [Decisions](DECISIONS.md)).*

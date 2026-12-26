@@ -63,11 +63,16 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "sponsorStaffPasses", label: "Sponsor staff passes", group: "Organising", where: { sponsors: { some: { staffPasses: { some: {} } } } } },
   // Sponsor leads (docs/SPONSOR_PORTAL.md, "Leads"): lead capture is on for a sponsor, or a guest shared with one.
   { key: "sponsorLeads", label: "Sponsor lead capture", group: "Organising", where: { sponsors: { some: { OR: [{ boothCode: { not: null } }, { leads: { some: {} } }] } } } },
+  // Sponsor reports (docs/SPONSOR_PORTAL.md, "Report"): an organiser showed a sponsor its report in the portal.
+  { key: "sponsorReports", label: "Sponsor reports shared", group: "Organising", where: { sponsors: { some: { reportShared: true } } } },
   { key: "station", label: "Door station", group: "On the day", where: { checkInStationPinHash: { not: null } } },
   // Organisers' own lists; session lists (docs/SESSION_CHECK_IN.md) count under "sessionCheckIn".
   { key: "lists", label: "Custom check-in lists", group: "On the day", where: { checkInLists: { some: { sessionId: null } } } },
   // Session check-in (docs/SESSION_CHECK_IN.md): tracking turned on for the event (off by default).
   { key: "sessionCheckIn", label: "Session check-in", group: "On the day", where: { sessionCheckIn: true } },
+  // Check-in lists and room mode in the Yuyu app (mobile contract 1.9.0): a list check-in made from the app,
+  // counted from the immutable list history so an undo or a later web re-check-in doesn't remove it.
+  { key: "listsInApp", label: "Check-in lists in the Yuyu app", group: "On the day", where: { checkInLists: { some: { history: { some: { action: "CHECKED_IN", source: { in: ["mobile-scan", "mobile-manual"] } } } } } } },
   { key: "daily", label: "Check-in each day", group: "On the day", where: { dailyCheckIn: true } },
   // On-the-spot registration outside a group (docs/FEATURES.md): walk-ins turned on, and a door registration QR made.
   { key: "standaloneWalkIns", label: "Walk-ins outside a group", group: "On the day", where: { eventGroupId: null, entryMode: { not: "REGISTRATION_ONLY" } } },
@@ -127,6 +132,8 @@ export type AdoptionData = {
   guestDataRequests: { linksSent: number; removals: number };
   /** Personal calendar feed links (docs/FEATURES.md, "Calendar feeds"): turned on, and read by a calendar app in the last ACTIVE_DAYS days. */
   calendarFeeds: { links: number; used: number };
+  /** Push notification devices (docs/PUSH_NOTIFICATIONS.md): all of them, and those a guest turned on from a ticket page. */
+  pushDevices: { total: number; tickets: number };
   /** Super admin → Settings → "Page visits": whether visits are counted on this instance now. */
   pageAnalyticsEnabled: boolean;
   /** Super admin → Email → Bounce mailbox (docs/EMAIL_BOUNCES.md, source 2): on or off, and bounces and complaints it first recorded in the last RECENT_DAYS days. */
@@ -265,6 +272,15 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "customRoles", label: "Custom roles", group: "Organisation", organisations: customRoleOrgs, recent: customRoleRecent },
     { key: "coOrganiserPresets", label: "Co-organiser presets", group: "Organisation", organisations: presetOrgs, recent: presetRecent },
   );
+  // Push notifications (docs/PUSH_NOTIFICATIONS.md): organisations whose organisers pressed "Send push"
+  // (audit rows, counts only), and how many sends lately. Devices are counted in `pushDevices`.
+  const [pushSendOrgs, pushSendsRecent, pushDeviceCount, pushTicketDevices] = await Promise.all([
+    prisma.auditEvent.groupBy({ by: ["organisationId"], where: { action: "EVENT_PUSH_QUEUED", organisationId: { not: null } } }).then((rows) => rows.length),
+    prisma.auditEvent.count({ where: { action: "EVENT_PUSH_QUEUED", createdAt: { gte: recentSince } } }),
+    prisma.pushSubscription.count(),
+    prisma.pushSubscription.count({ where: { rsvpId: { not: null } } }),
+  ]);
+  organisationRows.push({ key: "pushSends", label: "Push messages to guests", group: "Organisation", organisations: pushSendOrgs, recent: pushSendsRecent, recentLabel: "sends" });
   // AI assistants (docs/MCP.md): organisations with MCP turned on, and MCP calls in the period. Daily counts only.
   const [mcpOrgs, mcpRecentCalls] = await Promise.all([
     prisma.organisationMcpSettings.count({ where: { enabled: true } }),
@@ -295,6 +311,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     accountLifecycle: { pendingDeletions, deletedRecently, emailChangesRecently },
     guestDataRequests: { linksSent: guestLinksSent, removals: guestRemovals },
     calendarFeeds: { links: calendarFeedLinks, used: calendarFeedsUsed },
+    pushDevices: { total: pushDeviceCount, tickets: pushTicketDevices },
     pageAnalyticsEnabled: settings?.pageAnalyticsEnabled ?? true,
     bounceMailbox: { enabled: settings?.bounceMailboxEnabled ?? false, recorded: bounceMailboxRecorded },
     features: [...eventRows, ...organisationRows],

@@ -277,7 +277,7 @@ describe("MCP OAuth request parsing", () => {
 
 describe("MCP OAuth wiring", () => {
   it("adds four new tables only, cascading with the account and the organisation", () => {
-    const sql = readFileSync(resolve(root, "prisma/migrations/20270209080000_mcp_oauth/migration.sql"), "utf8");
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270209110000_mcp_oauth/migration.sql"), "utf8");
     const code = sql.split("\n").filter((line) => !line.trim().startsWith("--")).join("\n");
     expect(code.match(/CREATE TABLE "(\w+)"/g)).toEqual(['CREATE TABLE "McpOAuthClient"', 'CREATE TABLE "McpOAuthAuthorizationCode"', 'CREATE TABLE "McpOAuthGrant"', 'CREATE TABLE "McpOAuthRefreshTokenHistory"']);
     expect(code).not.toMatch(/ALTER TABLE "(?!McpOAuth)/);

@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({ auth: vi.fn(), rateLimit: vi.fn(), organisatio
 
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.rateLimit }));
-vi.mock("@/lib/db", () => ({ prisma: { organisation: { findUnique: mocks.organisationFindUnique }, event: { findFirst: mocks.eventFindFirst }, eventSession: { updateMany: mocks.sessionUpdateMany, findFirst: mocks.sessionFindFirst } } }));
+vi.mock("@/lib/db", () => ({ prisma: { organisation: { findUnique: mocks.organisationFindUnique }, event: { findFirst: mocks.eventFindFirst }, eventSession: { updateMany: mocks.sessionUpdateMany, findFirst: mocks.sessionFindFirst, findMany: async () => [] }, $transaction: async (run: (tx: unknown) => Promise<unknown>) => run({ eventSession: { updateMany: mocks.sessionUpdateMany, findMany: async () => [] } }) } }));
 vi.mock("@/lib/eventAccess", () => ({ canAccessEvent: mocks.canAccessEvent }));
 vi.mock("@/lib/audit", () => ({ recordAuditEvent: mocks.audit }));
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));

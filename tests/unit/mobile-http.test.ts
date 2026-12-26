@@ -29,6 +29,13 @@ describe("mobile envelope", () => {
     [{ ok: false as const, error: "Event is at capacity. Free a spot or promote from waitlist first." }, "CONFLICT"],
     [{ ok: false as const, error: "Could not queue the email. Please try again." }, "INTERNAL_ERROR"],
     [{ ok: false as const, error: "This event registers teams only. Create a team or join one with a team link.", code: "TEAM_REQUIRED" as const }, "TEAM_REQUIRED"],
+    // Check-in lists and room mode (contract 1.9.0).
+    [{ ok: false as const, error: "Nothing is open in Main Hall right now. Next: Closing panel.", code: "NO_SESSION" as const }, "NO_SESSION"],
+    [{ ok: false as const, error: "List not found." }, "NOT_FOUND"],
+    [{ ok: false as const, error: "Room not found." }, "NOT_FOUND"],
+    [{ ok: false as const, error: "This list is archived and read-only." }, "CONFLICT"],
+    [{ ok: false as const, error: "Check this guest in at entry before marking them for Lunch." }, "CONFLICT"],
+    [{ ok: false as const, error: "This guest is not checked in to this list." }, "CONFLICT"],
   ])("classifies %j as %s", (result, code) => {
     expect(classifyActionError(result)).toBe(code);
   });

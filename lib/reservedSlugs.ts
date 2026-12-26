@@ -39,6 +39,7 @@ export const APP_ROUTE_SEGMENTS = [
   "login",
   "my-data",
   "oauth",
+  "out",
   "pass",
   "privacy",
   "proposal",

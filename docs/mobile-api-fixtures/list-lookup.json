@@ -1,0 +1,23 @@
+{
+  "ok": true,
+  "data": {
+    "rows": [
+      {
+        "rsvpId": "clrsvp000000000000000031",
+        "displayName": "Robin Example",
+        "email": "robin@example.test",
+        "status": "CONFIRMED",
+        "entryCheckedInAt": "2031-03-06T08:41:00.000Z",
+        "listCheckedInAt": "2031-03-06T09:53:10.000Z"
+      },
+      {
+        "rsvpId": "clrsvp000000000000000032",
+        "displayName": "Robin Sample",
+        "email": null,
+        "status": "WAITLISTED",
+        "entryCheckedInAt": null,
+        "listCheckedInAt": null
+      }
+    ]
+  }
+}

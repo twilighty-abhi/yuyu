@@ -34,6 +34,7 @@ vi.mock("@/lib/db", () => ({ prisma: {
   emailSuppression: { findMany: mocks.emailSuppressions },
   organisationFollower: { findMany: mocks.follows },
   mcpOAuthGrant: { findMany: mocks.connectedApps },
+  pushSubscription: { findMany: async () => [] },
 } }));
 
 import { GET } from "@/app/api/exports/account/route";

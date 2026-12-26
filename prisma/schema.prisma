@@ -338,6 +338,7 @@ model User {
   sponsorSubmissionsReviewed   EventSponsorDeliverableSubmission[] @relation("SponsorSubmissionReviewedBy")
   badgePrints                  BadgePrint[]                        @relation("BadgePrintPrintedBy")
   calendarFeed                 PersonalCalendarFeed?
+  pushSubscriptions            PushSubscription[]
 
   @@index([deleteScheduledAt])
 }
@@ -399,6 +400,8 @@ model MobileSession {
 
   user                User                        @relation(fields: [userId], references: [id], onDelete: Cascade)
   refreshTokenHistory MobileRefreshTokenHistory[]
+  /// Push devices this app session registered (docs/PUSH_NOTIFICATIONS.md).
+  pushSubscriptions   PushSubscription[]
 
   @@index([userId, revokedAt])
   @@index([refreshExpiresAt])
@@ -1656,6 +1659,11 @@ model EventSponsor {
   /// shown again for reprinting; it only lets a registered guest offer their
   /// own details to this sponsor. Never logged, audited or put in a webhook.
   boothCode      String?           @unique
+  /// Show the sponsor report (docs/SPONSOR_PORTAL.md, "Report") in this
+  /// sponsor's portal. Off by default: organisers always see the report in
+  /// Event page → Sponsors; the sponsor sees it only once an organiser turns
+  /// this on.
+  reportShared   Boolean           @default(false)
 
   event       Event                               @relation(fields: [eventId], references: [id], onDelete: Cascade)
   contacts    EventSponsorContact[]
@@ -1665,6 +1673,8 @@ model EventSponsor {
   staffPasses RSVP[]
   /// Guests who chose to share their details with this sponsor.
   leads       SponsorLead[]
+  /// Daily website clicks and booth scans for the sponsor report.
+  dailyStats  EventSponsorDailyStat[]
 
   @@index([eventId, tier, sortOrder])
 }
@@ -1716,6 +1726,22 @@ model SponsorLead {
   @@index([rsvpId])
   /// The portal's list, newest first.
   @@index([sponsorId, consentAt])
+}
+
+/// Counts for one sponsor on one UTC day (docs/SPONSOR_PORTAL.md, "Report"):
+/// website clicks through the counted `/out/sponsor/{id}` redirect and booth
+/// page opens (`/sponsor/booth/{code}`). Counts only, never anything about a
+/// visitor; the same opt-outs, crawler filter and instance switch as page
+/// visits apply. CHECK constraints keep every count at zero or more.
+model EventSponsorDailyStat {
+  sponsorId     String
+  day           DateTime @db.Date
+  websiteClicks Int      @default(0)
+  boothScans    Int      @default(0)
+
+  sponsor EventSponsor @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
+
+  @@id([sponsorId, day])
 }
 
 /// A profile change a sponsor sent through the portal. Nothing on the public
@@ -1935,6 +1961,8 @@ model RSVP {
   badgePrintItems    BadgePrintItem[]
   agendaItems        AgendaItem[]
   sponsorLeads       SponsorLead[]
+  /// Guests without an account who allowed push from the ticket page (docs/PUSH_NOTIFICATIONS.md).
+  pushSubscriptions  PushSubscription[]
   /// NoAction: a pass is deleted only after its registrations are cancelled.
   pass               Pass?                   @relation(fields: [passId], references: [id], onDelete: NoAction)
   guardianRsvp       RSVP?                   @relation("ChildRegistrations", fields: [guardianRsvpId], references: [id], onDelete: SetNull)
@@ -2743,6 +2771,17 @@ model InstanceSetting {
   /// hidden.
   notionClientId              String?
   notionClientSecretEncrypted String?
+  /// Web push notifications (docs/PUSH_NOTIFICATIONS.md): the VAPID key pair
+  /// a super admin generates in Settings, and the switch. The public key is
+  /// not a secret (browsers need it); the private key is kept only as AES-GCM
+  /// ciphertext (lib/instanceConfigSecrets.ts) and never leaves the server.
+  /// Off until a super admin turns it on with a key pair saved.
+  webPushEnabled              Boolean   @default(false)
+  webPushPublicKey            String?
+  webPushPrivateKeyEncrypted  String?
+  /// The VAPID contact (`mailto:` or `https:`) push services may use to reach
+  /// the operator. Null uses the instance's public address.
+  webPushSubject              String?
   updatedAt                   DateTime  @updatedAt
 }
 
@@ -2863,16 +2902,19 @@ model SavedView {
 /// them here (lib/pageAnalytics/flush.ts). CHECK constraints keep every count
 /// at zero or more.
 model EventPageDailyStat {
-  eventId         String
-  day             DateTime @db.Date
-  views           Int      @default(0)
+  eventId             String
+  day                 DateTime @db.Date
+  views               Int      @default(0)
   /// Distinct visitors that day: a HyperLogLog estimate over hashes salted
   /// with a random value that changes daily and is never stored here.
-  visitors        Int      @default(0)
+  visitors            Int      @default(0)
   /// Views from phones (by user agent).
-  mobileViews     Int      @default(0)
+  mobileViews         Int      @default(0)
   /// Visits through the event's short link.
-  shortLinkVisits Int      @default(0)
+  shortLinkVisits     Int      @default(0)
+  /// Page loads where the Partners (sponsors) section came into view, for the
+  /// sponsor report (docs/SPONSOR_PORTAL.md, "Report").
+  sponsorSectionViews Int      @default(0)
 
   event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
@@ -3806,4 +3848,88 @@ model OrganisationFollower {
   @@index([userId])
   @@index([email])
   @@index([confirmExpiresAt])
+}
+
+/// A browser or app that receives push notifications (roadmap 5.4,
+/// docs/PUSH_NOTIFICATIONS.md). Exactly one owner: an account (`userId`), or
+/// one registration of a guest without an account who allowed push on its
+/// ticket page (`rsvpId`). The endpoint (web) or device token (apps) is a
+/// bearer value: stored only as AES-GCM ciphertext, found again by its
+/// SHA-256 digest, never logged, audited or returned. Deleted after repeated
+/// failed deliveries or when the push service says it is gone.
+model PushSubscription {
+  id                String    @id @default(cuid())
+  userId            String?
+  rsvpId            String?
+  /// The Yuyu app session that registered the device (part 2,
+  /// `feat/push-mobile`); deleting the session deletes the device.
+  mobileSessionId   String?
+  /// "web", "android" or "ios" (a CHECK keeps it to these).
+  platform          String
+  /// Ciphertext of the endpoint and its keys (web) or the device token (apps).
+  endpointEncrypted String
+  /// Hex SHA-256 of the endpoint URL or device token. Never log it.
+  endpointHash      String
+  /// The account's sessionVersion when a browser subscribed: after "sign out
+  /// everywhere" or a password change nothing more is sent to it. Null for guests.
+  sessionVersion    Int?
+  /// Push categories this device turned off (lib/push/categories.ts; a CHECK
+  /// keeps the values known). Each device has its own choices.
+  mutedCategories   String[]  @default([])
+  /// A short device description for Account -> Notifications ("Firefox on
+  /// Android"), from the browser family and system only.
+  label             String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  lastSuccessAt     DateTime?
+  /// Consecutive failed deliveries; the row is deleted at the limit.
+  failureCount      Int       @default(0)
+
+  user          User?          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  rsvp          RSVP?          @relation(fields: [rsvpId], references: [id], onDelete: Cascade)
+  mobileSession MobileSession? @relation(fields: [mobileSessionId], references: [id], onDelete: Cascade)
+  messages      PushMessage[]
+
+  @@unique([endpointHash, userId])
+  @@unique([endpointHash, rsvpId])
+  @@index([userId])
+  @@index([rsvpId])
+  @@index([mobileSessionId])
+}
+
+/// The push queue (docs/PUSH_NOTIFICATIONS.md): one row per notification and
+/// device, outside the email send rate. Delivery takes turns between
+/// organisations like email (DeliveryTurn, queue "push"). Short text and a
+/// site-relative link only, never a ticket or other bearer link. Sent and
+/// failed rows are purged after 7 days; a row not delivered by `expiresAt`
+/// is dropped.
+model PushMessage {
+  id             String       @id @default(cuid())
+  subscriptionId String
+  /// For turn-taking only; not a foreign key, like OutboxMessage.
+  organisationId String?
+  /// What it is about (lib/push/kinds.ts), and its category.
+  kind           String
+  category       String
+  title          String
+  body           String
+  /// Where tapping it goes: a path on this site (a CHECK refuses anything else).
+  url            String
+  /// Repeats with the same key for one device are not queued again.
+  dedupeKey      String?
+  status         OutboxStatus @default(PENDING)
+  attempts       Int          @default(0)
+  availableAt    DateTime     @default(now())
+  expiresAt      DateTime
+  lockedAt       DateTime?
+  sentAt         DateTime?
+  /// A status code or a short reason; never the endpoint.
+  lastError      String?
+  createdAt      DateTime     @default(now())
+
+  subscription PushSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@unique([subscriptionId, dedupeKey])
+  @@index([status, availableAt])
+  @@index([createdAt])
 }

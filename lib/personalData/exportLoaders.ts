@@ -238,6 +238,16 @@ export async function loadConnectedApps(client: PersonalDataClient, { userId }: 
   });
 }
 
+/** The account's push devices (docs/PUSH_NOTIFICATIONS.md): descriptions and choices, never the endpoint. */
+export async function loadPushDevices(client: PersonalDataClient, { userId }: ExportContext): Promise<NonNullable<AccountExportSource["pushDevices"]>> {
+  return client.pushSubscription.findMany({
+    where: { userId },
+    orderBy: { createdAt: "desc" },
+    take,
+    select: { label: true, platform: true, createdAt: true, lastSuccessAt: true, mutedCategories: true },
+  });
+}
+
 /** Every section of the personal export source; `satisfies` keeps it equal to the type's keys. */
 export const ACCOUNT_EXPORT_SECTIONS = {
   user: true,
@@ -252,4 +262,5 @@ export const ACCOUNT_EXPORT_SECTIONS = {
   emailSuppressions: true,
   organisationFollows: true,
   connectedApps: true,
+  pushDevices: true,
 } as const satisfies Record<keyof AccountExportSource, true>;

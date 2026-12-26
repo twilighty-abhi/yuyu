@@ -14,9 +14,9 @@ The 22 features the owner chose, grouped into seven phases, and Phase 8, added o
 | 1 | Foundations | 1.1 Permission catalogue · 1.2 Unsubscribe and email preferences · 1.3 Bounce and complaint handling | – |
 | 2 | Privacy lifecycle | 2.1 Personal data registry · 2.2 Self-service account deletion · 2.3 Retention policies | 1.2 |
 | 3 | Reach | 3.1 Event structured data · 3.2 Calendar feeds · 3.3 Follow an organisation · 3.4 Speaker and sponsor share kits | 1.2, 2.1 |
-| 4 | Programme | 4.1 Personal agenda · 4.2 Session check-in · 4.3 "Now and next" screen · 4.5 Speaker portal (4.4 Call for speakers shipped: [Call for speakers](SPEAKER_CALL.md)) | 1.1, 2.1, 3.2 |
+| 4 | Programme | 4.1 Personal agenda · 4.3 "Now and next" screen · 4.5 Speaker portal (4.2 Session check-in shipped: [Session check-in](SESSION_CHECK_IN.md); 4.4 Call for speakers shipped: [Call for speakers](SPEAKER_CALL.md)) | 1.1, 2.1, 3.2 |
 | 5 | Venue day | 5.1 On-the-spot registration · 5.4 Push notifications (5.3 Wallet passes shipped: [Wallet passes](WALLET_PASSES.md)) | 1.2, 4.1 |
-| 6 | People | 6.1 Volunteer shifts · 6.2 Sponsor portal · 6.3 Custom roles and per-action permissions | 1.1, 2.1 |
+| 6 | People | 6.1 Volunteer shifts · 6.3 Custom roles and per-action permissions (6.2 Sponsor portal shipped: [Sponsor portal](SPONSOR_PORTAL.md)) | 1.1, 2.1 |
 | 7 | Integrations | 7.2 Google Sheets and Notion sync (7.1 Machine API writes and wider reads shipped: [API](API.md)) | 1.1, 2.1 |
 | 8 | AI assistants | 8.2 part B: MCP write tools (8.1 and 8.2 parts A and C shipped: [Features](FEATURES.md#administration-and-operations)) | 1.2, 7.1 |
 
@@ -261,26 +261,6 @@ and account deletion; Account → Organisations lists who you follow.
 
 **Built** in `feat/personal-agenda` (see [Features](FEATURES.md#personal-agenda) and [Decisions](DECISIONS.md)): stars on the programme and session pages (off by default; organisers turn them on per event), browser stars offered back after registering, **My agenda** on the ticket page and in Account → Registrations with live-delay clash warnings, starred sessions in the personal calendar feed, **N starred** in the schedule editor, and the mobile API read and change (contract 1.8.0). Push for changes to starred sessions comes with 5.4 (hook: `AgendaItem` rows per session, `loadSessionStarCounts`/`agendaItem.findMany` by `sessionId` in `lib/core/agenda.ts`).
 
-### 4.2 Session check-in · L
-
-**Built** in `feat/session-check-in` (see [Session check-in](SESSION_CHECK_IN.md), [Features](FEATURES.md#tickets-and-check-in) and [Decisions](DECISIONS.md)): session lists kept in step with the programme, the desk's session picker and room mode, allowed lists and room mode at the PIN door station, and attendance against stars on Analytics. Still to come: the mobile API endpoints for list check-in (`feat/check-in-lists-mobile`).
-
-Built on custom check-in lists instead of a new mechanism.
-- `CheckInList.sessionId` (nullable, unique, cascade). **Track attendance at
-  sessions** in Check-in settings creates a list for each published session
-  (and for new ones), with *requires entry check-in* on by default.
-- The desk's list switcher groups session lists by room and time.
-- **Room mode**: a device set to a room checks scans into whichever session is
-  running there (from 15 minutes before to the end, delays included).
-- Lists at the PIN door station, limited to the lists the organiser allows.
-- Mobile API endpoints for list check-in (today lists are web-only), which also
-  closes that gap in `FUTURE_PHASES.md`.
-- Analytics: attendance per session, against starred.
-
-Not in v1: per-session places, offline list check-in.
-
-**Branch** `feat/session-check-in`, `feat/check-in-lists-mobile`.
-
 ### 4.3 "Now and next" screen · S
 
 **Shipped** on `feat/now-next-screen`: see [Features](FEATURES.md#now-and-next-screen)
@@ -336,6 +316,13 @@ events, reusing `lib/walkInRules.ts` and `lib/core/walkInEntry.ts`.
 
 ### 5.4 Push notifications · L
 
+**Status: part 1 built** (`feat/push-web`): the data, the `PushMessage`
+queue, per-device choices by the 1.2 categories, web push (VAPID and the
+service worker) and every notification below; see
+[Push notifications](PUSH_NOTIFICATIONS.md),
+[Features](FEATURES.md#push-notifications) and [Decisions](DECISIONS.md).
+Part 2 (`feat/push-mobile`, FCM, APNs and the mobile API) remains.
+
 - **Channels**: web push (VAPID, through the installed web app's service
   worker), Android (FCM HTTP v1), iOS (APNs token auth). Instance settings,
   encrypted.
@@ -384,44 +371,6 @@ Builds on crew (`docs/CREW.md`).
 - Later: volunteer certificates with an `{{hours}}` merge tag.
 
 **Branch** `feat/volunteer-shifts`.
-
-### 6.2 Sponsor portal · XL
-
-**Part 1 built** in `feat/sponsor-portal`: contacts with a portal link,
-profile revisions with approval, deliverables, the `MANAGE_SPONSORS` grant
-and emailing the share kit (see [Sponsor portal](SPONSOR_PORTAL.md),
-[Features](FEATURES.md#sponsor-portal) and [Decisions](DECISIONS.md)).
-**Part 2 built** in `feat/sponsor-staff`: staff passes (`RSVP.sponsorId`,
-outside capacity, `EventSponsor.staffPassLimit` set by the organiser; see
-[Sponsor portal](SPONSOR_PORTAL.md#staff-passes)). **Part 3 built** in
-`feat/sponsor-leads`: attendee-initiated lead capture (booth QR at
-`/sponsor/booth/:code` or the ticket page, consent, withdrawal, sponsor
-export) and the privacy policy and terms update (see
-[Sponsor portal](SPONSOR_PORTAL.md#leads)). The sponsor report remains.
-
-- **Contacts.** `EventSponsorContact`: name, email, portal token (digest).
-  **Invite to portal** emails `/sponsor/:token`.
-- **Profile**: sponsors edit logo, description and website; changes wait for
-  organiser approval (`EventSponsorRevision`).
-- **Deliverables**: an organiser-defined checklist with due dates and uploads
-  (for example "Banner logo, vector, by 10 January").
-- **Staff passes**: sponsors name their booth staff, up to a number the
-  organiser sets, who get confirmed tickets outside capacity
-  (`RSVP.sponsorId`).
-- **Lead capture, attendee-initiated.** Each sponsor has a booth QR
-  (`boothCode`). An attendee scans it, sees "Share your name and email with
-  *Sponsor*?", chooses what to share and confirms. `SponsorLead` records the
-  registration, the fields shared, consent time and text version. Attendees
-  can withdraw from their ticket page. Sponsors see and export their leads in
-  the portal. **The ticket QR is never used for leads**, because it is a bearer
-  secret.
-- **After the event**: a sponsor report with section views, website clicks
-  (through a counted `/out/sponsor/:id` redirect), booth scans and leads.
-- New event grant `MANAGE_SPONSORS`. The privacy policy and terms need an
-  update for sharing data with sponsors.
-
-**PRs.** `feat/sponsor-portal` (contacts, profile, deliverables),
-`feat/sponsor-staff`, `feat/sponsor-leads`, `feat/sponsor-report`.
 
 ### 6.3 Custom roles and per-action permissions (part B) · L
 

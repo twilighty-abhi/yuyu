@@ -8,6 +8,7 @@ export const ACCOUNT_TABS: ReadonlyArray<AccountTab> = [
   { href: "/account/registrations", label: "Registrations" },
   { href: "/account/organisations", label: "Organisations" },
   { href: "/account/email-preferences", label: "Email preferences" },
+  { href: "/account/notifications", label: "Notifications" },
   { href: "/account/connected-apps", label: "Connected apps" },
   { href: "/account/security", label: "Security" },
 ];

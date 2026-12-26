@@ -13,6 +13,7 @@ import { SponsorDeliverableItem } from "@/components/sponsor-portal/SponsorDeliv
 import { SponsorStaffPasses } from "@/components/sponsor-portal/SponsorStaffPasses";
 import { SponsorPortalLeads } from "@/components/sponsor-leads/SponsorPortalLeads";
 import { sponsorBoothUrl } from "@/lib/sponsorLeads";
+import { SponsorReportFigures } from "@/components/sponsor-report/SponsorReportFigures";
 
 type Props = { params: Promise<{ token: string }> };
 
@@ -119,6 +120,20 @@ export default async function SponsorPortalPage({ params }: Props) {
             total={view.leads.total}
             leads={view.leads.leads}
           />
+        </Card>
+      ) : null}
+
+      {view.report ? (
+        <Card as="section" aria-labelledby="portal-report-title">
+          <CardHeader
+            title={<span id="portal-report-title">Your report</span>}
+            description={
+              view.eventEnded
+                ? `How guests found ${view.sponsor.name} at ${view.eventTitle}.`
+                : `How guests are finding ${view.sponsor.name} so far. The numbers keep growing until the event ends.`
+            }
+          />
+          <SponsorReportFigures report={view.report} sponsorName={view.sponsor.name} audience="sponsor" />
         </Card>
       ) : null}
 

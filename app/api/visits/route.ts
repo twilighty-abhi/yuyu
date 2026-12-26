@@ -2,7 +2,8 @@ import { readBoundedText } from "@/lib/boundedBody";
 import { isSameOriginMutation } from "@/lib/sameOriginGuard";
 import { checkRateLimitById, getClientIpFromHeaders } from "@/lib/rateLimit";
 import { pageViewBodySchema } from "@/lib/pageAnalytics/normalize";
-import { recordPageView } from "@/lib/pageAnalytics/record";
+import { recordPageView, recordSponsorSectionView } from "@/lib/pageAnalytics/record";
+import { sponsorSectionViewSchema } from "@/lib/sponsorReport";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -32,7 +33,9 @@ function fromOwnPage(headers: Headers) {
 /**
  * One view of a live event's public page (docs/FEATURES.md, "Page visits"),
  * sent by `PageVisitBeacon`, or of a published event group's page
- * (docs/EVENT_GROUPS.md, "Page visits"), sent by `GroupPageVisitBeacon`. The
+ * (docs/EVENT_GROUPS.md, "Page visits"), sent by `GroupPageVisitBeacon`, or
+ * of the event page's Partners section (`{ e, k: "sponsors" }`, the sponsor
+ * report in docs/SPONSOR_PORTAL.md), sent by `SponsorSectionBeacon`. The
  * answer is always an empty 204, whether the view was counted or not, so the
  * endpoint reveals nothing about an event or group. The body is exactly one
  * of the event id (`e`) or the group id (`g`), the referring host name (never
@@ -51,6 +54,12 @@ export async function POST(request: Request) {
     if (!("text" in read)) return noContent();
     body = JSON.parse(read.text);
   } catch {
+    return noContent();
+  }
+  // The Partners section came into view (the sponsor report): `{ e, k: "sponsors" }`.
+  const section = sponsorSectionViewSchema.safeParse(body);
+  if (section.success) {
+    await recordSponsorSectionView(section.data.e, request.headers);
     return noContent();
   }
   const parsed = pageViewBodySchema.safeParse(body);

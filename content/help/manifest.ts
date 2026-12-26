@@ -128,7 +128,7 @@ export const helpSections = [
       { slug: "event-page/reviewing-proposals", title: "Reviewing proposals", summary: "Invite reviewers to score call-for-speakers proposals, filter and compare the scores, and download them as a CSV." },
       { slug: "event-page/proposal-decisions", title: "Decisions and confirmations", summary: "Accept, waitlist or decline call-for-speakers proposals, email everyone at once, and put confirmed talks in your schedule." },
       { slug: "event-page/share-kits", title: "Share kits for speakers and sponsors", summary: "Ready-made images, posts and tracked links your speakers, sponsors and guests can share." },
-      { slug: "event-page/sponsor-portal", title: "The sponsor portal", summary: "Give sponsors a private page to update their profile, send what you need from them, name their booth staff and collect leads." },
+      { slug: "event-page/sponsor-portal", title: "The sponsor portal", summary: "Give sponsors a private page to update their profile, send what you need from them, name their booth staff, collect leads and see their report." },
     ],
   },
   {

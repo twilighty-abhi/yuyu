@@ -637,6 +637,7 @@ export const personalDataRegistry = {
   EventFormDailyStat: { personal: false, reason: "Daily registration form counts; never answers or people." },
   EventFormFieldDailyStat: { personal: false, reason: "Daily per-question counts; never answers or people." },
   EventTrafficSource: { personal: false, reason: "Daily counts per referring site or campaign." },
+  EventSponsorDailyStat: { personal: false, reason: "Daily website click and booth scan counts for one sponsor; nothing about a visitor is stored." },
   OrganisationEmailTemplate: actorLink(
     "The member who last saved an email template.",
     ["updatedByUserId"],

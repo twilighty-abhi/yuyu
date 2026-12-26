@@ -546,6 +546,26 @@ try {
     ...["SponsorLead_sponsorId_fkey", "SponsorLead_rsvpId_fkey"].filter((name) => !leadConstraints.some((row) => row.conname === name && row.confdeltype === "c")).map((name) => `${name}:ON DELETE CASCADE`),
     ...leadIndexNames.filter((name) => !leadIndexSet.has(name)),
   );
+  // Sponsor report (20270209100000_sponsor_report).
+  const [reportTables, reportColumns, reportConstraints] = await Promise.all([
+    prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'EventSponsorDailyStat'`,
+    prisma.$queryRaw`
+      SELECT table_name, column_name FROM information_schema.columns
+      WHERE table_schema = 'public' AND ((table_name = 'EventSponsor' AND column_name = 'reportShared') OR (table_name = 'EventPageDailyStat' AND column_name = 'sponsorSectionViews'))
+    `,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype FROM pg_constraint
+      WHERE conname IN ('EventSponsorDailyStat_counts_non_negative', 'EventPageDailyStat_sponsor_section_views_non_negative', 'EventSponsorDailyStat_sponsorId_fkey') AND convalidated
+    `,
+  ]);
+  const reportColumnNames = new Set(reportColumns.map((row) => `${row.table_name}.${row.column_name}`));
+  const reportConstraintNames = new Set(reportConstraints.map((row) => row.conname));
+  missing.push(
+    ...(reportTables.length > 0 ? [] : ["EventSponsorDailyStat"]),
+    ...["EventSponsor.reportShared", "EventPageDailyStat.sponsorSectionViews"].filter((name) => !reportColumnNames.has(name)),
+    ...["EventSponsorDailyStat_counts_non_negative", "EventPageDailyStat_sponsor_section_views_non_negative"].filter((name) => !reportConstraintNames.has(name)),
+    ...(reportConstraints.some((row) => row.conname === "EventSponsorDailyStat_sponsorId_fkey" && row.confdeltype === "c") ? [] : ["EventSponsorDailyStat_sponsorId_fkey:ON DELETE CASCADE"]),
+  );
   // Bulk badge print runs (20270204120100_badge_print_runs).
   const badgePrintTableNames = ["BadgePrint", "BadgePrintItem"];
   const badgePrintCheckNames = ["BadgePrint_badge_count_range", "BadgePrint_known_layout", "BadgePrint_known_sort", "BadgePrintItem_position_range"];

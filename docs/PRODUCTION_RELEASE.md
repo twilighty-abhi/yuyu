@@ -1899,6 +1899,45 @@ if they really are invalid. A cleared image simply disappears from its page.
   COMMIT;
   ```
 
+### `20270209100000_sponsor_report`
+
+- **What it adds.** [Sponsor portal](SPONSOR_PORTAL.md#report), part 4:
+  `EventSponsor.reportShared` (boolean, default false),
+  `EventPageDailyStat.sponsorSectionViews` (integer, default 0; CHECK
+  `EventPageDailyStat_sponsor_section_views_non_negative`, added `NOT VALID`
+  and then validated) and the table `EventSponsorDailyStat` (primary key
+  `(sponsorId, day)`, CHECK `EventSponsorDailyStat_counts_non_negative`,
+  foreign key to `EventSponsor` `ON DELETE CASCADE`). No enum values, no
+  backfill, no new outbox kind; no sponsor's portal changes until an
+  organiser shares its report.
+- **Locks.** One transaction. Both `ADD COLUMN`s have constant defaults, so
+  neither rewrites its table, but each takes ACCESS EXCLUSIVE on
+  `EventPageDailyStat` and `EventSponsor` until commit: the scheduler's page
+  count flush and sponsor edits wait for the (short) commit. The CHECK
+  validation scans `EventPageDailyStat` (one row per event and day) once under
+  that lock. The new table's foreign key takes SHARE ROW EXCLUSIVE on
+  `EventSponsor` with nothing to validate.
+- **Rolling update.** The previous release's flush inserts page counts
+  without the new column (the default applies); a Partners section view
+  counter it takes from Redis during the overlap is dropped (a few
+  best-effort counts). Its `POST /api/visits` refuses the new section view
+  body with the usual empty 204, and its event page links sponsors straight
+  to their websites, so `/out/sponsor/:id` is only requested by pages the new
+  release rendered (an old replica that receives one answers its 404).
+- **Rollback.** The previous release ignores the columns and the table, so an
+  image-only rollback runs: while it runs, sponsor links go straight to the
+  websites, nothing new is counted for the report and the portal shows no
+  report; counts and sharing choices stay and reappear when rolling forward.
+  To remove the schema (deletes every count and sharing choice):
+
+  ```sql
+  BEGIN;
+  DROP TABLE "EventSponsorDailyStat";
+  ALTER TABLE "EventPageDailyStat" DROP CONSTRAINT "EventPageDailyStat_sponsor_section_views_non_negative", DROP COLUMN "sponsorSectionViews";
+  ALTER TABLE "EventSponsor" DROP COLUMN "reportShared";
+  COMMIT;
+  ```
+
 ### `20270208060000_sponsor_leads`
 
 - **What it adds.** [Sponsor portal](SPONSOR_PORTAL.md#leads), part 3:

@@ -16,7 +16,7 @@ The 22 features the owner chose, grouped into seven phases, and Phase 8, added o
 | 3 | Reach | 3.1 Event structured data · 3.2 Calendar feeds · 3.3 Follow an organisation · 3.4 Speaker and sponsor share kits | 1.2, 2.1 |
 | 4 | Programme | 4.1 Personal agenda · 4.2 Session check-in · 4.3 "Now and next" screen · 4.5 Speaker portal (4.4 Call for speakers shipped: [Call for speakers](SPEAKER_CALL.md)) | 1.1, 2.1, 3.2 |
 | 5 | Venue day | 5.1 On-the-spot registration · 5.4 Push notifications (5.3 Wallet passes shipped: [Wallet passes](WALLET_PASSES.md)) | 1.2, 4.1 |
-| 6 | People | 6.1 Volunteer shifts · 6.2 Sponsor portal · 6.3 Custom roles and per-action permissions | 1.1, 2.1 |
+| 6 | People | 6.1 Volunteer shifts · 6.3 Custom roles and per-action permissions (6.2 Sponsor portal shipped: [Sponsor portal](SPONSOR_PORTAL.md)) | 1.1, 2.1 |
 | 7 | Integrations | 7.2 Google Sheets and Notion sync (7.1 Machine API writes and wider reads shipped: [API](API.md)) | 1.1, 2.1 |
 | 8 | AI assistants | 8.1 Agent reference for email templates · 8.2 MCP server for organisations | 1.2, 7.1 |
 
@@ -391,44 +391,6 @@ Builds on crew (`docs/CREW.md`).
 - Later: volunteer certificates with an `{{hours}}` merge tag.
 
 **Branch** `feat/volunteer-shifts`.
-
-### 6.2 Sponsor portal · XL
-
-**Part 1 built** in `feat/sponsor-portal`: contacts with a portal link,
-profile revisions with approval, deliverables, the `MANAGE_SPONSORS` grant
-and emailing the share kit (see [Sponsor portal](SPONSOR_PORTAL.md),
-[Features](FEATURES.md#sponsor-portal) and [Decisions](DECISIONS.md)).
-**Part 2 built** in `feat/sponsor-staff`: staff passes (`RSVP.sponsorId`,
-outside capacity, `EventSponsor.staffPassLimit` set by the organiser; see
-[Sponsor portal](SPONSOR_PORTAL.md#staff-passes)). **Part 3 built** in
-`feat/sponsor-leads`: attendee-initiated lead capture (booth QR at
-`/sponsor/booth/:code` or the ticket page, consent, withdrawal, sponsor
-export) and the privacy policy and terms update (see
-[Sponsor portal](SPONSOR_PORTAL.md#leads)). The sponsor report remains.
-
-- **Contacts.** `EventSponsorContact`: name, email, portal token (digest).
-  **Invite to portal** emails `/sponsor/:token`.
-- **Profile**: sponsors edit logo, description and website; changes wait for
-  organiser approval (`EventSponsorRevision`).
-- **Deliverables**: an organiser-defined checklist with due dates and uploads
-  (for example "Banner logo, vector, by 10 January").
-- **Staff passes**: sponsors name their booth staff, up to a number the
-  organiser sets, who get confirmed tickets outside capacity
-  (`RSVP.sponsorId`).
-- **Lead capture, attendee-initiated.** Each sponsor has a booth QR
-  (`boothCode`). An attendee scans it, sees "Share your name and email with
-  *Sponsor*?", chooses what to share and confirms. `SponsorLead` records the
-  registration, the fields shared, consent time and text version. Attendees
-  can withdraw from their ticket page. Sponsors see and export their leads in
-  the portal. **The ticket QR is never used for leads**, because it is a bearer
-  secret.
-- **After the event**: a sponsor report with section views, website clicks
-  (through a counted `/out/sponsor/:id` redirect), booth scans and leads.
-- New event grant `MANAGE_SPONSORS`. The privacy policy and terms need an
-  update for sharing data with sponsors.
-
-**PRs.** `feat/sponsor-portal` (contacts, profile, deliverables),
-`feat/sponsor-staff`, `feat/sponsor-leads`, `feat/sponsor-report`.
 
 ### 6.3 Custom roles and per-action permissions (part B) · L
 

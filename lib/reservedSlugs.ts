@@ -38,6 +38,7 @@ export const APP_ROUTE_SEGMENTS = [
   "keep-account",
   "login",
   "my-data",
+  "out",
   "pass",
   "privacy",
   "proposal",

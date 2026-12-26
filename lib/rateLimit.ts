@@ -91,6 +91,8 @@ export type Bucket =
   | "sponsorLead"
   | "sponsorLeadIp"
   | "sponsorLeadExport"
+  | "sponsorCountIp"
+  | "sponsorCountRepeat"
   | "emailUnsubscribe"
   | "emailPreferences"
   | "proposalSubmit"
@@ -323,6 +325,13 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   sponsorLeadIp: { max: 1500, windowMs: 60_000 },
   // A sponsor downloading its leads from the portal, per client address and per portal link.
   sponsorLeadExport: { max: 20, windowMs: 60 * 60_000 },
+  // The sponsor report's website clicks and booth scans (lib/sponsorStats.ts),
+  // per client address: venue-sized like sponsorLeadIp. Over it, the visitor
+  // still goes where they asked; the click or scan just isn't counted.
+  sponsorCountIp: { max: 1500, windowMs: 60_000 },
+  // The same browser (address and user agent, hashed) clicking the same
+  // sponsor's link, or opening its booth page, counts once in 30 minutes.
+  sponsorCountRepeat: { max: 1, windowMs: 30 * 60_000 },
   // One-click unsubscribe (POST /api/email/unsubscribe) per client address.
   // Mail providers send these from shared servers, so the ceiling is wide;
   // the token itself is the authorisation.

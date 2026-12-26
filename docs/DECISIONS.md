@@ -4,6 +4,42 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-26: An email template's required value must be shown, not only tested
+
+The email template check (`checkEmailTemplate`, `lib/emailTemplates/sanitize.ts`)
+used to count a kind's required value (`{{ticketUrl}}`, `{{manageUrl}}`,
+`{{shifts}}`, the layout's `{{content}}` …) as present if it appeared
+anywhere, including only as a condition test. A template could pass while
+never inserting the ticket link, and delivery sent the email without it.
+The agent guide documented this as "a mistake the check does not catch".
+Decided:
+
+- **A required value counts only where it is inserted and seen**: visible
+  text or an `href` (not the `<title>`, a `<style>` block or another
+  attribute), on a path that renders whenever the value is set: outside any
+  condition, inside conditions on that same value (`{{#if x}}`, or the
+  `{{else}}` of `{{#unless x}}`), or in both branches of a condition on
+  another value (`shownWheneverSet`, `lib/emailTemplates/engine.ts`). Only
+  testing it, only its own `{{else}}`, or only under another value's
+  condition is an error naming the value and saying it must be shown, not
+  only tested. Accepting both branches of another condition is deliberate:
+  the value then renders on every path, which is the property that matters.
+- **No migration and no rewrite of saved templates.** Delivery already
+  re-checks each stored template before sending (`prepareTemplate`), so one
+  saved under the old rule now fails that check and Yuyu's built-in email is
+  sent, the existing fallback (which logs nothing, as before: templates and
+  values can hold private links). Settings → Email templates marks such a
+  saved template **Needs attention**, using the same `prepareTemplate`
+  decision, and the editor shows the error when it is opened.
+- **A rendered-output check as a second layer.** `composeTemplatedEmail` now
+  also requires each required value, exactly as rendered, to appear in the
+  rendered content (and the content in the rendered layout). This catches a
+  required link that is not a valid `http(s)` address and so renders as
+  nothing, which the template check cannot see.
+
+Revisit only if a kind gains a required value that may legitimately be
+absent from some emails; that value should then not be required.
+
 ## 2026-12-26: Migrations already on main are not new when main is merged into another branch
 
 Merging `main` into the roadmap branch brought

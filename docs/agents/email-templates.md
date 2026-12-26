@@ -171,9 +171,11 @@ How `composeTemplatedEmail` (`lib/emailTemplates/render.ts`) builds an email:
 3. The subject is rendered as plain text (see [section 10](#10-the-subject)).
 4. A fragment is placed where the layout (the organisation's, or the Standard
    layout) has `{{content}}`. A complete document is used as it is.
-5. The finished HTML is sanitised again and checked for private links
-   ([section 4](#4-private-links-secreturl)). Any failure on the way means the
-   built-in email, never a broken one.
+5. Each required value must really be in the rendered content (a link that
+   is not a valid `http(s)` address renders as nothing), and the content must
+   really be in the rendered layout. The finished HTML is then sanitised again
+   and checked for private links ([section 4](#4-private-links-secreturl)).
+   Any failure on the way means the built-in email, never a broken one.
 6. The plain-text part is made from the **content** (not the layout), then
    "—" and the organisation's name are added. For a complete document it is
    made from the whole document.
@@ -197,13 +199,26 @@ Layout rules:
 ## 7. The kinds
 
 A kind's **required** value is the reason the email is sent. Insert it as a
-whole link destination (`href="{{ticketUrl}}"`), and for a block such as
-`{{shifts}}` or `{{passes}}`, on its own line. Be aware that
-`checkEmailTemplate` counts a required value as used even when it only
-appears in a condition (`{{#if ticketUrl}}…{{/if}}`) and is never inserted:
-such a draft passes the check, and the email then goes out without its link.
-The check is not enough here; read your draft for it
-([example](#a-mistake-the-check-does-not-catch)).
+whole link destination (`href="{{ticketUrl}}"`) or visible text, and for a
+block such as `{{shifts}}` or `{{passes}}`, on its own line. The check counts
+a required value only where it is **inserted** and a reader sees it (visible
+text, or an `href`; not the `<title>` or a `<style>` block), on a path that
+renders whenever the value is set:
+
+- outside any condition, or
+- inside conditions on that same value: `{{#if ticketUrl}}…{{/if}}`, or the
+  `{{else}}` of `{{#unless ticketUrl}}`, or
+- in **both** branches of a condition on another value.
+
+These do **not** count, and the check reports an error naming the value:
+only testing it (`{{#if ticketUrl}}Your ticket is ready.{{/if}}`), only
+inserting it in the `{{else}}` of its own `{{#if}}`, and only inserting it
+under a condition on another value (`{{#if teamName}}…{{/if}}` without an
+`{{else}}` that inserts it too). See
+[the mistakes](#mistakes-the-check-catches). A template saved before this rule
+existed is checked again before each send: if it fails, Yuyu's built-in
+email is sent instead, and Settings → **Email templates** marks it
+**Needs attention**.
 
 <!-- BEGIN:generated:kinds -->
 
@@ -1284,6 +1299,19 @@ warning, and Yuyu adds its own footer line when sending it:
 </html>
 ```
 
+### A required value inside its own condition: `registration-confirmed`
+
+Wrapping a required link in a condition on **itself** is fine: whenever the
+value is set, the link is shown.
+
+**Check:** kind `registration-confirmed` · subject `You're confirmed: {{event}}` · expect `ok`
+
+```html
+<p>{{greeting}}</p>
+<p>Your place at <strong>{{event}}</strong> is confirmed.</p>
+{{#if ticketUrl}}<p><a href="{{ticketUrl}}">Open my ticket</a></p>{{/if}}
+```
+
 ### Mistakes the check catches
 
 Each of these is **wrong** and the test confirms the result shown. Do not
@@ -1359,6 +1387,37 @@ Text used as a link:
 <p><a href="{{organisation}}">{{organisation}}</a> invites you: <a href="{{eventUrl}}">see the event</a></p>
 ```
 
+A required value that is only tested, never inserted: the condition checks
+that the ticket link exists but the email never shows it.
+
+**Check:** kind `registration-confirmed` · subject `You're confirmed: {{event}}` · expect `error` · message `This email must show {{ticketUrl}}, not only test it`
+
+```html
+<p>{{greeting}}</p>
+<p>Your place at <strong>{{event}}</strong> is confirmed.</p>
+{{#if ticketUrl}}<p>Your ticket is ready.</p>{{/if}}
+```
+
+A required value inserted only in the `{{else}}` of its own condition: that
+branch renders only when the value is missing.
+
+**Check:** kind `registration-confirmed` · subject `Your ticket` · expect `error` · message `This email must show {{ticketUrl}} every time it is sent`
+
+```html
+<p>{{greeting}}</p>
+{{#if ticketUrl}}<p>Your ticket is ready.</p>{{else}}<p><a href="{{ticketUrl}}">Open my ticket</a></p>{{/if}}
+```
+
+A required value inserted only under a condition on another value: people
+without a team would get no ticket link.
+
+**Check:** kind `registration-confirmed` · subject `Your ticket` · expect `error` · message `This email must show {{ticketUrl}} every time it is sent`
+
+```html
+<p>{{greeting}}</p>
+{{#if teamName}}<p><a href="{{ticketUrl}}">Open the ticket for {{teamName}}</a></p>{{/if}}
+```
+
 A layout without `{{content}}`:
 
 **Check:** kind `layout` · expect `error` · message `The layout must include {{content}}`
@@ -1380,20 +1439,6 @@ and reported as cleaned.
 <!--[if mso]></td></tr></table><![endif]-->
 ```
 
-### A mistake the check does not catch
-
-The required `{{ticketUrl}}` only appears in a condition and is never
-inserted. The check reports no issue, but the email has no ticket link. The
-test confirms both.
-
-**Check:** kind `registration-confirmed` · subject `You're confirmed: {{event}}` · expect `ok`
-
-```html
-<p>{{greeting}}</p>
-<p>Your place at <strong>{{event}}</strong> is confirmed.</p>
-{{#if ticketUrl}}<p>Your ticket is ready.</p>{{/if}}
-```
-
 ## 12. Pre-flight checklist
 
 Before you hand over a draft:
@@ -1401,8 +1446,8 @@ Before you hand over a draft:
 - [ ] The kind is right, and every value is in that kind's list (or the
       layout's list for a layout). No other `{{…}}` appears anywhere.
 - [ ] Every required value is inserted, as a whole link (or a block on its own
-      line), not only tested in a `{{#if}}`: the check accepts that, the
-      email does not.
+      line), outside any condition or inside a condition on that same value,
+      not only tested in a `{{#if}}` or shown under another value's condition.
 - [ ] Every `url`, `secretUrl` and `imageUrl` is a **whole** `href`/`src` or
       visible text: no query strings, anchors, redirects or tracking added.
 - [ ] No private link in the subject, the `<title>`, `alt`, `title` or a style.

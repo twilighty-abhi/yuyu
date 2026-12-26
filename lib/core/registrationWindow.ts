@@ -16,7 +16,7 @@ import { isRegistrationClosed, registrationClosesAt } from "@/lib/registrationCu
  * min(now, start) so the event still passes the dashboard's "close on or
  * before the start" rule. Reopening is possible only after such a close and
  * restores the snapshot exactly. Saving the dashboard event form clears the
- * snapshot (app/actions/event.ts), so the form's explicit value wins.
+ * snapshot (lib/core/events.ts), so the form's explicit value wins.
  * Permission (organisation OWNER/ADMIN), rate limit and revalidation match the
  * dashboard event form.
  */

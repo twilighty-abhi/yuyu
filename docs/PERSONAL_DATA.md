@@ -167,6 +167,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `EventCrewMember` | excluded (not yet) | anonymise | name, email, food, bio, photo, link | policy: with registration |
 | `CrewShiftAssignment` | excluded (organiser rota) | anonymise (through the crew member) | kept: shift times and hours name no one once the crew member is anonymised | event lifetime; policy: with the crew member |
 | `EventSponsorContact` | excluded (not an account) | none (organiser manages) | – | event lifetime |
+| `SponsorLead` | in `registrations` (shared with sponsors) | anonymise (cascade with a cancelled registration) | deleted | policy: with registration |
 | `EventSponsorRevision` | excluded (sponsor content) | set null (reviewer) | – | event lifetime |
 | `EventSponsorDeliverableSubmission` | excluded (sponsor material) | set null (reviewer) | – | event lifetime |
 | `SeriesInvite` | excluded | delete (by email) | – | series lifetime |
@@ -199,6 +200,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `EmailPreference` | `emailPreferences` (verified address, by its email key; never the key) | none: an opt-out outlives the account | – | until resubscribed, or with its organisation or event |
 | `EmailSuppression` | `emailSuppressions` (verified address, by its email key; never the key) | none: a suppression is about the mailbox and outlives the account | – | soft bounces expire after seven days; others until a super-admin removes them (complaints also go with their organisation) |
 | `EmailSoftBounce` | excluded (seven-day counter) | none (keyed by email HMAC) | – | expires after seven days |
+| `EmailSendRecord` | excluded (30-day delivery record for the bounce mailbox) | none (keyed by email HMAC) | – | expires 30 days after sending |
 | `EventBadgeDesign` | excluded | set null (editor) | – | event lifetime |
 | `OrganisationFollower` | `organisationFollows` (rows tied to the account or made with its verified address; never the token digest or email key) | delete (by account and address; account rows also cascade) | – | expires (unconfirmed after 7 days); confirmed until unfollowed, unsubscribed or the organisation is deleted |
 | `IntegrationConnection` | excluded (organisation settings, secrets) | set null (who connected it); the account label is kept on purpose, see below | – | organisation lifetime |
@@ -249,7 +251,8 @@ settings, formats and questions: `SpeakerCall`, `SpeakerCallFormat`,
 operator's published address and whose Google Wallet service account address
 is a machine identity, `IntegrationQuotaWindow`, `RetentionState`, retention
 policy progress in ids and times, `EmailProviderWebhook`, which provider
-webhooks are on, and `EmailFeedbackReceipt`, which message's bounce or
-complaint was counted), `RsvpStatusChange` (opaque ids only, see
+webhooks are on, `EmailFeedbackReceipt`, which message's bounce or
+complaint was counted, and `EmailBounceMailboxState`, the bounce mailbox
+poll's position), `RsvpStatusChange` (opaque ids only, see
 [Architecture](ARCHITECTURE.md)) and the daily count tables. The registry
 gives each one's reason.

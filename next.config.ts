@@ -142,6 +142,11 @@ const nextConfig: NextConfig = {
         source: "/sponsor/:token",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      // Sponsor booth links (docs/SPONSOR_PORTAL.md, "Leads") carry the booth code.
+      {
+        source: "/sponsor/booth/:code",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // Attendance confirmation links ("Are you still coming?") carry their
       // token in the URL (docs/SECURITY.md).
       {

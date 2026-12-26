@@ -46,6 +46,8 @@ export type Bucket =
   | "pagePrefetch"
   | "apiRead"
   | "apiWrite"
+  | "apiMutation"
+  | "apiConfirmationEmail"
   | "dataExport"
   | "orgAnalyticsExport"
   | "analyticsLive"
@@ -86,6 +88,9 @@ export type Bucket =
   | "calendarFeedManage"
   | "agenda"
   | "agendaIp"
+  | "sponsorLead"
+  | "sponsorLeadIp"
+  | "sponsorLeadExport"
   | "emailUnsubscribe"
   | "emailPreferences"
   | "proposalSubmit"
@@ -199,6 +204,14 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   pagePrefetch: { max: 1200, windowMs: 60_000 },
   apiRead: { max: 600, windowMs: 60_000 },
   apiWrite: { max: 60, windowMs: 60_000 },
+  // Core mutations made by a machine API client (lib/core/actor.ts), per
+  // client: the same size as `apiWrite`, checked again inside lib/core so a
+  // caller that skipped the route limit is still bounded.
+  apiMutation: { max: 60, windowMs: 60_000 },
+  // Registration confirmation emails a machine API client asked for with
+  // `notify` (off by default), per client and day: an integration can
+  // never turn Yuyu into a bulk mailer.
+  apiConfirmationEmail: { max: 200, windowMs: 24 * 60 * 60_000 },
   dataExport: { max: 5, windowMs: 60 * 60_000 },
   // Organisation analytics CSV per signed-in owner/admin: counts only, but each one reads every event in the window.
   orgAnalyticsExport: { max: 20, windowMs: 60 * 60_000 },
@@ -299,6 +312,14 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // guests star from one venue network (one NAT address) in the opening
   // hour, so this is venue-sized; the ticket key above bounds each link.
   agendaIp: { max: 3000, windowMs: 60_000 },
+  // Sharing details with a sponsor and withdrawing them (lib/core/sponsorLeads.ts):
+  // per signed-in person, or per ticket. A guest visits a few stands a minute.
+  sponsorLead: { max: 30, windowMs: 60_000 },
+  // Ticket holders sharing with sponsors per client address: guests at a venue
+  // share one network address, so this is venue-sized like agendaIp.
+  sponsorLeadIp: { max: 1500, windowMs: 60_000 },
+  // A sponsor downloading its leads from the portal, per client address and per portal link.
+  sponsorLeadExport: { max: 20, windowMs: 60 * 60_000 },
   // One-click unsubscribe (POST /api/email/unsubscribe) per client address.
   // Mail providers send these from shared servers, so the ceiling is wide;
   // the token itself is the authorisation.

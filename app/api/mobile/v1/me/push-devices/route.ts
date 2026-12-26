@@ -7,7 +7,7 @@ import { pushDeviceResultDtoSchema, pushDevicesDtoSchema } from "@/lib/mobile/sc
 
 /*
  * Push notifications in the Yuyu apps (docs/PUSH_NOTIFICATIONS.md, part 2;
- * contract 1.9.0), through the same core as Account → Notifications. The
+ * contract 1.10.0), through the same core as Account → Notifications. The
  * caller's own devices only, never an endpoint or token. Registering ties
  * the phone's FCM or APNs token to this app session: signing the app out
  * deletes it.

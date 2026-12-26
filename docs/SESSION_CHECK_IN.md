@@ -16,8 +16,8 @@ shipped behaviour. For running the doors, see the help article
 ## Scope
 
 - One-off events with a programme (`EventSession`), like custom lists.
-- Signed-in desks (web) and the PIN door station. The mobile API endpoints
-  for list check-in are a separate pull request (`feat/check-in-lists-mobile`).
+- Signed-in desks (web and the Yuyu app, see [Mobile API](#mobile-api)) and
+  the PIN door station.
 - Not in this version: places per session, and offline list check-in.
 
 ## Data model
@@ -102,6 +102,35 @@ in to sessions** is on. `POST /api/check-in/station/lists`:
 - answers with the list, the guest's name (the station scanned their own
   code), the time and the session title; no email, ticket token or answers.
 
+## Mobile API
+
+Mobile contract 1.9.0 ([Mobile API](MOBILE_API.md#check-in-lists-and-rooms-contract-190))
+brings lists and room mode to the Yuyu app, for people with `checkIn` (the
+event's `CHECK_IN` access), through the same cores as the web desk:
+
+- `GET …/check-in/lists` (`loadCheckInDeskListsForUser`): the organiser's
+  own open lists in their order, then open lists of published sessions by
+  live start, each with collected / eligible counts and, for a session list,
+  its room and live times; and each room with tracked sessions, with the
+  session open there when the response was made and the next one. Archived
+  lists are left out, as on the web desk.
+- `POST …/check-in/lists/:listId` (`checkInToListForUser`), `…/undo`,
+  `…/lookup` and `…/guests`: one list, with every rule of the web list desk
+  (entry first, waitlist Override, the duplicate answer, archived lists
+  read-only).
+- `POST …/check-in/rooms/:trackId` (`checkInToRoomForUser`): room mode. The
+  app says only which room it is in; the server picks the session for every
+  scan as above and names it in the result. Nothing open is `NO_SESSION`
+  (409) with the next session's title.
+
+Check-ins from the app are recorded as `mobile-scan` (a scanned or typed
+code) or `mobile-manual` (a guest picked by search, and undo) on the list
+record and its history, as the list sources already allowed; no new source
+value or migration. Setting up lists, the session
+switch and the station switches stay on the web. Responses carry names,
+counts, times and the guest's email and status, never a ticket token or
+pass code.
+
 ## Permissions
 
 | Action | Who |
@@ -109,7 +138,7 @@ in to sessions** is on. `POST /api/check-in/station/lists`:
 | Turn session check-in on or off | `events.manage`, or the event's `EDIT_DETAILS` grant (as managing lists) |
 | **Only after entry check-in** on a session | the same |
 | Station switches (sessions, a list at the station) | `events.manage` only |
-| Check guests in to a session or room | `events.manage`, `guests.manage` or the event's `CHECK_IN` grant (as entry) |
+| Check guests in to a session or room (web desk and Yuyu app) | `events.manage`, `guests.manage` or the event's `CHECK_IN` grant (as entry) |
 | Session attendance on Analytics | `canViewAnalytics` |
 
 ## Analytics

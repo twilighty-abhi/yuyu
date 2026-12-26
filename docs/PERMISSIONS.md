@@ -473,6 +473,13 @@ The mobile Teams view and whole-team
 actions use the web's `canManageRegistrationsFor` (so the
 `MANAGE_REGISTRATIONS` grant works there, unlike the `manageRegistrations`
 flag).
+Check-in lists and room mode in the mobile API (contract 1.9.0) need
+`checkIn`, like the web list desk: the routes answer `FORBIDDEN` without it
+and the shared cores in `lib/core/checkinLists.ts` and
+`lib/core/sessionCheckIn.ts` re-check the event's `CHECK_IN` access
+(organisation `events.manage`/`guests.manage` or the grant). Setting lists
+up (`EDIT_DETAILS`) and the door-station switches (`events.manage`) stay
+web-only.
 
 ## Machine API clients
 
@@ -514,10 +521,10 @@ out of navigation, and is left out of the search index.
   co-organiser edits page content but not the title or dates. Splitting the
   form would let the grant cover the descriptive fields.
 - The registration form questions are owner/admin only; no grant covers them.
-- Custom check-in lists are web-only for now: the mobile API, offline check-in
-  and series occurrences do not reach them. The PIN door station reaches only
-  the lists an organisation admin allows ([Session check-in](SESSION_CHECK_IN.md#door-station)),
-  so a co-organiser's `EDIT_DETAILS` grant can set up lists but never open
-  them to anyone holding the station PIN. The cores in
-  `lib/core/checkinLists.ts` already take a `source` (`mobile-scan`,
-  `mobile-manual`) so the mobile API can reuse them unchanged.
+- Custom check-in lists are checked into on the web desk, at the PIN door
+  station and in the mobile API (contract 1.9.0), but setting them up is
+  web-only, and offline check-in and series occurrences do not reach them.
+  The PIN door station reaches only the lists an organisation admin allows
+  ([Session check-in](SESSION_CHECK_IN.md#door-station)), so a
+  co-organiser's `EDIT_DETAILS` grant can set up lists but never open them
+  to anyone holding the station PIN.

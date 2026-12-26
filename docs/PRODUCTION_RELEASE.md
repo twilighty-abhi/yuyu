@@ -2279,7 +2279,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   them in an egress firewall. The secrets are encrypted with
   `MFA_ENCRYPTION_KEY`; rotating that key makes them unreadable (paste them
   again). Delivery runs in the existing scheduler pass.
-- **Mobile API.** Contract 1.9.0 adds `/api/mobile/v1/me/push-devices`
+- **Mobile API.** Contract 1.10.0 adds `/api/mobile/v1/me/push-devices`
   (new paths only). Apps that do not call it are unaffected.
 - **Rollback.** The previous release ignores the columns. While web push is
   on, its worker fails queued notifications for `android` and `ios` devices

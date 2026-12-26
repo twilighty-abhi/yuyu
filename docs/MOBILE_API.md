@@ -4,7 +4,8 @@
 
 `/api/mobile/v1` is the user-authenticated REST API used by the Yuyu mobile
 apps (Android and iOS). It covers only phone-first tasks: signing in, an
-attendee's own registrations, tickets and team, organiser day-of work (check-in,
+attendee's own registrations, tickets and team, organiser day-of work (check-in
+with check-in lists and room mode,
 guest and team approval, emails, live programme delays, feedback open/close,
 closing sign-ups), and hackathon judging.
 
@@ -38,6 +39,8 @@ limits, emails and audit behaviour are identical.
   in an event group, which registers only through the group's web page),
   `NOT_REGISTERED` (409, check-in scan or preview of a valid event-group pass
   that isn't registered for this event; see `docs/EVENT_GROUPS.md`),
+  `NO_SESSION` (409, contract 1.9.0: a room-mode check-in when nothing is
+  open in the room; see "Check-in lists and rooms" below),
   `INTERNAL_ERROR` (500).
 - Authentication failures come in two kinds. A bad access token or refresh
   token always gets the same `UNAUTHENTICATED` (401) with no reason, whatever
@@ -244,7 +247,7 @@ Follow or unfollow an organisation by its public slug. `PUT` answers `{ status: 
 
 ### `GET /me/push-devices` and `POST /me/push-devices` (auth)
 
-Contract 1.9.0 ([Push notifications](PUSH_NOTIFICATIONS.md#the-yuyu-apps)).
+Contract 1.10.0 ([Push notifications](PUSH_NOTIFICATIONS.md#the-yuyu-apps)).
 `GET` answers `{ available: { android, ios }, categories: [{ key, label, description }], devices: [PushDevice] }`:
 which app channels the server has on, every push category with its wording,
 and the account's devices (browsers too) with `thisApp` marking the phone
@@ -719,6 +722,68 @@ All check-in writes go through `commitCheckInProjection` /
 `commitUndoCheckInProjection`, so the live ticket tears off exactly as for web
 check-ins. History sources: `mobile-scan` (by `rawInput`), `mobile-manual` (by
 `rsvpId`, and undo), `offline-sync`.
+
+### Check-in lists and rooms (contract 1.9.0)
+
+Custom check-in lists ("Swag", "Lunch – Day 1") and session lists
+([Session check-in](SESSION_CHECK_IN.md#mobile-api)) at the signed-in desk.
+Every route needs `checkIn` (`FORBIDDEN` without it) and goes through the
+same core as the web list desk, which re-checks the event's `CHECK_IN`
+access. A list, room or guest of another event, including another
+organisation's, is `NOT_FOUND`. Lists are set up on the web; the app only
+checks guests in and out. List check-ins never change entry check-in,
+`checkedInAt` or the live ticket.
+
+`CheckInList = { "id", "name", "requiresEntryCheckIn", "eventDay|null", "collected", "eligible", "session": null | { "id", "trackId", "trackName", "startDateTime", "endDateTime" } }`
+(`eventDay`: per-day events, the day the list belongs to; `eligible`:
+confirmed guests, or those already checked in at entry when the list needs
+it; `session`: the programme session of a session list, at live times).
+`RoomSession = { "listId", "sessionId", "title", "startDateTime", "endDateTime", "opensAt" }`.
+`ListCheckInResult = { "listId", "listName", "rsvpId", "displayName", "email|null", "status", "alreadyCheckedIn", "checkedInAt", "entryCheckedInAt|null", "message", "session"? }`
+(`checkedInAt`: when the guest was checked in to the list, the earlier time
+when `alreadyCheckedIn`; `message`: "Checked in to Swag" or "Already checked
+in to Swag at 10:42", show it as-is; `session` `{ "id", "title" }` only from
+room mode).
+`ListGuest = { "rsvpId", "displayName", "email|null", "status", "entryCheckedInAt|null", "listCheckedInAt|null" }`.
+
+- `GET …/check-in/lists` → `{ "generatedAt", "lists": [CheckInList], "rooms": [{ "id", "name", "current": RoomSession|null, "next": RoomSession|null }] }`.
+  The organiser's own open lists in their order, then open session lists of
+  published sessions by live start; archived lists are left out. Rooms are
+  the programme tracks with tracked sessions; `current` is the session a scan
+  there goes to at `generatedAt`, `next` the next one to open. Refresh it
+  about once a minute while a room screen is open (delays move the times).
+  Uses the `search` rate limit.
+- `POST …/check-in/lists/:listId` `{ "rawInput"?: "…", "rsvpId"?: "…", "force": false }`
+  (exactly one of `rawInput`/`rsvpId`) → `ListCheckInResult`. Confirmed
+  guests pass; the waitlist answers `NEEDS_FORCE` (retry with `force: true`);
+  pending and declined guests, a guest not yet checked in at entry on a list
+  that needs it ("Check this guest in at entry before marking them for
+  Lunch.") and an archived list are `CONFLICT`; a valid pass not registered
+  here is `NOT_REGISTERED`. A guest already in the list is answered with
+  `alreadyCheckedIn: true` and nothing changes. Uses the check-in rate limit
+  (shared with entry scans).
+- `POST …/check-in/lists/:listId/undo` `{ "rsvpId" }` → `null`. `CONFLICT`
+  when the guest is not in the list or the list is archived.
+- `GET …/check-in/lists/:listId/lookup?q=` (2–200 characters, at most 12
+  rows, wildcards literal) → `{ "rows": [ListGuest] }`.
+- `GET …/check-in/lists/:listId/guests?filter=all|collected|notCollected&q=&cursor=`
+  → `{ "guests": [ListGuest & { "eligible" }], "nextCursor", "counts": { "all", "collected", "notCollected" }|null }`.
+  Confirmed guests plus anyone already in the list, in registration order,
+  100 a page; `counts` (under the current `q`) comes with the first page
+  only. A malformed cursor is `INVALID_REQUEST`.
+- `POST …/check-in/rooms/:trackId` `{ "rawInput"?: "…", "rsvpId"?: "…", "force": false }`
+  → `ListCheckInResult` with `session`. Room mode: the server picks the
+  session open in the room now from its own clock and the live programme
+  (from 15 minutes before a session's live start to its live end, delays
+  included; where two overlap, the one that starts later), on every request.
+  The app's clock and its idea of the running session are never used.
+  Nothing open is `NO_SESSION` (409) with a message naming the next
+  session; otherwise the same answers as a list. Undo with the result's
+  `listId`.
+
+History sources: `mobile-scan` (by `rawInput`) and `mobile-manual` (by
+`rsvpId`, and undo), as for entry. Older apps never call these routes and
+see `NO_SESSION` nowhere else. Offline list check-in is not available.
 
 ### Emails (organisation admins, as on the web)
 

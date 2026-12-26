@@ -262,7 +262,7 @@ anything else opens the home page.
 
 ## The Yuyu apps
 
-Contract 1.9.0 of the mobile API (`docs/mobile-api.openapi.yaml`), through
+Contract 1.10.0 of the mobile API (`docs/mobile-api.openapi.yaml`), through
 the same core as Account → Notifications (`lib/core/push.ts`):
 
 | Route | What it does |

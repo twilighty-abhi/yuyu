@@ -1,0 +1,27 @@
+{
+  "ok": true,
+  "data": {
+    "guests": [
+      {
+        "rsvpId": "clrsvp000000000000000031",
+        "displayName": "Robin Example",
+        "email": "robin@example.test",
+        "status": "CONFIRMED",
+        "entryCheckedInAt": "2031-03-06T08:41:00.000Z",
+        "listCheckedInAt": "2031-03-06T09:53:10.000Z",
+        "eligible": true
+      },
+      {
+        "rsvpId": "clrsvp000000000000000033",
+        "displayName": "Sam Placeholder",
+        "email": "sam@example.test",
+        "status": "CONFIRMED",
+        "entryCheckedInAt": null,
+        "listCheckedInAt": null,
+        "eligible": false
+      }
+    ],
+    "nextCursor": "1931000000000.clrsvp000000000000000033",
+    "counts": { "all": 120, "collected": 42, "notCollected": 78 }
+  }
+}

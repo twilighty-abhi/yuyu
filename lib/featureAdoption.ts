@@ -61,6 +61,8 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "sponsorStaffPasses", label: "Sponsor staff passes", group: "Organising", where: { sponsors: { some: { staffPasses: { some: {} } } } } },
   // Sponsor leads (docs/SPONSOR_PORTAL.md, "Leads"): lead capture is on for a sponsor, or a guest shared with one.
   { key: "sponsorLeads", label: "Sponsor lead capture", group: "Organising", where: { sponsors: { some: { OR: [{ boothCode: { not: null } }, { leads: { some: {} } }] } } } },
+  // Sponsor reports (docs/SPONSOR_PORTAL.md, "Report"): an organiser showed a sponsor its report in the portal.
+  { key: "sponsorReports", label: "Sponsor reports shared", group: "Organising", where: { sponsors: { some: { reportShared: true } } } },
   { key: "station", label: "Door station", group: "On the day", where: { checkInStationPinHash: { not: null } } },
   { key: "lists", label: "Custom check-in lists", group: "On the day", where: { checkInLists: { some: {} } } },
   { key: "daily", label: "Check-in each day", group: "On the day", where: { dailyCheckIn: true } },

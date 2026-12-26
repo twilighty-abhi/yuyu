@@ -20,6 +20,7 @@ import { isAllowedMcpOrigin, mcpHttpError, mcpMethodNotAllowed, readMcpBody } fr
 import { toolError, toolSuccess } from "@/lib/mcp/server";
 import { widensMcpAccess } from "@/lib/core/mcpSettings";
 import { mcpUsageCutoff, utcDay } from "@/lib/mcp/usage";
+import { AGENT_EMAIL_GUIDE_PATH } from "@/lib/emailTemplates/agentGuide";
 
 const root = resolve(import.meta.dirname, "../..");
 
@@ -175,6 +176,8 @@ describe("MCP wiring", () => {
 
   it("ships the agent email guide with the standalone server", () => {
     expect(readFileSync(resolve(root, "next.config.ts"), "utf8")).toMatch(/"\/api\/mcp": \["\.\/docs\/agents\/email-templates\.md"\]/);
+    // A literal path the build can trace, naming the 8.1 guide's file.
+    expect(readFileSync(resolve(root, "lib/mcp/resources.ts"), "utf8")).toContain(`path.join(process.cwd(), "${AGENT_EMAIL_GUIDE_PATH}")`);
   });
 
   it("serves only POST, with GET and DELETE answered 405", () => {

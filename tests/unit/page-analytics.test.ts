@@ -133,17 +133,19 @@ describe("memoryStore", () => {
     await store.addView("2027-01-04", "event_a", { mobile: false, visitorHash: "h2", source: DIRECT_SOURCE });
     await store.addRegistration("2027-01-04", "event_a", source);
     await store.addShortLinkVisit("2027-01-04", "event_a");
+    await store.addSponsorSectionView("2027-01-04", "event_a");
+    await store.addSponsorSectionView("2027-01-04", "event_a");
     expect(await store.dailySalt("2027-01-04")).toBe(await store.dailySalt("2027-01-04"));
     expect(await store.dailySalt("2027-01-05")).not.toBe(await store.dailySalt("2027-01-04"));
 
     const [pair] = await store.take(10);
-    expect(pair).toMatchObject({ day: "2027-01-04", eventId: "event_a", counts: { views: 3, mobile: 1, short: 1 }, visitors: 2 });
+    expect(pair).toMatchObject({ day: "2027-01-04", eventId: "event_a", counts: { views: 3, mobile: 1, short: 1, sponsors: 2 }, visitors: 2 });
     expect(pair!.sources.get(sourceKey(source))).toEqual({ views: 1, registrations: 1 });
     expect(await store.take(10)).toEqual([]);
 
     await store.restore(pair!);
     const [again] = await store.take(10);
-    expect(again!.counts).toEqual({ views: 3, mobile: 1, short: 1 });
+    expect(again!.counts).toEqual({ views: 3, mobile: 1, short: 1, sponsors: 2 });
   });
 
   it("keeps an event group's counts apart from an event with the same id", async () => {

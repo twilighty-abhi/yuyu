@@ -51,6 +51,23 @@ describe("event website: stored links and the map embed", () => {
     expect(html).toContain("https://www.google.com/maps/search/?api=1&amp;query=Town%20Hall");
   });
 
+  it("links a sponsor straight to its website, or through the counted redirect on the live page (sponsor report)", () => {
+    const sponsors = [
+      { id: "s1", name: "Acme Robotics", logoUrl: null, description: "", websiteUrl: "https://acme.example.test/", tier: "GOLD" },
+      { id: "s2", name: "Bad sponsor", logoUrl: null, description: "", websiteUrl: "javascript:alert(1)", tier: "PARTNER" },
+    ];
+    const preview = render({ sponsors });
+    expect(preview).toContain('href="https://acme.example.test/"');
+    expect(preview).not.toContain("/out/sponsor/");
+    const live = render({ sponsors, countSponsorsForEventId: "evt_live" });
+    expect(live).toContain('href="/out/sponsor/s1"');
+    expect(live).toMatch(/href="\/out\/sponsor\/s1"[^>]*rel="sponsored noreferrer"/);
+    expect(live).not.toContain("https://acme.example.test/");
+    // A sponsor without a safe website gets no link at all, counted or not.
+    expect(live).not.toContain("/out/sponsor/s2");
+    expect(live).not.toContain("alert(");
+  });
+
   it("sends the map provider the site's origin only, never the page address", () => {
     const html = render();
     expect(html).toMatch(/<iframe[^>]*referrerPolicy="strict-origin-when-cross-origin"/i);

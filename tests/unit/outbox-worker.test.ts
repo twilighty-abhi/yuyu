@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   webhooks: vi.fn(),
   integrations: vi.fn(),
   wallet: vi.fn(),
+  push: vi.fn(),
   pooled: vi.fn(),
   rate: vi.fn(),
   retention: vi.fn(),
@@ -30,6 +31,7 @@ vi.mock("@/lib/email/sendRate", async (importOriginal) => ({
 vi.mock("@/lib/webhooks/delivery", () => ({ deliverWebhookBatch: mocks.webhooks }));
 vi.mock("@/lib/integrations/worker", () => ({ runIntegrationSyncBatch: mocks.integrations }));
 vi.mock("@/lib/wallet/updates", () => ({ runWalletUpdates: mocks.wallet }));
+vi.mock("@/lib/push/worker", () => ({ runPushDelivery: mocks.push }));
 vi.mock("@/lib/retention", () => ({ purgeExpiredOperationalData: mocks.purge }));
 vi.mock("@/lib/retention/job", () => ({ runRetentionPolicies: mocks.retention }));
 vi.mock("@/lib/email/bounceMailbox", () => ({ pollBounceMailbox: mocks.bounceMailbox }));
@@ -55,6 +57,7 @@ describe("outbox scheduler", () => {
     mocks.webhooks.mockResolvedValue({ delivered: 1, failed: 0 });
     mocks.integrations.mockResolvedValue({ synced: 1, failed: 0, written: 3, deleted: 0 });
     mocks.wallet.mockResolvedValue({ checked: 0, changed: 0, pushed: 0, patched: 0, failed: 0 });
+    mocks.push.mockResolvedValue({ sent: 0, failed: 0, retried: 0, dropped: 0, removedDevices: 0, digests: 0 });
     mocks.retention.mockResolvedValue(null);
     mocks.bounceMailbox.mockResolvedValue({ status: "disabled" });
   });
@@ -152,6 +155,20 @@ describe("outbox scheduler", () => {
     mocks.wallet.mockClear();
     await runOutboxScheduler({ webhooks: false, wallet: false });
     expect(mocks.wallet).not.toHaveBeenCalled();
+  });
+
+  it("runs push notifications in the same pass without letting them fail it", async () => {
+    mocks.push.mockResolvedValue({ sent: 4, failed: 1, retried: 0, dropped: 0, removedDevices: 1, digests: 2 });
+    await expect(runOutboxScheduler()).resolves.toMatchObject({ sent: 2, push: { sent: 4, removedDevices: 1, digests: 2 } });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mocks.push.mockRejectedValue(new Error("push table unavailable"));
+    await expect(runOutboxScheduler()).resolves.toMatchObject({ sent: 2, push: { sent: 0, failed: 0 } });
+    errors.mockRestore();
+    expect(mocks.failure).not.toHaveBeenCalled();
+    // The in-process worker gives push its own timer.
+    mocks.push.mockClear();
+    await runOutboxScheduler({ webhooks: false, push: false });
+    expect(mocks.push).not.toHaveBeenCalled();
   });
 
   it("lets the in-process worker drain email without waiting for webhooks", async () => {

@@ -133,6 +133,26 @@ webhook returns follower addresses. The announcement is owner/admin only
 (`followers.email`), at most once per event under the `Event` row lock, and
 only for live events with a listed audience.
 
+### Push notification endpoints
+
+A web push subscription comes from the page ([Push notifications](PUSH_NOTIFICATIONS.md#security)),
+so its endpoint is untrusted input that the worker will POST to: it must be
+on a push service of the major browsers (an allow-list of hosts in
+`lib/push/endpoint.ts`), over HTTPS on the default port and without
+credentials, checked when subscribing and again before every send, with
+redirects not followed, a 10-second timeout and the response body never
+read. The endpoint and its keys are a bearer value: AES-GCM ciphertext at
+rest, found by a SHA-256 digest, never returned to a browser, logged,
+audited, exported or put in errors. The VAPID private key is generated on
+the server, stored encrypted and never shown. Account devices belong to the
+signed-in account only (a browser another account subscribed is handed
+over, so a shared computer never shows one person's notices to the next)
+and stop after **Sign out everywhere** (`sessionVersion`); ticket devices
+take the ticket link as their only credential and reach that registration
+only. Payloads hold short text and a path on this site (a database CHECK
+refuses any other link), never a ticket or other bearer link; the service
+worker opens only same-origin paths.
+
 ### Guests' data request links
 
 `/my-data` ([Account deletion](ACCOUNT_DELETION.md#guests-without-an-account))

@@ -100,6 +100,9 @@ export type Bucket =
   | "follow"
   | "followConfirm"
   | "followerAnnouncement"
+  | "pushDevice"
+  | "pushDeviceIp"
+  | "eventPush"
   | "guestDataRequestIp"
   | "guestDataRequestEmail"
   | "guestDataAction"
@@ -339,6 +342,15 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   followConfirm: { max: 30, windowMs: 60_000 },
   // "Email N followers": at most once per event anyway; per organiser.
   followerAnnouncement: { max: 10, windowMs: 60 * 60_000 },
+  // Push notification devices (docs/PUSH_NOTIFICATIONS.md): turning
+  // notifications on or off and choosing categories, per signed-in person or
+  // per ticket link.
+  pushDevice: { max: 30, windowMs: 60_000 },
+  // Ticket holders per client address: a venue's guests share one network,
+  // so this is venue-sized like `agendaIp`; the ticket key bounds each link.
+  pushDeviceIp: { max: 3000, windowMs: 60_000 },
+  // An organiser's "Send push", per organiser.
+  eventPush: { max: 10, windowMs: 60 * 60_000 },
   // Guests' data requests (/my-data, docs/ACCOUNT_DELETION.md#guests-without-an-account).
   // A request may send a link, so it is limited per client address and per
   // mailbox (and a repeat within five minutes sends nothing new).

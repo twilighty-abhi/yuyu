@@ -592,6 +592,34 @@ try {
     ...["AgendaItem_rsvpId_fkey", "AgendaItem_sessionId_fkey"].filter((name) => !agendaConstraints.some((row) => row.conname === name && row.confdeltype === "c")).map((name) => `${name}:ON DELETE CASCADE`),
     ...(agendaIndexes.length > 0 ? [] : ["AgendaItem_sessionId_idx"]),
   );
+  // Push notifications (20270209080000_push_notifications): both tables,
+  // their checks, the per-owner unique indexes, the cascading foreign keys
+  // and the instance switch.
+  const [pushTables, pushSettingColumns, pushConstraints, pushIndexes] = await Promise.all([
+    prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('PushSubscription', 'PushMessage')`,
+    prisma.$queryRaw`
+      SELECT column_name FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'InstanceSetting' AND column_name IN ('webPushEnabled', 'webPushPublicKey', 'webPushPrivateKeyEncrypted', 'webPushSubject')
+    `,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype FROM pg_constraint
+      WHERE conname IN ('PushSubscription_one_owner', 'PushSubscription_known_platform', 'PushSubscription_app_session', 'PushSubscription_endpoint_hash_shape', 'PushSubscription_known_categories', 'PushMessage_known_category', 'PushMessage_site_path', 'PushMessage_text_length', 'PushSubscription_userId_fkey', 'PushSubscription_rsvpId_fkey', 'PushSubscription_mobileSessionId_fkey', 'PushMessage_subscriptionId_fkey')
+    `,
+    prisma.$queryRaw`
+      SELECT indexname FROM pg_indexes
+      WHERE schemaname = 'public' AND indexname IN ('PushSubscription_endpointHash_userId_key', 'PushSubscription_endpointHash_rsvpId_key', 'PushMessage_subscriptionId_dedupeKey_key', 'PushMessage_status_availableAt_idx')
+    `,
+  ]);
+  const pushTableNames = new Set(pushTables.map((row) => row.table_name));
+  const pushSettingColumnNames = new Set(pushSettingColumns.map((row) => row.column_name));
+  const pushIndexNames = new Set(pushIndexes.map((row) => row.indexname));
+  missing.push(
+    ...["PushSubscription", "PushMessage"].filter((name) => !pushTableNames.has(name)),
+    ...["webPushEnabled", "webPushPublicKey", "webPushPrivateKeyEncrypted", "webPushSubject"].filter((column) => !pushSettingColumnNames.has(column)).map((column) => `InstanceSetting.${column}`),
+    ...["PushSubscription_one_owner", "PushSubscription_known_platform", "PushSubscription_app_session", "PushSubscription_endpoint_hash_shape", "PushSubscription_known_categories", "PushMessage_known_category", "PushMessage_site_path", "PushMessage_text_length"].filter((name) => !pushConstraints.some((row) => row.conname === name)),
+    ...["PushSubscription_userId_fkey", "PushSubscription_rsvpId_fkey", "PushSubscription_mobileSessionId_fkey", "PushMessage_subscriptionId_fkey"].filter((name) => !pushConstraints.some((row) => row.conname === name && row.confdeltype === "c")).map((name) => `${name}:ON DELETE CASCADE`),
+    ...["PushSubscription_endpointHash_userId_key", "PushSubscription_endpointHash_rsvpId_key", "PushMessage_subscriptionId_dedupeKey_key", "PushMessage_status_availableAt_idx"].filter((name) => !pushIndexNames.has(name)),
+  );
   // Session check-in (20270208180000_session_check_in): the two Event
   // switches, the session link and station flag on "CheckInList", the
   // cascading foreign key, the narrowed active-name index, and the

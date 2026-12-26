@@ -127,6 +127,8 @@ export type AdoptionData = {
   guestDataRequests: { linksSent: number; removals: number };
   /** Personal calendar feed links (docs/FEATURES.md, "Calendar feeds"): turned on, and read by a calendar app in the last ACTIVE_DAYS days. */
   calendarFeeds: { links: number; used: number };
+  /** Push notification devices (docs/PUSH_NOTIFICATIONS.md): all of them, and those a guest turned on from a ticket page. */
+  pushDevices: { total: number; tickets: number };
   /** Super admin → Settings → "Page visits": whether visits are counted on this instance now. */
   pageAnalyticsEnabled: boolean;
   /** Super admin → Email → Bounce mailbox (docs/EMAIL_BOUNCES.md, source 2): on or off, and bounces and complaints it first recorded in the last RECENT_DAYS days. */
@@ -265,6 +267,15 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "customRoles", label: "Custom roles", group: "Organisation", organisations: customRoleOrgs, recent: customRoleRecent },
     { key: "coOrganiserPresets", label: "Co-organiser presets", group: "Organisation", organisations: presetOrgs, recent: presetRecent },
   );
+  // Push notifications (docs/PUSH_NOTIFICATIONS.md): organisations whose organisers pressed "Send push"
+  // (audit rows, counts only), and how many sends lately. Devices are counted in `pushDevices`.
+  const [pushSendOrgs, pushSendsRecent, pushDeviceCount, pushTicketDevices] = await Promise.all([
+    prisma.auditEvent.groupBy({ by: ["organisationId"], where: { action: "EVENT_PUSH_QUEUED", organisationId: { not: null } } }).then((rows) => rows.length),
+    prisma.auditEvent.count({ where: { action: "EVENT_PUSH_QUEUED", createdAt: { gte: recentSince } } }),
+    prisma.pushSubscription.count(),
+    prisma.pushSubscription.count({ where: { rsvpId: { not: null } } }),
+  ]);
+  organisationRows.push({ key: "pushSends", label: "Push messages to guests", group: "Organisation", organisations: pushSendOrgs, recent: pushSendsRecent, recentLabel: "sends" });
   // AI assistants (docs/MCP.md): organisations with MCP turned on, and MCP calls in the period. Daily counts only.
   const [mcpOrgs, mcpRecentCalls] = await Promise.all([
     prisma.organisationMcpSettings.count({ where: { enabled: true } }),
@@ -289,6 +300,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     accountLifecycle: { pendingDeletions, deletedRecently, emailChangesRecently },
     guestDataRequests: { linksSent: guestLinksSent, removals: guestRemovals },
     calendarFeeds: { links: calendarFeedLinks, used: calendarFeedsUsed },
+    pushDevices: { total: pushDeviceCount, tickets: pushTicketDevices },
     pageAnalyticsEnabled: settings?.pageAnalyticsEnabled ?? true,
     bounceMailbox: { enabled: settings?.bounceMailboxEnabled ?? false, recorded: bounceMailboxRecorded },
     features: [...eventRows, ...organisationRows],

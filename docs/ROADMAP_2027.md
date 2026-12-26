@@ -336,6 +336,13 @@ events, reusing `lib/walkInRules.ts` and `lib/core/walkInEntry.ts`.
 
 ### 5.4 Push notifications · L
 
+**Status: part 1 built** (`feat/push-web`): the data, the `PushMessage`
+queue, per-device choices by the 1.2 categories, web push (VAPID and the
+service worker) and every notification below; see
+[Push notifications](PUSH_NOTIFICATIONS.md),
+[Features](FEATURES.md#push-notifications) and [Decisions](DECISIONS.md).
+Part 2 (`feat/push-mobile`, FCM, APNs and the mobile API) remains.
+
 - **Channels**: web push (VAPID, through the installed web app's service
   worker), Android (FCM HTTP v1), iOS (APNs token auth). Instance settings,
   encrypted.

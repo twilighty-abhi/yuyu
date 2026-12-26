@@ -90,7 +90,7 @@ export function McpSetupGuide({ organisationSlug, serverUrl, enabled, connectabl
         <CodeBlock label="JSON configuration (Cursor and other clients that use mcpServers)" value={jsonConfig} />
         <CodeBlock label="VS Code (mcp.json)" value={vsCodeConfig} />
         <p className="text-caption text-ink-muted">
-          Keep the credential in the assistant&apos;s settings only. Anyone holding it can read what its scopes allow, so revoke it on API access when you stop using the assistant.
+          Keep the credential in the assistant&apos;s settings only. Anyone holding it can read and change what its scopes allow, so revoke it on API access when you stop using the assistant.
         </p>
       </section>
 

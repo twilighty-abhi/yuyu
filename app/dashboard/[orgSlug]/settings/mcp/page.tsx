@@ -11,7 +11,7 @@ import { McpSetupGuide } from "@/components/mcp/McpSetupGuide";
 import { loadMcpSettings } from "@/lib/mcp/settings";
 import { loadMcpUsage } from "@/lib/mcp/usage";
 
-export const metadata: Metadata = { title: "AI assistants (MCP)", description: "Let AI assistants read your organisation's data through MCP." };
+export const metadata: Metadata = { title: "AI assistants (MCP)", description: "Let AI assistants read, and if you allow it change, your organisation's data through MCP." };
 
 export default async function McpSettingsPage({ params }: { params: Promise<{ orgSlug: string }> }) {
   const { orgSlug } = await params;
@@ -42,7 +42,7 @@ export default async function McpSettingsPage({ params }: { params: Promise<{ or
         </Link>
         <PageHeader
           title="AI assistants (MCP)"
-          description="Let AI assistants such as Claude or ChatGPT read your organisation's events and registrations through the Model Context Protocol. Off until you turn it on."
+          description="Let AI assistants such as Claude or ChatGPT read your organisation's events and registrations through the Model Context Protocol, and, if you allow it, make changes for you. Off until you turn it on."
           actions={<HelpLink article="developers/ai-assistants" />}
         />
       </div>

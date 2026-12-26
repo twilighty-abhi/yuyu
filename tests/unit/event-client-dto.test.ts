@@ -66,6 +66,8 @@ describe("event browser DTO", () => {
       checkInStationPinEncrypted: "encrypted-secret",
       checkInStationSecretVersion: 7,
       calendarSequence: 4,
+      sessionCheckIn: true,
+      stationSessionCheckIn: true,
       createdAt: new Date("2034-01-01T00:00:00Z"),
       rsvps: [{ checkInToken: "ticket-secret" }],
     } as Event & { rsvps: Array<{ checkInToken: string }> };
@@ -87,5 +89,6 @@ describe("event browser DTO", () => {
     expect(serialized).not.toContain("attendanceCheckReleaseOnDecline");
     expect(serialized).not.toContain("followersNotified");
     expect(serialized).not.toContain("calendarSequence");
+    expect(serialized).not.toContain("essionCheckIn");
   });
 });

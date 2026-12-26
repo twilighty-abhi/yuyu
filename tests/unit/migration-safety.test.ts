@@ -349,6 +349,30 @@ describe("production migration safety contracts", () => {
     expect(script).toContain('"EventPage.agendaEnabled"');
   });
 
+  it("adds session check-in additively: catalogue-only columns, widened CHECKs without a scan, and the name index narrowed", () => {
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270208180000_session_check_in/migration.sql"), "utf8");
+    const code = sql.split("\n").filter((line) => !line.trim().startsWith("--")).join("\n");
+    expect(code).not.toMatch(/\b(CREATE|ALTER) TYPE\b/);
+    expect(code).not.toMatch(/DROP (TABLE|COLUMN)/i);
+    expect(code).not.toMatch(/^\s*(UPDATE|DELETE FROM|INSERT INTO)\b/m);
+    // The only DROPs: the two source CHECKs (re-added wider) and the name index (re-created narrower).
+    expect(code.match(/\bDROP\b/gi)).toHaveLength(3);
+    expect(code).toContain('ALTER TABLE "Event" ADD COLUMN     "sessionCheckIn" BOOLEAN NOT NULL DEFAULT false,');
+    expect(code).toContain('ADD COLUMN     "stationSessionCheckIn" BOOLEAN NOT NULL DEFAULT false;');
+    expect(code).toContain('ALTER TABLE "CheckInList" ADD COLUMN     "sessionId" TEXT,');
+    expect(code).toContain('ADD COLUMN     "stationEnabled" BOOLEAN NOT NULL DEFAULT false;');
+    expect(code).toContain(`CHECK ("source" IN ('online', 'mobile-scan', 'mobile-manual', 'venue-station')) NOT VALID;`);
+    expect(code.match(/'venue-station'/g)).toHaveLength(2);
+    expect(code).toContain('CHECK (NOT "stationEnabled" OR "sessionId" IS NULL) NOT VALID;');
+    // Not validated inside the migration's transaction: no scan under ACCESS EXCLUSIVE.
+    expect(code).not.toMatch(/VALIDATE CONSTRAINT/);
+    expect(code).toContain('CREATE UNIQUE INDEX "CheckInList_eventId_active_name_key" ON "CheckInList"("eventId", lower("name")) WHERE NOT "archived" AND "sessionId" IS NULL;');
+    expect(code).toContain('CREATE UNIQUE INDEX "CheckInList_sessionId_key" ON "CheckInList"("sessionId");');
+    expect(code).toContain('FOREIGN KEY ("sessionId") REFERENCES "EventSession"("id") ON DELETE CASCADE');
+    const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
+    for (const name of ["Event.sessionCheckIn", "Event.stationSessionCheckIn", "CheckInList.sessionId", "CheckInList.stationEnabled", "CheckInList_station_custom_only", "CheckInList_sessionId_fkey", "CheckInList_sessionId_key", "venue-station"]) expect(script).toContain(name);
+  });
+
   it("adds on-the-spot registration additively, relaxing the walk-in CHECK without a scan", () => {
     const sql = readFileSync(resolve(root, "prisma/migrations/20270204150000_standalone_walk_ins/migration.sql"), "utf8");
     expect(sql).not.toMatch(/\bCREATE TYPE\b/);

@@ -64,7 +64,10 @@ export const EVENT_FEATURES: EventFeature[] = [
   // Sponsor reports (docs/SPONSOR_PORTAL.md, "Report"): an organiser showed a sponsor its report in the portal.
   { key: "sponsorReports", label: "Sponsor reports shared", group: "Organising", where: { sponsors: { some: { reportShared: true } } } },
   { key: "station", label: "Door station", group: "On the day", where: { checkInStationPinHash: { not: null } } },
-  { key: "lists", label: "Custom check-in lists", group: "On the day", where: { checkInLists: { some: {} } } },
+  // Organisers' own lists; session lists (docs/SESSION_CHECK_IN.md) count under "sessionCheckIn".
+  { key: "lists", label: "Custom check-in lists", group: "On the day", where: { checkInLists: { some: { sessionId: null } } } },
+  // Session check-in (docs/SESSION_CHECK_IN.md): tracking turned on for the event (off by default).
+  { key: "sessionCheckIn", label: "Session check-in", group: "On the day", where: { sessionCheckIn: true } },
   { key: "daily", label: "Check-in each day", group: "On the day", where: { dailyCheckIn: true } },
   // On-the-spot registration outside a group (docs/FEATURES.md): walk-ins turned on, and a door registration QR made.
   { key: "standaloneWalkIns", label: "Walk-ins outside a group", group: "On the day", where: { eventGroupId: null, entryMode: { not: "REGISTRATION_ONLY" } } },
@@ -116,6 +119,12 @@ export type AdoptionData = {
    * RECENT_DAYS days (audit counts only).
    */
   accountLifecycle: { pendingDeletions: number; deletedRecently: number; emailChangesRecently: number };
+  /**
+   * Guests' data requests (/my-data, docs/ACCOUNT_DELETION.md#guests-without-an-account):
+   * links emailed and organisations' records anonymised on a guest's request in
+   * the last RECENT_DAYS days (audit counts only; the audit rows hold no address).
+   */
+  guestDataRequests: { linksSent: number; removals: number };
   /** Personal calendar feed links (docs/FEATURES.md, "Calendar feeds"): turned on, and read by a calendar app in the last ACTIVE_DAYS days. */
   calendarFeeds: { links: number; used: number };
   /** Super admin → Settings → "Page visits": whether visits are counted on this instance now. */
@@ -232,6 +241,12 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "retention", label: "Retention policy", group: "Organisation", organisations: retentionOrgs, recent: retentionRecent, recentLabel: "removing details" },
     { key: "followers", label: "Followers", group: "Organisation", organisations: followerOrgs, recent: followerRecent },
   ];
+  // Google Sheets sync (docs/INTEGRATIONS.md#google-sheets): organisations with a Google account connected; recent = new Google Sheets syncs.
+  const [sheetsOrgs, sheetsRecent] = await Promise.all([
+    prisma.integrationConnection.groupBy({ by: ["organisationId"], where: { provider: "GOOGLE_SHEETS" } }).then((rows) => rows.length),
+    prisma.integrationSync.count({ where: { ...recentItem, connection: { provider: "GOOGLE_SHEETS" } } }),
+  ]);
+  organisationRows.push({ key: "googleSheets", label: "Google Sheets sync", group: "Organisation", organisations: sheetsOrgs, recent: sheetsRecent });
   // Custom roles (active ones) and co-organiser presets (docs/PERMISSIONS.md#custom-roles).
   const [customRoleOrgs, customRoleRecent, presetOrgs, presetRecent] = await Promise.all([
     prisma.organisationRole.groupBy({ by: ["organisationId"], where: { archivedAt: null } }).then((rows) => rows.length),
@@ -244,10 +259,12 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "coOrganiserPresets", label: "Co-organiser presets", group: "Organisation", organisations: presetOrgs, recent: presetRecent },
   );
 
-  const [pendingDeletions, deletedRecently, emailChangesRecently] = await Promise.all([
+  const [pendingDeletions, deletedRecently, emailChangesRecently, guestLinksSent, guestRemovals] = await Promise.all([
     prisma.user.count({ where: { deleteScheduledAt: { not: null } } }),
     prisma.auditEvent.count({ where: { action: "ACCOUNT_DELETED", createdAt: { gte: recentSince } } }),
     prisma.auditEvent.count({ where: { action: "ACCOUNT_EMAIL_CHANGED", createdAt: { gte: recentSince } } }),
+    prisma.auditEvent.count({ where: { action: "GUEST_DATA_LINK_SENT", createdAt: { gte: recentSince } } }),
+    prisma.auditEvent.count({ where: { action: "GUEST_DATA_REMOVED", createdAt: { gte: recentSince } } }),
   ]);
 
   return {
@@ -257,6 +274,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     activeOrganisers: { week: weekActors.length, month: monthActors.length },
     appUsers: appUsers.length,
     accountLifecycle: { pendingDeletions, deletedRecently, emailChangesRecently },
+    guestDataRequests: { linksSent: guestLinksSent, removals: guestRemovals },
     calendarFeeds: { links: calendarFeedLinks, used: calendarFeedsUsed },
     pageAnalyticsEnabled: settings?.pageAnalyticsEnabled ?? true,
     bounceMailbox: { enabled: settings?.bounceMailboxEnabled ?? false, recorded: bounceMailboxRecorded },

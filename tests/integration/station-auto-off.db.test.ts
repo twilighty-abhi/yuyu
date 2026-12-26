@@ -73,7 +73,7 @@ async function call(event: { slug: string }, body: Record<string, unknown>) {
 }
 
 function renderPage(event: { slug: string }) {
-  return VenueCheckInStationPage({ params: Promise.resolve({ orgSlug, eventSlug: event.slug }) });
+  return VenueCheckInStationPage({ params: Promise.resolve({ orgSlug, eventSlug: event.slug }), searchParams: Promise.resolve({}) });
 }
 
 beforeAll(async () => {

@@ -7,14 +7,17 @@ import {
   sendCrewRemovedNoticeEmail,
   sendEmailChangedNoticeEmail,
   sendEmailChangeVerificationEmail,
+  sendGuestDataLinkEmail,
 } from "@/lib/email/accountLifecycle";
+import { guestDataIdentifier } from "@/lib/guestData/rules";
 
 /*
  * Outbox kinds for account deletion and email change (docs/ACCOUNT_DELETION.md),
- * kept out of lib/outbox.ts except for one delivery branch. Every payload is
- * re-checked at delivery against the current account, so an email the person
+ * and the link a guest without an account asks for at /my-data, kept out of
+ * lib/outbox.ts except for one delivery branch. Every payload is re-checked
+ * at delivery against the current account or link, so an email the person
  * no longer needs (they kept their account, confirmed or cancelled a change,
- * stopped being an organiser) is dropped rather than sent.
+ * stopped being an organiser, the link expired) is dropped rather than sent.
  */
 
 // The inserts below spell each kind out: tests/unit/email-categories.test.ts reads them from the source.
@@ -22,11 +25,12 @@ export const ACCOUNT_DELETION_SCHEDULED_KIND = "account-deletion-scheduled";
 export const EMAIL_CHANGE_VERIFICATION_KIND = "email-change-verification";
 export const EMAIL_CHANGED_NOTICE_KIND = "email-changed-notice";
 export const CREW_REMOVED_NOTICE_KIND = "crew-removed-notice";
+export const GUEST_DATA_LINK_KIND = "guest-data-link";
 
-export const ACCOUNT_LIFECYCLE_OUTBOX_KINDS = [ACCOUNT_DELETION_SCHEDULED_KIND, EMAIL_CHANGE_VERIFICATION_KIND, EMAIL_CHANGED_NOTICE_KIND, CREW_REMOVED_NOTICE_KIND] as const;
+export const ACCOUNT_LIFECYCLE_OUTBOX_KINDS = [ACCOUNT_DELETION_SCHEDULED_KIND, EMAIL_CHANGE_VERIFICATION_KIND, EMAIL_CHANGED_NOTICE_KIND, CREW_REMOVED_NOTICE_KIND, GUEST_DATA_LINK_KIND] as const;
 
 /** Kinds whose payload holds a private link: the row is removed once delivered (lib/outbox.ts `containsCapability`). */
-export const ACCOUNT_LIFECYCLE_CAPABILITY_KINDS: readonly string[] = [ACCOUNT_DELETION_SCHEDULED_KIND, EMAIL_CHANGE_VERIFICATION_KIND];
+export const ACCOUNT_LIFECYCLE_CAPABILITY_KINDS: readonly string[] = [ACCOUNT_DELETION_SCHEDULED_KIND, EMAIL_CHANGE_VERIFICATION_KIND, GUEST_DATA_LINK_KIND];
 
 type OutboxClient = Prisma.TransactionClient | typeof prisma;
 
@@ -34,6 +38,8 @@ export type AccountDeletionScheduledPayload = { to: string; userId: string; keep
 export type EmailChangeVerificationPayload = { to: string; userId: string; confirmUrl: string; expiresAt: string };
 export type EmailChangedNoticePayload = { to: string; maskedNewEmail: string };
 export type CrewRemovedNoticePayload = { to: string; userId: string; organisationId: string; eventId: string; role: string };
+/** `to` is the normalised address the link was made for; `linkUrl` holds the raw token (never logged). */
+export type GuestDataLinkPayload = { to: string; linkUrl: string; expiresAt: string };
 
 export function enqueueAccountDeletionScheduled(client: OutboxClient, payload: AccountDeletionScheduledPayload) {
   return client.outboxMessage.create({ data: { kind: "account-deletion-scheduled", payload: payload as Prisma.InputJsonValue } });
@@ -52,6 +58,10 @@ export function enqueueCrewRemovedNotices(client: OutboxClient, payloads: readon
   return client.outboxMessage.createMany({
     data: payloads.map((payload) => ({ kind: "crew-removed-notice", payload: payload as Prisma.InputJsonValue, organisationId: payload.organisationId })),
   });
+}
+
+export function enqueueGuestDataLink(client: OutboxClient, payload: GuestDataLinkPayload) {
+  return client.outboxMessage.create({ data: { kind: "guest-data-link", payload: payload as Prisma.InputJsonValue } });
 }
 
 /* ---------- Payload checks ---------- */
@@ -94,6 +104,12 @@ export function asCrewRemovedNoticePayload(value: Prisma.JsonValue): CrewRemoved
   const payload = record(value);
   if (!payload || !isEmail(payload.to) || !bounded(payload.userId, 64) || !bounded(payload.organisationId, 64) || !bounded(payload.eventId, 64) || typeof payload.role !== "string" || payload.role.length > 200) return null;
   return { to: payload.to, userId: payload.userId, organisationId: payload.organisationId, eventId: payload.eventId, role: payload.role };
+}
+
+export function asGuestDataLinkPayload(value: Prisma.JsonValue): GuestDataLinkPayload | null {
+  const payload = record(value);
+  if (!payload || !isEmail(payload.to) || !isLink(payload.linkUrl) || !isDate(payload.expiresAt)) return null;
+  return { to: payload.to, linkUrl: payload.linkUrl, expiresAt: payload.expiresAt };
 }
 
 function appBaseUrl() {
@@ -146,6 +162,17 @@ export async function deliverAccountLifecycleMessage(kind: string, value: Prisma
     if (!membership || !event || !sameAddress(membership.user.email, payload.to)) return "drop";
     const crewUrl = `${appBaseUrl()}/dashboard/${encodeURIComponent(membership.organisation.slug)}/event/${encodeURIComponent(payload.eventId)}?tab=guests&sub=crew`;
     await sendCrewRemovedNoticeEmail({ to: payload.to, eventTitle: event.title, role: payload.role, crewUrl, messageId });
+    return "sent";
+  }
+  if (kind === GUEST_DATA_LINK_KIND) {
+    const payload = asGuestDataLinkPayload(value);
+    if (!payload) return "invalid";
+    const expiresAt = new Date(payload.expiresAt);
+    if (expiresAt <= new Date()) return "drop";
+    // Only while that exact link still exists (not purged or removed with an account).
+    const link = await prisma.verificationToken.findFirst({ where: { identifier: guestDataIdentifier(payload.to), expires: expiresAt }, select: { expires: true } });
+    if (!link) return "drop";
+    await sendGuestDataLinkEmail({ to: payload.to, linkUrl: payload.linkUrl, expiresAt, messageId });
     return "sent";
   }
   return "invalid";

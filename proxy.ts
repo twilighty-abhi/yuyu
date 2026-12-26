@@ -128,6 +128,8 @@ function isNoStorePage(pathname: string): boolean {
     || /^\/email\/preferences\/[^/]+\/?$/.test(pathname)
     // Follow confirmation links (docs/FOLLOWERS.md) carry their token in the path.
     || /^\/follow\/confirm\/[^/]+\/?$/.test(pathname)
+    // Guests' data request links (/my-data/{token}, docs/ACCOUNT_DELETION.md) carry their token in the path.
+    || /^\/my-data\/[^/]+\/?$/.test(pathname)
     // Sponsor booth pages (docs/SPONSOR_PORTAL.md, "Leads") show the signed-in guest's own details.
     || /^\/sponsor\/booth\/[^/]+\/?$/.test(pathname)
     // Counted sponsor website redirects (docs/SPONSOR_PORTAL.md, "Report"):

@@ -71,7 +71,7 @@ export function McpSettingsForm({ organisationSlug, initial }: {
 
       <fieldset className="flex flex-col gap-3" disabled={pending}>
         <legend className="text-label text-ink">Tool groups</legend>
-        <p className="text-body-ui text-ink-muted">Groups marked “Personal data” let assistants read people&apos;s details. Allow them only when your assistant needs them.</p>
+        <p className="text-body-ui text-ink-muted">Groups marked “Personal data” let assistants read people&apos;s details. Groups marked “Changes data” let assistants register people, check them in, create and publish events or save email template drafts, when the credential also has the write scope for each. Allow them only when your assistant needs them.</p>
         <div className="grid gap-4 md:grid-cols-3">
           {MCP_TOOL_GROUPS.map((group) => {
             const definition = MCP_TOOL_GROUP_DEFINITIONS[group];
@@ -79,7 +79,7 @@ export function McpSettingsForm({ organisationSlug, initial }: {
               <div key={group} className="flex flex-col gap-2 rounded-xl border border-line p-4">
                 <CheckboxField
                   label={<span className="font-semibold">{definition.label}</span>}
-                  description={`${definition.personalData ? "Personal data: " : ""}${definition.description}`}
+                  description={`${definition.personalData ? "Personal data: " : ""}${definition.changesData ? "Changes data: " : ""}${definition.description}`}
                   checked={groups.includes(group)}
                   onCheckedChange={(checked) =>
                     setGroups((current) => (checked === true ? [...current.filter((item) => item !== group), group] : current.filter((item) => item !== group)))

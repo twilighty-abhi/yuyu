@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Braces, Download, FileUp, Info, Monitor, RotateCcw, Send, Smartphone, Sparkles } from "lucide-react";
+import { Bot, Braces, Download, FileUp, Info, Monitor, RotateCcw, Send, Smartphone, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Callout, Chip } from "@/components/ui/display";
 import { Field, Input, Textarea } from "@/components/ui/field";
@@ -13,10 +13,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ColorPicker } from "@/components/ui/color-picker";
 import { useToast } from "@/components/feedback/ToastProvider";
 import { BroadcastPreviewFrame } from "@/components/broadcasts/BroadcastPreviewFrame";
-import { previewEmailTemplate, resetEmailTemplate, saveEmailTemplate, sendEmailTemplateTest } from "@/app/actions/email-templates";
+import { discardEmailTemplateDraft, previewEmailTemplate, resetEmailTemplate, saveEmailTemplate, sendEmailTemplateTest } from "@/app/actions/email-templates";
 import { EMAIL_LAYOUT_KIND, EMAIL_TEMPLATE_HTML_MAX, variablesFor, type EmailTemplateId, type TemplateVariableDef } from "@/lib/emailTemplates/catalog";
 import { DEFAULT_TEMPLATE_ACCENT, type TemplateIssue } from "@/lib/emailTemplates/engine";
 import { contentPresets, LAYOUT_PRESETS, type EmailTemplatePreset } from "@/lib/emailTemplates/presets";
+import type { EmailTemplateDraftForEditor } from "@/lib/emailTemplates/management";
 import { cn } from "@/lib/cn";
 
 type Draft = { html: string; subject: string | null; accentColor: string };
@@ -59,6 +60,8 @@ export function EmailTemplateEditor(props: {
   customised: boolean;
   layoutCustomised: boolean;
   layoutHref: string;
+  /** A draft an AI assistant saved through MCP, waiting for review; it is used only once saved here. */
+  assistantDraft?: (EmailTemplateDraftForEditor & { savedLabel: string }) | null;
 }) {
   const { organisationSlug, kind } = props;
   const isLayout = kind === EMAIL_LAYOUT_KIND;
@@ -75,6 +78,10 @@ export function EmailTemplateEditor(props: {
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [pendingPreset, setPendingPreset] = useState<EmailTemplatePreset | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  // The assistant draft loaded into the editor: saving then removes it (unless the assistant saved a newer one).
+  const [loadedDraft, setLoadedDraft] = useState<{ id: string; savedAt: string } | null>(null);
+  const [discarding, startDiscarding] = useTransition();
   const [saving, startSaving] = useTransition();
   const [testing, startTesting] = useTransition();
   const [resetting, startResetting] = useTransition();
@@ -195,9 +202,40 @@ export function EmailTemplateEditor(props: {
     showToast("HTML loaded. It is checked and cleaned before saving; see the notes below the editor.", "info");
   };
 
+  const reviewAssistantDraft = () => {
+    const pending = props.assistantDraft;
+    if (!pending) return;
+    setDraft((value) => ({
+      html: pending.html,
+      subject: isLayout ? null : (pending.subject ?? value.subject),
+      accentColor: isLayout ? (pending.accentColor ?? value.accentColor) : value.accentColor,
+    }));
+    setLoadedDraft({ id: pending.id, savedAt: pending.savedAt });
+    showToast("Assistant draft loaded. Review the preview, then save to use it.", "info");
+  };
+
+  const discardAssistantDraft = () => {
+    const pending = props.assistantDraft;
+    if (!pending) return;
+    startDiscarding(async () => {
+      const result = await discardEmailTemplateDraft({ organisationSlug, kind, draftId: pending.id });
+      if (!result.ok) {
+        showToast(result.error, "error");
+        return;
+      }
+      if (loadedDraft?.id === pending.id) {
+        setDraft(saved);
+        setLoadedDraft(null);
+      }
+      setConfirmDiscard(false);
+      showToast("Assistant draft discarded.", "success");
+      router.refresh();
+    });
+  };
+
   const save = () => {
     startSaving(async () => {
-      const result = await saveEmailTemplate(payload(draft));
+      const result = await saveEmailTemplate({ ...payload(draft), ...(loadedDraft ? { fromDraft: loadedDraft } : {}) });
       if (!result.ok) {
         if (result.issues) setIssues(result.issues);
         showToast(result.error, "error");
@@ -207,6 +245,7 @@ export function EmailTemplateEditor(props: {
       setSaved(next);
       setDraft(next);
       setCustomised(true);
+      setLoadedDraft(null);
       const cleanedCount = result.data!.issues.filter((issue) => issue.severity === "cleaned").length;
       showToast(cleanedCount > 0 ? "Saved. Unsupported parts were removed; the editor shows what was kept." : "Saved. New emails use this design.", "success");
       router.refresh();
@@ -263,6 +302,15 @@ export function EmailTemplateEditor(props: {
         onConfirm={reset}
         onCancel={() => setConfirmReset(false)}
       />
+      <ConfirmDialog
+        open={confirmDiscard}
+        title="Discard the assistant's draft?"
+        message="The draft is deleted. Your saved template and the emails Yuyu sends don't change."
+        confirmLabel="Discard draft"
+        loading={discarding}
+        onConfirm={discardAssistantDraft}
+        onCancel={() => setConfirmDiscard(false)}
+      />
       <Dialog open={presetsOpen} onOpenChange={setPresetsOpen}>
         <DialogContent size="lg">
           <DialogHeader title="Start from a preset" description={isLayout ? "Each layout uses your brand colour and logo. You can edit everything afterwards." : "Each preset uses your layout and brand colour. You can edit everything afterwards."} />
@@ -286,6 +334,29 @@ export function EmailTemplateEditor(props: {
       </Dialog>
 
       <section aria-label="Template editor" className="flex min-w-0 flex-col gap-4">
+        {props.assistantDraft ? (
+          <Callout tone="info" title="Draft from an AI assistant">
+            <p className="text-body-ui">
+              {props.assistantDraft.savedBy ? <>The API client <strong>{props.assistantDraft.savedBy}</strong></> : "An AI assistant"} saved a draft of this email.{" "}
+              {loadedDraft?.id === props.assistantDraft.id
+                ? "It is in the editor now. Check the preview, then save to use it."
+                : "It is not used until you review it and save it here."}
+            </p>
+            <p className="mt-1 text-caption text-ink-muted">Saved {props.assistantDraft.savedLabel}</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {loadedDraft?.id !== props.assistantDraft.id ? (
+                <Button variant="secondary" size="sm" onClick={reviewAssistantDraft}>
+                  <Bot aria-hidden className="size-4" />
+                  Review draft
+                </Button>
+              ) : null}
+              <Button variant="dangerQuiet" size="sm" onClick={() => setConfirmDiscard(true)}>
+                <Trash2 aria-hidden className="size-4" />
+                Discard draft
+              </Button>
+            </div>
+          </Callout>
+        ) : null}
         <div className="flex flex-wrap items-center gap-2">
           <Chip tone={customised ? "success" : "neutral"}>{customised ? "Customised" : "Yuyu's design"}</Chip>
           {dirty ? <Chip tone="warning">Unsaved changes</Chip> : null}

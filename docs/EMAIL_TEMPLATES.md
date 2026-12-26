@@ -160,6 +160,37 @@ neither, when a template no longer passes its checks, when a required value is
 empty, or on any error. It never throws and never logs template content or
 values. Attachments such as the `.ics` invite are unchanged.
 
+## Drafts from AI assistants
+
+An AI assistant connected through MCP ([MCP](MCP.md#email-templates), roadmap
+8.2 part B) can read the catalogue and the organisation's templates
+(`list_email_template_kinds`, `get_email_template`), check a template
+(`validate_email_template`, which runs `checkEmailTemplate` and saves
+nothing) and save a **draft** (`save_email_template_draft`). It never saves
+the template in use.
+
+- **Storage.** `OrganisationEmailTemplateDraft`: one row per organisation and
+  kind (`@@unique([organisationId, kind])`, a newer draft replaces the older),
+  sanitised and checked on save exactly like a saved template, with the same
+  CHECK constraints, and `savedByApiClientId` (set null when the client is
+  deleted). Cascade on organisation delete. Delivery (`organisationEmail`)
+  never reads it, so a draft changes no email.
+- **Who.** An API client with `email_templates:write` in its own organisation
+  (`saveEmailTemplateDraftForActor` in `lib/core/emailTemplateDrafts.ts`); a
+  person saving through the same core needs `emailTemplates.manage`. A draft
+  with errors is refused.
+- **Review.** The list page marks the kind **Draft to review**. The editor
+  shows **Draft from an AI assistant** with the API client's name and when it
+  was saved. **Review draft** loads it into the editor (nothing is saved), so
+  the live preview, checks and **Send test to me** work as for any change.
+  Saving then puts it in use through the normal save, which removes the draft
+  in the same transaction only if it is still the version reviewed (an
+  assistant's newer draft stays for review). **Discard draft** deletes it.
+  Both need `emailTemplates.manage`, like every editor action.
+- **Audit.** `EMAIL_TEMPLATE_DRAFT_SAVED` (the API client as actor) and
+  `EMAIL_TEMPLATE_DRAFT_DISCARDED` with the kind and size only; a save from a
+  draft is `EMAIL_TEMPLATE_CREATED`/`UPDATED` with `fromAssistantDraft: true`.
+
 ## Editor
 
 `/dashboard/:orgSlug/settings/email-templates` lists the layout and every kind;
@@ -174,12 +205,14 @@ with line links, **Send test to me** and reset.
 
 - Owners and admins only (`canManageEmailTemplates`), resolved from the
   organisation slug on the server for every action; members, co-organisers and
-  other organisations' admins are refused.
+  other organisations' admins are refused. AI assistants save drafts only,
+  which a member holding the same permission reviews and saves (above).
 - Rate limits: `emailTemplateManage` (30/min, saves and resets),
   `emailTemplatePreview` (120/min), `emailTemplateTest` (10/hour).
 - Audited as `EMAIL_TEMPLATE_CREATED`, `EMAIL_TEMPLATE_UPDATED`,
-  `EMAIL_TEMPLATE_RESET` and `EMAIL_TEMPLATE_TEST_SENT` with the kind and size
-  only, never template text.
+  `EMAIL_TEMPLATE_RESET`, `EMAIL_TEMPLATE_TEST_SENT`,
+  `EMAIL_TEMPLATE_DRAFT_SAVED` and `EMAIL_TEMPLATE_DRAFT_DISCARDED` with the
+  kind and size only, never template text.
 - Tests render sample values (no real links) and go only to the member's own
   verified address through the outbox kind `email-template-test` (listed in
   `OUTBOX_KINDS_ADDED_AFTER_1_0`).

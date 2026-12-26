@@ -402,6 +402,24 @@ try {
     ...(idempotencyConstraints.some((row) => row.conname === "ApiIdempotencyKey_apiClientId_fkey" && row.confdeltype === "c") ? [] : ["ApiIdempotencyKey_apiClientId_fkey:ON DELETE CASCADE"]),
     ...["ApiIdempotencyKey_apiClientId_keyHash_key", "ApiIdempotencyKey_expiresAt_idx"].filter((name) => !idempotencyIndexNames.has(name)),
   );
+  // Email template drafts from AI assistants (20270210040000_email_template_drafts).
+  const [draftTables, draftConstraints, draftIndexes] = await Promise.all([
+    prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'OrganisationEmailTemplateDraft'`,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype FROM pg_constraint
+      WHERE conname IN ('OrganisationEmailTemplateDraft_kind_shape', 'OrganisationEmailTemplateDraft_html_length', 'OrganisationEmailTemplateDraft_subject_length', 'OrganisationEmailTemplateDraft_accent_shape', 'OrganisationEmailTemplateDraft_organisationId_fkey', 'OrganisationEmailTemplateDraft_savedByApiClientId_fkey') AND convalidated
+    `,
+    prisma.$queryRaw`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('OrganisationEmailTemplateDraft_organisationId_kind_key', 'OrganisationEmailTemplateDraft_savedByApiClientId_idx')`,
+  ]);
+  const draftConstraintNames = new Set(draftConstraints.map((row) => row.conname));
+  const draftIndexNames = new Set(draftIndexes.map((row) => row.indexname));
+  missing.push(
+    ...(draftTables.length > 0 ? [] : ["OrganisationEmailTemplateDraft"]),
+    ...["OrganisationEmailTemplateDraft_kind_shape", "OrganisationEmailTemplateDraft_html_length", "OrganisationEmailTemplateDraft_subject_length", "OrganisationEmailTemplateDraft_accent_shape"].filter((name) => !draftConstraintNames.has(name)),
+    ...(draftConstraints.some((row) => row.conname === "OrganisationEmailTemplateDraft_organisationId_fkey" && row.confdeltype === "c") ? [] : ["OrganisationEmailTemplateDraft_organisationId_fkey:ON DELETE CASCADE"]),
+    ...(draftConstraints.some((row) => row.conname === "OrganisationEmailTemplateDraft_savedByApiClientId_fkey" && row.confdeltype === "n") ? [] : ["OrganisationEmailTemplateDraft_savedByApiClientId_fkey:ON DELETE SET NULL"]),
+    ...["OrganisationEmailTemplateDraft_organisationId_kind_key", "OrganisationEmailTemplateDraft_savedByApiClientId_idx"].filter((name) => !draftIndexNames.has(name)),
+  );
   // Follow an organisation (20270206180100_organisation_followers).
   const [followerTables, followerEventColumns, followerConstraints, followerIndexes] = await Promise.all([
     prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'OrganisationFollower'`,
@@ -546,7 +564,7 @@ try {
     ...["SponsorLead_sponsorId_fkey", "SponsorLead_rsvpId_fkey"].filter((name) => !leadConstraints.some((row) => row.conname === name && row.confdeltype === "c")).map((name) => `${name}:ON DELETE CASCADE`),
     ...leadIndexNames.filter((name) => !leadIndexSet.has(name)),
   );
-  // Speaker portal (20270209110500_speaker_portal).
+  // Speaker portal (20270210050000_speaker_portal).
   const speakerPortalTables = ["EventSpeakerRevision", "EventSpeakerQuestion", "EventSpeakerAnswer"];
   const speakerPortalColumns = ["EventSpeaker.email", "EventSpeaker.portalTokenHash", "EventSpeaker.invitedAt", "EventSpeaker.lastOpenedAt", "EventSessionSpeaker.confirmedAt", "EventResource.speakerId", "EventResource.fileName", "EventResource.fileSize", "EventPage.speakerEditsLive", "EventPage.speakerTickets", "RSVP.speakerId"];
   const speakerPortalChecks = ["EventSpeakerRevision_review_shape", "EventSpeaker_email_lower", "EventSpeaker_portal_token_hash_shape", "EventResource_speaker_slides_shape", "RSVP_speaker_ticket_shape", "RSVP_speaker_key"];

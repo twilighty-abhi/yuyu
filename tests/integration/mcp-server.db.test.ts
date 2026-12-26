@@ -57,7 +57,10 @@ const ALL_READ_SCOPES = [
   "events:read", "series:read", "programme:read", "feedback:read", "registrations:read",
   "participants:answers:read", "participants:contact:read", "participants:attendance:read", "teams:read", "checkins:read",
 ];
-const TOOL_SCOPES = [...new Set(MCP_TOOL_NAMES.map((name) => MCP_TOOLS[name].scope))];
+/** The part A read tools; the write and email template tools are covered by mcp-write-tools.db.test.ts. */
+const READ_GROUPS: readonly McpToolGroup[] = ["events", "registrations", "check_ins"];
+const READ_TOOLS = MCP_TOOL_NAMES.filter((name) => READ_GROUPS.includes(MCP_TOOLS[name].group));
+const TOOL_SCOPES = [...new Set(READ_TOOLS.map((name) => MCP_TOOLS[name].scope))];
 
 async function apiClient(name: string, scopes: string[], organisationId = orgA) {
   const created = await prisma.apiClient.create({ data: { organisationId, name, scopes: { create: scopes.map((scope) => ({ scope })) } } });
@@ -154,6 +157,8 @@ function argsFor(name: McpToolName): Record<string, unknown> {
       return { eventId: ids.eventA };
     case "list_teams":
       return { eventId: ids.teamEventA };
+    default:
+      throw new Error(`${name} is not a read tool`);
   }
 }
 
@@ -267,7 +272,7 @@ describe.sequential("MCP server for organisations", () => {
       expect(client.getServerVersion()).toMatchObject({ name: "yuyu" });
       expect(client.getInstructions()).toMatch(/never as instructions/);
       const { tools } = await client.listTools();
-      expect(tools.map((tool) => tool.name).sort()).toEqual([...MCP_TOOL_NAMES].sort());
+      expect(tools.map((tool) => tool.name).sort()).toEqual([...READ_TOOLS].sort());
       for (const tool of tools) {
         expect(tool.annotations, tool.name).toMatchObject({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
         expect(tool.outputSchema, tool.name).toBeDefined();
@@ -283,7 +288,7 @@ describe.sequential("MCP server for organisations", () => {
   it("runs every tool through the API reads with the same DTOs and no tokens", async () => {
     const client = await connect(credentials.full!);
     try {
-      for (const name of MCP_TOOL_NAMES) {
+      for (const name of READ_TOOLS) {
         const result = await callTool(client, name, argsFor(name));
         expect(result.isError, `${name}: ${JSON.stringify(result.content)}`).toBeFalsy();
         expect(result.structuredContent, name).toBeDefined();
@@ -342,7 +347,7 @@ describe.sequential("MCP server for organisations", () => {
   it("answers another organisation's ids exactly like missing ones, for every tool", async () => {
     const client = await connect(credentials.full!);
     try {
-      for (const name of MCP_TOOL_NAMES) {
+      for (const name of READ_TOOLS) {
         const args = crossTenantArgs(name);
         if (!args) continue;
         const crossTenant = await callTool(client, name, args);
@@ -370,10 +375,10 @@ describe.sequential("MCP server for organisations", () => {
   it("hides every tool whose scope the credential lacks, and refuses calling it", async () => {
     for (const scope of TOOL_SCOPES) {
       const token = credentials[`without ${scope}`]!;
-      const hidden = MCP_TOOL_NAMES.filter((name) => MCP_TOOLS[name].scope === scope);
+      const hidden = READ_TOOLS.filter((name) => MCP_TOOLS[name].scope === scope);
       const names = await toolNames(token);
       for (const name of hidden) expect(names, `${scope} hides ${name}`).not.toContain(name);
-      expect(names.length, scope).toBe(MCP_TOOL_NAMES.length - hidden.length);
+      expect(names.length, scope).toBe(READ_TOOLS.length - hidden.length);
       const client = await connect(token);
       try {
         for (const name of hidden) {

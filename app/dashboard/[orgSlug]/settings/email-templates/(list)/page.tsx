@@ -5,7 +5,7 @@ import { requireOrgPermission } from "@/lib/permissions";
 import { Chip, PageHeader } from "@/components/ui/display";
 import { HelpLink } from "@/components/help/HelpLink";
 import { EMAIL_LAYOUT, EMAIL_LAYOUT_KIND, EMAIL_TEMPLATE_GROUPS, EMAIL_TEMPLATE_KINDS } from "@/lib/emailTemplates/catalog";
-import { listOrganisationEmailTemplates } from "@/lib/emailTemplates/management";
+import { listOrganisationEmailTemplateDrafts, listOrganisationEmailTemplates } from "@/lib/emailTemplates/management";
 import { formatRelativeTime } from "@/lib/format/datetime";
 
 export const metadata: Metadata = { title: "Email templates", description: "Design the emails Yuyu sends for your organisation." };
@@ -14,18 +14,25 @@ export default async function EmailTemplatesPage({ params }: { params: Promise<{
   const { orgSlug } = await params;
   // Owners and admins only; members and co-organisers are redirected away.
   const { organisation } = await requireOrgPermission(orgSlug, "emailTemplates.manage");
-  const saved = new Map((await listOrganisationEmailTemplates(organisation.id)).map((row) => [row.id, row]));
+  const [savedRows, draftRows] = await Promise.all([listOrganisationEmailTemplates(organisation.id), listOrganisationEmailTemplateDrafts(organisation.id)]);
+  const saved = new Map(savedRows.map((row) => [row.id, row]));
+  // Drafts AI assistants saved through MCP, waiting for review in the editor.
+  const drafts = new Set<string>(draftRows.map((row) => row.id));
   const now = new Date();
   const base = `/dashboard/${organisation.slug}/settings/email-templates`;
   const layout = saved.get(EMAIL_LAYOUT_KIND);
 
   const status = (id: string) => {
     const row = saved.get(id as never);
-    if (!row) return <Chip tone="neutral" size="sm">Yuyu&apos;s design</Chip>;
+    const draft = drafts.has(id) ? <Chip tone="accent" size="sm">Draft to review</Chip> : null;
+    if (!row) return <><Chip tone="neutral" size="sm">Yuyu&apos;s design</Chip>{draft}</>;
     return (
-      <Chip tone="success" size="sm">
-        {row.fullDocument ? "Custom HTML" : "Customised"}
-      </Chip>
+      <>
+        <Chip tone="success" size="sm">
+          {row.fullDocument ? "Custom HTML" : "Customised"}
+        </Chip>
+        {draft}
+      </>
     );
   };
   const updated = (id: string) => {

@@ -19,12 +19,15 @@ export const API_SCOPES = [
   "participants:answers:read",
   "checkins:read",
   "mcp:use",
+  // Organisation email templates (roadmap 8.2 part B): MCP tools only for now.
+  "email_templates:read",
   // Writes (roadmap 7.1): each one is also listed in API_WRITE_SCOPES below.
   "registrations:write",
   "registrations:manage",
   "checkins:write",
   "events:write",
   "events:publish",
+  "email_templates:write",
 ] as const;
 
 export type ApiScope = (typeof API_SCOPES)[number];
@@ -54,6 +57,8 @@ export const API_SCOPE_DESCRIPTIONS: Record<ApiScope, string> = {
   "checkins:write": "Changes data: check people in and undo check-ins.",
   "events:write": "Changes data: create draft events and edit drafts.",
   "events:publish": "Changes data: publish events, which puts them live.",
+  "email_templates:read": "The organisation's email templates and drafts, and checking a template. AI assistants (MCP) only.",
+  "email_templates:write": "Changes data: save email template drafts for an owner or admin to review. Never changes the emails Yuyu sends. AI assistants (MCP) only.",
 };
 
 /*
@@ -73,6 +78,14 @@ export const API_WRITE_SCOPES = [
   "events:write",
   /** Publish an event. */
   "events:publish",
+  /**
+   * Save an email template draft (MCP `save_email_template_draft`). The
+   * dashboard's counterpart is the catalogue permission
+   * `emailTemplates.manage` (lib/core/emailTemplateDrafts.ts checks it for
+   * a person); a draft is never used until a member holding it saves it in
+   * the editor.
+   */
+  "email_templates:write",
 ] as const satisfies readonly ApiScope[];
 
 export type ApiWriteScope = (typeof API_WRITE_SCOPES)[number];

@@ -29,7 +29,7 @@
 --
 -- Rollback: the previous release's Prisma client cannot read MANAGE_SPEAKERS,
 -- so remove the grant before an image-only rollback once one has been saved
--- (docs/PRODUCTION_RELEASE.md, "20270209110500_speaker_portal"). The previous
+-- (docs/PRODUCTION_RELEASE.md, "20270210050000_speaker_portal"). The previous
 -- release ignores the new tables and columns; a speaker ticket stays a
 -- confirmed registration it counts against capacity until removed.
 

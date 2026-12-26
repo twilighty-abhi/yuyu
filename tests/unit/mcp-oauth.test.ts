@@ -159,7 +159,14 @@ describe("MCP OAuth scopes and permissions", () => {
     for (const scope of MCP_OAUTH_SCOPES) expect(API_SCOPES as readonly string[]).toContain(scope);
     for (const scope of API_WRITE_SCOPES) expect(MCP_OAUTH_SCOPES as readonly string[]).not.toContain(scope);
     expect(MCP_OAUTH_SCOPES).not.toContain("participants:read");
-    for (const name of MCP_TOOL_NAMES) expect(MCP_OAUTH_SCOPES as readonly string[]).toContain(MCP_TOOLS[name].scope);
+    // Every part A read tool's scope can be granted; tools that change data and the email template
+    // tools (part B) are for API client credentials only until a scope rule names their permission.
+    expect(MCP_OAUTH_SCOPES).not.toContain("email_templates:read");
+    for (const name of MCP_TOOL_NAMES) {
+      const partB = MCP_TOOLS[name].access === "write" || MCP_TOOLS[name].group === "email_templates";
+      if (partB) expect(MCP_OAUTH_SCOPES as readonly string[], name).not.toContain(MCP_TOOLS[name].scope);
+      else expect(MCP_OAUTH_SCOPES as readonly string[], name).toContain(MCP_TOOLS[name].scope);
+    }
   });
 
   it("parses scope requests, dropping unknown scopes and always keeping mcp:use", () => {

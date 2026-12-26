@@ -184,7 +184,7 @@ export default async function OrgSettingsPage({ params }: Props) {
           <section id="ai-assistants" aria-labelledby="ai-assistants-title" className={cn(sectionCard, "flex flex-col gap-4 md:flex-row md:items-center")}>
             <div className="min-w-0 flex-1">
               <h2 id="ai-assistants-title" className="text-h4 text-ink">AI assistants (MCP)</h2>
-              <p className="mt-0.5 text-body-ui text-ink-muted">Let AI assistants read your events and registrations through the Model Context Protocol.</p>
+              <p className="mt-0.5 text-body-ui text-ink-muted">Let AI assistants read your events and registrations through the Model Context Protocol, and make changes if you allow them.</p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <Chip tone={mcp.enabled ? "success" : "neutral"}>

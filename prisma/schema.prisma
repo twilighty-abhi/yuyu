@@ -318,6 +318,8 @@ model User {
   checkInListRecords           CheckInListRecord[]
   checkInListEvents            CheckInListEvent[]
   mobileSessions               MobileSession[]
+  mcpOAuthGrants               McpOAuthGrant[]
+  mcpOAuthAuthorizationCodes   McpOAuthAuthorizationCode[]
   judgeAssignments             JudgeAssignment[]
   judgeScores                  JudgeScore[]
   judgeReviews                 JudgeReview[]
@@ -467,6 +469,8 @@ model Organisation {
   grantPresets           CollaboratorPreset[]
   mcpSettings            OrganisationMcpSettings?
   mcpUsageDays           McpUsageDay[]
+  mcpOAuthGrants         McpOAuthGrant[]
+  mcpOAuthCodes          McpOAuthAuthorizationCode[]
 }
 
 /// A custom organisation role (docs/PERMISSIONS.md#custom-roles): a named set
@@ -581,6 +585,136 @@ model McpUsageDay {
 
   @@id([organisationId, day, tool])
   @@index([day])
+}
+
+/// An OAuth client that registered itself through dynamic client
+/// registration (RFC 7591) to connect an AI assistant to the MCP server
+/// (docs/MCP.md, "OAuth for hosted assistants"). Not tied to an
+/// organisation or a person: a member picks one organisation when they
+/// connect. The name and address are what the client declared, shown as
+/// such. Unused clients are deleted (lib/mcp/oauth/cleanup.ts).
+model McpOAuthClient {
+  id                      String    @id @default(cuid())
+  /// The public `client_id`: "ymcc_" and 32 random bytes, base64url.
+  clientId                String    @unique
+  /// Hex SHA-256 of the client secret, for clients registered with a secret
+  /// method; null for public clients ("none").
+  clientSecretHash        String?
+  /// "none", "client_secret_post" or "client_secret_basic".
+  tokenEndpointAuthMethod String
+  clientName              String
+  clientUri               String?
+  /// Exact redirect URIs (lib/mcp/oauth/redirectUris.ts).
+  redirectUris            String[]
+  softwareId              String?
+  softwareVersion         String?
+  createdAt               DateTime  @default(now())
+  /// The last authorization or token request; null until first used.
+  lastUsedAt              DateTime?
+
+  authorizationCodes McpOAuthAuthorizationCode[]
+  grants             McpOAuthGrant[]
+
+  @@index([createdAt])
+  @@index([lastUsedAt])
+}
+
+/// A single-use OAuth authorization code (PKCE S256 only), valid for five
+/// minutes. Only the SHA-256 digest of the code is stored. Presenting a used
+/// code again revokes the grant it was exchanged for.
+model McpOAuthAuthorizationCode {
+  id             String    @id @default(cuid())
+  /// Hex SHA-256 of the code.
+  codeHash       String    @unique
+  clientId       String
+  userId         String
+  organisationId String
+  scopes         String[]
+  /// The redirect URI exactly as the authorization request sent it.
+  redirectUri    String
+  /// The PKCE S256 code challenge (base64url, 43 characters).
+  codeChallenge  String
+  /// The resource indicator (RFC 8707): this instance's MCP endpoint.
+  resource       String
+  /// The account's sessionVersion at consent; a sign-out everywhere in
+  /// between makes the code worthless.
+  sessionVersion Int
+  expiresAt      DateTime
+  usedAt         DateTime?
+  /// The grant the code was exchanged for.
+  grantId        String?
+  createdAt      DateTime  @default(now())
+
+  client       McpOAuthClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organisation Organisation   @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  grant        McpOAuthGrant? @relation(fields: [grantId], references: [id], onDelete: SetNull)
+
+  @@index([expiresAt])
+  @@index([clientId])
+  @@index([userId])
+  @@index([organisationId])
+  @@index([grantId])
+}
+
+/// A member's consent for one OAuth client to use the MCP server as them in
+/// one organisation (docs/MCP.md). Every call is checked against the
+/// member's current permissions intersected with `scopes`, so removing the
+/// member or a role applies at once. Holds one access and one refresh token
+/// as SHA-256 digests; refresh tokens rotate and a reused one revokes the
+/// grant. Listed in Account -> Connected apps and on the organisation's AI
+/// assistants page.
+model McpOAuthGrant {
+  id                       String    @id @default(cuid())
+  clientId                 String
+  userId                   String
+  organisationId           String
+  /// Granted scopes (lib/mcp/oauth/scopes.ts); always includes mcp:use.
+  scopes                   String[]
+  resource                 String
+  /// The account's sessionVersion at consent; a sign-out everywhere ends the grant.
+  sessionVersion           Int
+  /// Hex SHA-256 of the current access token.
+  accessTokenHash          String    @unique
+  accessExpiresAt          DateTime
+  /// Hex SHA-256 of the current refresh token.
+  refreshTokenHash         String    @unique
+  refreshExpiresAt         DateTime
+  /// Hex SHA-256 of the refresh token the last rotation replaced. Older ones
+  /// are in McpOAuthRefreshTokenHistory.
+  previousRefreshTokenHash String?   @unique
+  rotatedAt                DateTime?
+  /// The grant stops working at this time however often it is refreshed.
+  endsAt                   DateTime
+  createdAt                DateTime  @default(now())
+  lastUsedAt               DateTime?
+  revokedAt                DateTime?
+  /// Why it was revoked: "user", "owner", "replaced", "reuse", "membership" or "signout".
+  revokedReason            String?
+
+  client              McpOAuthClient                @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  user                User                          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organisation        Organisation                  @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  refreshTokenHistory McpOAuthRefreshTokenHistory[]
+  authorizationCodes  McpOAuthAuthorizationCode[]
+
+  @@index([userId, revokedAt])
+  @@index([organisationId, revokedAt])
+  @@index([clientId])
+  @@index([refreshExpiresAt])
+  @@index([endsAt])
+}
+
+/// Refresh-token digests an MCP OAuth grant has rotated away. Presenting one
+/// revokes the grant.
+model McpOAuthRefreshTokenHistory {
+  tokenHash String   @id
+  grantId   String
+  rotatedAt DateTime
+
+  grant McpOAuthGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+
+  @@index([grantId])
 }
 
 /// A single-use invite link. Only the SHA-256 digest of its token is stored.

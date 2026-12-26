@@ -300,6 +300,7 @@ export default async function EventPage({ params }: Props) {
         }))}
         speakers={speakers}
         sponsors={sponsors}
+        countSponsorsForEventId={countVisit ? event.id : null}
         venue={
           event.location || event.mapLinkUrl
             ? { location: event.location, mapLinkUrl: event.mapLinkUrl }

@@ -336,9 +336,17 @@ describe.sequential("mobile check-in lists (contract 1.9.0)", () => {
     const before = await recent();
     // A web check-in to the other event's list doesn't count; one from the app does.
     await prisma.checkInListRecord.create({ data: { listId: ids.otherList, rsvpId: ids.stranger, source: "online" } });
+    await prisma.checkInListEvent.create({ data: { listId: ids.otherList, rsvpId: ids.stranger, action: "CHECKED_IN", source: "online" } });
     expect(await recent()).toBe(before);
     await prisma.checkInListRecord.deleteMany({ where: { listId: ids.otherList } });
+    await prisma.checkInListEvent.deleteMany({ where: { listId: ids.otherList } });
     expect((await listCheckIn(post(tokens.owner!, { rsvpId: ids.stranger }), at({ listId: ids.otherList }, slugs.orgA, ids.otherEvent))).status).toBe(200);
+    expect(await recent()).toBe(before + 1);
+    // Undoing the app check-in, or the guest being checked in again on the web, keeps the event counted.
+    expect((await listUndo(post(tokens.owner!, { rsvpId: ids.stranger }), at({ listId: ids.otherList }, slugs.orgA, ids.otherEvent))).status).toBe(200);
+    expect(await prisma.checkInListRecord.count({ where: { listId: ids.otherList } })).toBe(0);
+    expect(await recent()).toBe(before + 1);
+    await prisma.checkInListRecord.create({ data: { listId: ids.otherList, rsvpId: ids.stranger, source: "online" } });
     expect(await recent()).toBe(before + 1);
   });
 });

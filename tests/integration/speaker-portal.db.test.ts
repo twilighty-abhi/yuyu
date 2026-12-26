@@ -57,6 +57,8 @@ import { deliverSpeakerPortalMessage, SPEAKER_PORTAL_INVITE_KIND, SPEAKER_SHARE_
 import { hashSpeakerPortalToken } from "@/lib/speakerPortalToken";
 import { SPEAKER_PORTAL_DAYS_AFTER_EVENT } from "@/lib/speakerPortal";
 import { cancelRsvpForUser, SPEAKER_TICKET_CANCEL_ERROR } from "@/lib/core/rsvpCancel";
+import { cancelRegistrationForActor, deleteRsvpForUser, updateRsvpRegistrationForUser } from "@/lib/core/rsvpAdmin";
+import { userActor } from "@/lib/core/actor";
 import { countConfirmedForEvent } from "@/lib/rsvpCapacity";
 import { loadFeatureAdoption } from "@/lib/featureAdoption";
 
@@ -372,6 +374,12 @@ describe.sequential("speaker portal", () => {
 
       // The speaker can't cancel it through the guest flows.
       expect(await cancelRsvpForUser(null, { checkInToken: tickets[0]!.checkInToken }, { callerRateLimited: true })).toEqual({ ok: false, error: SPEAKER_TICKET_CANCEL_ERROR });
+      // Organisers (and API clients, through the same core) manage it only in Event page → Speakers.
+      const organiserRefusal = { ok: false, error: "This is a speaker ticket. Manage it from Event page → Speakers." };
+      expect(await deleteRsvpForUser(ownerId, { organisationSlug: orgASlug, eventId: event.id, rsvpId: tickets[0]!.id })).toEqual(organiserRefusal);
+      expect(await cancelRegistrationForActor(userActor(ownerId), { organisationSlug: orgASlug, eventId: event.id, rsvpId: tickets[0]!.id })).toEqual(organiserRefusal);
+      expect(await updateRsvpRegistrationForUser(ownerId, { organisationSlug: orgASlug, eventId: event.id, rsvpId: tickets[0]!.id, guestName: "Someone else", answers: {} })).toMatchObject({ ok: false });
+      expect(await prisma.rSVP.count({ where: { speakerId: speaker.id } })).toBe(1);
       // Page & programme refuses to delete a speaker with a ticket.
       as(ownerId);
       expect(await deleteWebsiteContent({ ...target(event), kind: "speaker", id: speaker.id })).toEqual({ ok: false, error: "This speaker has a ticket. Remove it in Event page → Speakers first." });

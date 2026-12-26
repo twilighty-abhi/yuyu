@@ -2299,6 +2299,28 @@ if they really are invalid. A cleared image simply disappears from its page.
   An image-only rollback is safe. To remove everything after rolling back for
   good: `DROP TABLE "PushMessage", "PushSubscription"; ALTER TABLE "InstanceSetting" DROP COLUMN "webPushEnabled", DROP COLUMN "webPushPublicKey", DROP COLUMN "webPushPrivateKeyEncrypted", DROP COLUMN "webPushSubject";`.
 
+### `20270210040000_email_template_drafts`
+
+- **What it adds.** Email template drafts saved by AI assistants through MCP
+  (roadmap 8.2, part B; [Email templates](EMAIL_TEMPLATES.md#drafts-from-ai-assistants)):
+  the table `OrganisationEmailTemplateDraft` (one row per organisation and
+  kind, with the saved templates' CHECKs on kind shape, HTML length, subject
+  length and colour), a unique `(organisationId, kind)` index, an index on
+  `savedByApiClientId`, a foreign key cascading on `Organisation` and one
+  setting null on `ApiClient`. No enum values, no backfill, no change to an
+  existing table. Delivery never reads the table.
+- **Locks.** The table is empty; the two foreign keys take a brief SHARE ROW
+  EXCLUSIVE lock on `Organisation` and `ApiClient` for the catalogue change
+  only.
+- **Configuration.** None. The new scopes `email_templates:read` and
+  `email_templates:write` are plain strings on `ApiClientScope`; the new MCP
+  tool groups are strings in `OrganisationMcpSettings.toolGroups`.
+- **Rollback.** No enum values, so an image-only rollback keeps working: the
+  previous release ignores the table, lists no write tools, and treats the new
+  scopes and group names as unknown (they grant nothing). Drafts are not
+  sent by either release. To remove the feature's data:
+  `DROP TABLE "OrganisationEmailTemplateDraft";`.
+
 ### `20270210180000_push_app_channels`
 
 - **What it adds.** Push notifications, part 2 ([Push notifications](PUSH_NOTIFICATIONS.md#the-app-channels)):

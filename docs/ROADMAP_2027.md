@@ -18,7 +18,7 @@ The 22 features the owner chose, grouped into seven phases, and Phase 8, added o
 | 5 | Venue day | 5.1 On-the-spot registration (5.3 Wallet passes shipped: [Wallet passes](WALLET_PASSES.md); 5.4 Push notifications shipped: [Push notifications](PUSH_NOTIFICATIONS.md)) | 1.2, 4.1 |
 | 6 | People | 6.1 Volunteer shifts · 6.3 Custom roles and per-action permissions (6.2 Sponsor portal shipped: [Sponsor portal](SPONSOR_PORTAL.md)) | 1.1, 2.1 |
 | 7 | Integrations | 7.2 Google Sheets and Notion sync (7.1 Machine API writes and wider reads shipped: [API](API.md)) | 1.1, 2.1 |
-| 8 | AI assistants | 8.2 part B: MCP write tools (8.1 and 8.2 parts A and C shipped: [Features](FEATURES.md#administration-and-operations)) | 1.2, 7.1 |
+| 8 | AI assistants | 8.1 and 8.2 shipped: [Features](FEATURES.md#administration-and-operations), [MCP](MCP.md) | 1.2, 7.1 |
 
 Phases 1 and 2 come first because every later feature sends email, holds
 personal data or adds a permission, and they make those three things uniform.
@@ -404,27 +404,14 @@ Added by the owner on 2026-12-25.
 
 **Shipped:** 8.1, the agent reference for email templates
 ([Agent references](agents/README.md), [Features](FEATURES.md)), and 8.2
-parts A and C, the MCP server with read tools and OAuth for hosted assistants
-([MCP](MCP.md), [Features](FEATURES.md)). One part is left:
-
-### 8.2 part B: MCP write tools · M
-
-**Goal.** Write tools over the 7.1 write core, under the same rules as part A
-([MCP](MCP.md)): `create_registration`, `cancel_registration`,
-`approve_registration`, `reject_registration`, `promote_from_waitlist`,
-`check_in`, `undo_check_in`, `create_draft_event`, `update_draft_event`,
-`publish_event`, plus email templates: `list_email_template_kinds`,
-`get_email_template`, `validate_email_template` (runs `checkEmailTemplate`, no
-side effects) and `save_email_template_draft` (saves, never activates; an
-owner or admin activates it in the app). Write tools are annotated
-`destructiveHint` where they change state, take an idempotency key, are
-audited with the API client as actor and are rate limited like API writes.
-For assistants connected through OAuth (part C), each write scope needs a row
-in the OAuth scope table (`lib/mcp/oauth/scopes.ts`) naming the permission it
-needs, and the write must run as the member (a user actor), not as an API
-client; until then OAuth grants never include a write scope.
-
-**Branch** `feat/mcp-write-tools`.
+parts A, B and C: the MCP server with read tools, the tools that change data
+(in separate "changes data" groups, with idempotency keys, audit as the API
+client, `apiWrite` limits and `destructiveHint` annotations; email template
+drafts a person reviews and saves in the editor) and OAuth for hosted
+assistants ([MCP](MCP.md), [Features](FEATURES.md)). Tools that change data
+run for an API client credential only: OAuth grants never include a write
+scope until each one has a row in `lib/mcp/oauth/scopes.ts` naming the
+permission it needs and the write runs as the member.
 
 ---
 

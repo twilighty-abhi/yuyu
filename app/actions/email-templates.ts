@@ -13,6 +13,7 @@ import { EMAIL_LAYOUT_KIND, EMAIL_TEMPLATE_HTML_MAX, EMAIL_TEMPLATE_IDS, EMAIL_T
 import type { TemplateIssue } from "@/lib/emailTemplates/engine";
 import { checkEmailTemplate } from "@/lib/emailTemplates/sanitize";
 import { previewOrganisationEmailTemplate, type EmailTemplatePreview } from "@/lib/emailTemplates/management";
+import { consumeEmailTemplateDraft, discardEmailTemplateDraftForUser, draftOriginSchema } from "@/lib/core/emailTemplateDrafts";
 import type { ActionResult } from "./org";
 
 /*
@@ -30,7 +31,10 @@ const subject = z.string().max(EMAIL_TEMPLATE_SUBJECT_MAX * 2).nullable().option
 const accentColor = z.string().trim().regex(/^#[0-9a-fA-F]{6}$/, "Choose a colour as #rrggbb.").nullable().optional();
 
 const draftSchema = z.object({ organisationSlug, kind, html, subject, accentColor }).strict();
+// A save may come from an AI assistant's draft the member opened for review; that draft is removed with the save.
+const saveSchema = draftSchema.extend({ fromDraft: draftOriginSchema.optional() }).strict();
 const resetSchema = z.object({ organisationSlug, kind }).strict();
+const discardInputSchema = z.object({ organisationSlug, kind, draftId: z.string().max(64) }).strict();
 
 type Bucket = "emailTemplateManage" | "emailTemplatePreview" | "emailTemplateTest";
 type Access = { error: string } | { userId: string; organisation: { id: string; slug: string } };
@@ -66,7 +70,7 @@ export type SaveEmailTemplateResult = ActionResult<{ html: string; subject: stri
 
 /** Check and save the organisation's version of one email or of the layout. */
 export async function saveEmailTemplate(input: unknown): Promise<SaveEmailTemplateResult> {
-  const parsed = draftSchema.safeParse(input);
+  const parsed = saveSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message === "Choose a colour as #rrggbb." ? "Choose a colour as #rrggbb." : "Invalid template." };
   const access = await requireEmailTemplateAdmin(parsed.data.organisationSlug, "emailTemplateManage");
   if ("error" in access) return { ok: false, error: access.error };
@@ -84,6 +88,9 @@ export async function saveEmailTemplate(input: unknown): Promise<SaveEmailTempla
       update: { html: check.html, subject: subjectText?.trim() ?? null, accentColor: accent, updatedByUserId: access.userId },
       select: { id: true, updatedAt: true },
     });
+    const fromAssistantDraft = parsed.data.fromDraft
+      ? await consumeEmailTemplateDraft(tx, { organisationId: access.organisation.id, kind: id, origin: parsed.data.fromDraft })
+      : false;
     // No template text in the audit log: it is the organisation's content, not an event about it.
     await recordAuditEvent({
       action: existing ? "EMAIL_TEMPLATE_UPDATED" : "EMAIL_TEMPLATE_CREATED",
@@ -91,7 +98,7 @@ export async function saveEmailTemplate(input: unknown): Promise<SaveEmailTempla
       organisationId: access.organisation.id,
       targetType: "OrganisationEmailTemplate",
       targetId: row.id,
-      metadata: { kind: id, bytes: check.html.length, fullDocument: check.fullDocument },
+      metadata: { kind: id, bytes: check.html.length, fullDocument: check.fullDocument, ...(fromAssistantDraft ? { fromAssistantDraft: true } : {}) },
       client: tx,
     });
     return row;
@@ -123,6 +130,15 @@ export async function resetEmailTemplate(input: unknown): Promise<ActionResult> 
   });
   revalidate(access.organisation.slug, id);
   return { ok: true };
+}
+
+/** Throw away a draft an AI assistant saved, without using it (lib/core/emailTemplateDrafts.ts). */
+export async function discardEmailTemplateDraft(input: unknown): Promise<ActionResult> {
+  const session = await auth();
+  const result = await discardEmailTemplateDraftForUser(session?.user?.id ?? null, input);
+  const parsed = discardInputSchema.safeParse(input);
+  if (result.ok && parsed.success) revalidate(parsed.data.organisationSlug, parsed.data.kind);
+  return result;
 }
 
 /** Check a draft and render it with sample values for the editor's preview. Saves nothing. */

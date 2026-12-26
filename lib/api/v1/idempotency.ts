@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { apiError } from "@/lib/api/v1/errors";
+import { writeError } from "@/lib/api/v1/writeResults";
 import {
   IDEMPOTENCY_KEY_TTL_MS,
   IDEMPOTENCY_REPLAYED_HEADER,
@@ -54,17 +54,27 @@ function replay(status: number, body: Prisma.JsonValue) {
   return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store", [IDEMPOTENCY_REPLAYED_HEADER]: "true" } });
 }
 
+/** What an idempotent write answered, and whether it was a stored answer replayed. */
+export type IdempotentWriteResult = {
+  outcome: WriteOutcome;
+  /** True when the answer is the one stored for an earlier request with this key. */
+  replayed: boolean;
+  /** Seconds before retrying, for a key that is still in use. */
+  retryAfter?: number;
+};
+
 /**
- * Run `operation` at most once per client and key. `requestHash` is
- * `writeRequestDigest(method, path, body)`. The operation's outcome becomes
- * the response; a 2xx to 4xx outcome other than 429 is stored for replays,
- * anything else (and a thrown error) releases the key so a retry runs again.
+ * Run `operation` at most once per client and key: the shared core of the
+ * `/api/v1` writes (runIdempotentWrite below) and the MCP write tools
+ * (lib/mcp/writeTools.ts). `requestHash` is `writeRequestDigest(method,
+ * path, body)`. The operation's outcome is the answer; a 2xx to 4xx outcome
+ * other than 429 is stored for replays, anything else (and a thrown error)
+ * releases the key so a retry runs again.
  */
-export async function runIdempotentWrite(
+export async function performIdempotentWrite(
   params: { apiClientId: string; key: string; requestHash: Buffer; now?: Date },
   operation: () => Promise<WriteOutcome>,
-  responseHeaders: (outcome: WriteOutcome) => Record<string, string> | Promise<Record<string, string>> = () => ({}),
-): Promise<Response> {
+): Promise<IdempotentWriteResult> {
   const keyHash = new Uint8Array(idempotencyKeyDigest(params.key));
   let claimed: Claim | null = null;
   // At most one retry: after removing an expired or abandoned claim.
@@ -82,13 +92,14 @@ export async function runIdempotentWrite(
     });
     claimed = null;
   }
-  if (!claimed) return apiError("IDEMPOTENCY_KEY_IN_USE", 409, { retryAfter: 1 });
+  const inUse: IdempotentWriteResult = { outcome: writeError("IDEMPOTENCY_KEY_IN_USE"), replayed: false, retryAfter: 1 };
+  if (!claimed) return inUse;
 
   if ("existing" in claimed) {
     const { existing } = claimed;
-    if (!existing.requestHash.equals(params.requestHash)) return apiError("IDEMPOTENCY_KEY_REUSED", 422);
-    if (existing.responseStatus === null || existing.responseBody === null) return apiError("IDEMPOTENCY_KEY_IN_USE", 409, { retryAfter: 1 });
-    return replay(existing.responseStatus, existing.responseBody);
+    if (!existing.requestHash.equals(params.requestHash)) return { outcome: writeError("IDEMPOTENCY_KEY_REUSED"), replayed: false };
+    if (existing.responseStatus === null || existing.responseBody === null) return inUse;
+    return { outcome: { status: existing.responseStatus, body: existing.responseBody }, replayed: true };
   }
 
   const claimId = claimed.id;
@@ -115,7 +126,25 @@ export async function runIdempotentWrite(
   } else {
     await releaseClaim(claimId);
   }
-  return NextResponse.json(outcome.body, { status: outcome.status, headers: { "Cache-Control": "no-store", ...(await responseHeaders(outcome)) } });
+  return { outcome, replayed: false };
+}
+
+/**
+ * An `/api/v1` write run at most once per client and key, as an HTTP
+ * response: a replay carries `Idempotent-Replayed: true`, a key still in
+ * use `Retry-After: 1`, and a fresh outcome the headers `responseHeaders`
+ * gives it (a `Retry-After` for a retryable refusal).
+ */
+export async function runIdempotentWrite(
+  params: { apiClientId: string; key: string; requestHash: Buffer; now?: Date },
+  operation: () => Promise<WriteOutcome>,
+  responseHeaders: (outcome: WriteOutcome) => Record<string, string> | Promise<Record<string, string>> = () => ({}),
+): Promise<Response> {
+  const result = await performIdempotentWrite(params, operation);
+  if (result.replayed) return replay(result.outcome.status, result.outcome.body as Prisma.JsonValue);
+  const { outcome } = result;
+  const headers = result.retryAfter ? { "Retry-After": String(result.retryAfter) } : await responseHeaders(outcome);
+  return NextResponse.json(outcome.body, { status: outcome.status, headers: { "Cache-Control": "no-store", ...headers } });
 }
 
 async function releaseClaim(id: string) {

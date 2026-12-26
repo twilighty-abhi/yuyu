@@ -497,11 +497,15 @@ catalogue above ([API](API.md#writes),
 | Create an event | `events.create` (plus `events.publish` for any status but draft) | `events:write`, drafts only |
 | Edit an event | `events.manage` (plus `events.publish` to change its status) | `events:write`, drafts only |
 | Publish an event | `events.publish` | `events:publish` |
+| Save an email template draft (`saveEmailTemplateDraftForActor`, MCP `save_email_template_draft`) | `emailTemplates.manage` | `email_templates:write`; the draft is used only after a member with `emailTemplates.manage` saves it in the editor |
 
 Only the organisation owner grants these scopes (`api.manage`, Settings →
 API access), each one separately; the write routes
-([API](API.md#writes)) check the scope before calling the core, which checks
-it again.
+([API](API.md#writes)) and the MCP tools that change data
+([MCP](MCP.md#tools-part-b-changes-data)) check the scope before calling the
+core, which checks it again. Reviewing, saving and discarding an assistant's
+email template draft in the editor need `emailTemplates.manage`, like every
+email template action.
 
 ## Help centre
 

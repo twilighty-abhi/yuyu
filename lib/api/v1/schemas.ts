@@ -369,14 +369,17 @@ const writeFlag = z.boolean().optional();
 /** One registration answer by question key, as the registrations read returns it. */
 const writeAnswerValueSchema = z.union([z.string().max(10_000), z.array(z.string().max(1_000)).max(100), z.number(), z.boolean(), z.null()]);
 
-export const registrationCreateRequestSchema = z.object({
+/** The fields of a registration write; the MCP tool (lib/mcp/writeTools.ts) offers the same ones. */
+export const registrationCreateRequestFields = {
   email: z.string().trim().min(3).max(320),
   name: z.string().trim().min(1).max(200),
   /** Answers by question key (GET /registration-fields lists the keys). */
   answers: z.record(z.string().max(128), writeAnswerValueSchema).optional(),
   /** Queue the email the organiser's own add would send (off by default; capped per client per day). */
   notify: writeFlag,
-}).strict().refine((body) => Object.keys(body.answers ?? {}).length <= 200, { message: "Too many answers.", path: ["answers"] });
+};
+
+export const registrationCreateRequestSchema = z.object(registrationCreateRequestFields).strict().refine((body) => Object.keys(body.answers ?? {}).length <= 200, { message: "Too many answers.", path: ["answers"] });
 
 export const registrationDecisionRequestSchema = z.object({
   /** Queue the email the organiser's own change would send (off by default; capped per client per day). */
@@ -438,7 +441,8 @@ export const eventCreateRequestSchema = z.object({
   registrationClosesAt: eventWriteFields.registrationClosesAt.optional(),
 }).strict();
 
-export const eventUpdateRequestSchema = z.object({
+/** The fields of an event edit, each optional; the MCP tool offers the same ones. */
+export const eventUpdateRequestFields = {
   title: eventWriteFields.title.optional(),
   description: eventWriteFields.description.optional(),
   startDateTime: eventWriteFields.startDateTime.optional(),
@@ -451,7 +455,9 @@ export const eventUpdateRequestSchema = z.object({
   privacyType: eventWriteFields.privacyType.optional(),
   tags: eventWriteFields.tags.optional(),
   registrationClosesAt: eventWriteFields.registrationClosesAt.optional(),
-}).strict().refine((body) => Object.keys(body).length > 0, { message: "Send at least one field to change." });
+};
+
+export const eventUpdateRequestSchema = z.object(eventUpdateRequestFields).strict().refine((body) => Object.keys(body).length > 0, { message: "Send at least one field to change." });
 
 export const eventPublishRequestSchema = emptyQuerySchema;
 

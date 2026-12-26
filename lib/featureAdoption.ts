@@ -6,6 +6,7 @@ import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
 import { DAY_MS } from "@/lib/superAdminInsights";
 import { listedEventAudienceWhere } from "@/lib/eventVisibility";
 import { API_WRITE_SCOPES, type ApiScope } from "@/lib/api/v1/scopes";
+import { MCP_TOOL_GROUPS, MCP_TOOL_GROUP_DEFINITIONS } from "@/lib/mcp/tools";
 
 /*
  * Super admin → Adoption: which Yuyu features organisations use. Read-only
@@ -288,6 +289,13 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     prisma.mcpUsageDay.aggregate({ where: { day: { gte: recentSince } }, _sum: { calls: true } }).then((row) => row._sum.calls ?? 0),
   ]);
   organisationRows.push({ key: "mcp", label: "AI assistants (MCP)", group: "Organisation", organisations: mcpOrgs, recent: mcpRecentCalls, recentLabel: "calls" });
+  // AI assistants that may change data (MCP part B): organisations with MCP on and a "changes data" group
+  // allowed; "recent" counts email template drafts assistants saved. Counts only.
+  const [mcpChangeOrgs, mcpDraftsSaved] = await Promise.all([
+    prisma.organisationMcpSettings.count({ where: { enabled: true, toolGroups: { hasSome: MCP_TOOL_GROUPS.filter((group) => MCP_TOOL_GROUP_DEFINITIONS[group].changesData) } } }),
+    prisma.auditEvent.count({ where: { action: "EMAIL_TEMPLATE_DRAFT_SAVED", actorApiClientId: { not: null }, createdAt: { gte: recentSince } } }),
+  ]);
+  organisationRows.push({ key: "mcpChanges", label: "AI assistants: changes allowed", group: "Organisation", organisations: mcpChangeOrgs, recent: mcpDraftsSaved, recentLabel: "email drafts saved" });
   // Assistants members connected by signing in (MCP OAuth): organisations with a working grant, and connections made in the period.
   const [oauthOrgs, oauthRecent] = await Promise.all([
     prisma.mcpOAuthGrant.findMany({ where: { revokedAt: null, endsAt: { gt: now }, refreshExpiresAt: { gt: now } }, distinct: ["organisationId"], select: { organisationId: true } }).then((rows) => rows.length),

@@ -1375,8 +1375,11 @@ Run the real check rather than reasoning about it:
   (and the plain-text part), and **Send test to me** emails the sample to the
   member's own address.
 
-Roadmap item 8.2 plans to serve this guide as an MCP resource and to offer a
-`validate_email_template` tool that runs the same check.
+Through Yuyu's MCP server ([MCP](../MCP.md#email-templates)) this guide is the
+`yuyu://guides/email-templates` resource, and `validate_email_template` runs
+the same check without saving anything. `save_email_template_draft` saves a
+draft only: an owner or admin reviews it in the editor and saves it there
+before any email uses it.
 
 ### Limits
 

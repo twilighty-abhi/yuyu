@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
   title: Yuyu Machine API
-  version: "1.2.0"
-  summary: Tenant-bound, read-only REST API for an organisation's own backend services.
+  version: "1.3.0"
+  summary: Tenant-bound REST API for an organisation's own backend services.
   description: |
     Machine-readable contract for `/api/v1`. The prose guide is
     `docs/API.md`. Response payloads are validated on the server by the
@@ -31,12 +31,23 @@ info:
     (`participants:attendance:read`) when asked for with `include`; and
     check-in changes since a cursor (`checkins:read`).
 
+    1.3.0 adds writes, each behind its own scope: registering people
+    (`registrations:write`), approving, declining, promoting and cancelling
+    registrations (`registrations:manage`), checking in and undoing
+    (`checkins:write`), creating and editing draft events (`events:write`)
+    and publishing (`events:publish`). Every write needs an
+    `Idempotency-Key` header; a retry with the same key and body answers
+    with the first response (`Idempotent-Replayed: true`). Writes add error
+    codes and an optional `fieldErrors` on `ErrorEnvelope`. A write emails
+    a guest only with `notify: true`, capped per client.
+
     Every response is JSON with `Cache-Control: no-store`. Success bodies
     are `{ "data": ... }`, with `pagination` on collections. Failure:
     `ErrorEnvelope`. Email addresses and registration answers are returned
     only to clients granted `participants:contact:read` or
     `participants:answers:read`. The API never returns user ids, written
-    feedback, or ticket, check-in, certificate or other link tokens.
+    feedback, or ticket, check-in, certificate or other link tokens, and
+    write responses carry ids, statuses and times only.
 servers:
   - url: "{baseUrl}"
     variables:
@@ -72,6 +83,30 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/EventListResponse" }
         default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Events]
+      operationId: createEvent
+      summary: Create a draft event
+      description: |
+        Scope `events:write`. Creates a draft with the fields below; publish it
+        with `POST /api/v1/events/{eventId}/publish`. `description` is plain
+        text (blank lines start paragraphs). Times are ISO instants with `Z` or
+        an offset, or wall-clock `YYYY-MM-DDTHH:mm` read in `timezone`; the
+        start must be in the future. The event is always created as a draft.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EventCreateRequest" }
+      responses:
+        "201":
+          description: The new draft.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventResponse" }
+        default: { $ref: "#/components/responses/Error" }
   /api/v1/events/{eventId}:
     get:
       tags: [Events]
@@ -83,6 +118,55 @@ paths:
       responses:
         "200":
           description: The event.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventResponse" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [Events]
+      operationId: updateEvent
+      summary: Edit a draft event
+      description: |
+        Scope `events:write`. Changes the fields sent (at least one) of a draft
+        event; the others keep their values, and settings the API does not edit
+        (cover image, venue coordinates, team and children settings) are left as
+        they are. An event that is no longer a draft is refused with
+        `409 DRAFT_ONLY`. A changed start must be in the future.
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EventUpdateRequest" }
+      responses:
+        "200":
+          description: The edited draft.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventResponse" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/events/{eventId}/publish:
+    post:
+      tags: [Events]
+      operationId: publishEvent
+      summary: Publish an event
+      description: |
+        Scope `events:publish`. Sets the event live and releases its website in
+        one step. Publishing a published event changes nothing. Followers are
+        never emailed from the API. The body is empty or `{}`.
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EmptyRequest" }
+      responses:
+        "200":
+          description: The published event.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/EventResponse" }
@@ -140,6 +224,35 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/RegistrationListResponse" }
         default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Registrations]
+      operationId: createRegistration
+      summary: Register someone
+      description: |
+        Scope `registrations:write`. Registers a person as an organiser's own
+        add would: capacity, waitlist, approval and duplicate rules hold, so the
+        answer's `status` may be `WAITLISTED` or `PENDING_APPROVAL`. Answers are
+        by question key (`GET .../registration-fields`) and checked against the
+        questions. An email already registered for the event is refused with
+        `409 ALREADY_REGISTERED`; an event in an event group with
+        `409 PASS_REQUIRED`. With `notify: true` the guest gets the email an
+        organiser's add sends (with their ticket); without it, nothing is sent.
+        Emails are capped per client (`429 CONFIRMATION_EMAIL_LIMIT`).
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegistrationCreateRequest" }
+      responses:
+        "201":
+          description: The new registration.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistrationWriteResponse" }
+        default: { $ref: "#/components/responses/Error" }
   /api/v1/events/{eventId}/registrations/{registrationId}:
     get:
       tags: [Registrations]
@@ -159,6 +272,158 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RegistrationResponse" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/events/{eventId}/registrations/{registrationId}/approve:
+    post:
+      tags: [Registrations]
+      operationId: approveRegistration
+      summary: Approve a registration
+      description: |
+        Scope `registrations:manage`. Approves a `PENDING_APPROVAL` registration
+        (with the children registered with it, unless `onlyThisPerson`). The
+        place is checked against the capacity; `status` is the result.
+        `notify: true` emails the guest (capped per client).
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/RegistrationId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegistrationDecisionRequest" }
+      responses:
+        "200":
+          description: The registration after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistrationWriteResponse" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/events/{eventId}/registrations/{registrationId}/reject:
+    post:
+      tags: [Registrations]
+      operationId: rejectRegistration
+      summary: Decline a registration
+      description: |
+        Scope `registrations:manage`. Declines a pending or waitlisted
+        registration. `notify: true` emails the guest (capped per client).
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/RegistrationId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegistrationDecisionRequest" }
+      responses:
+        "200":
+          description: The registration after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistrationWriteResponse" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/events/{eventId}/registrations/{registrationId}/promote:
+    post:
+      tags: [Registrations]
+      operationId: promoteRegistration
+      summary: Promote from the waitlist
+      description: |
+        Scope `registrations:manage`. Confirms a `WAITLISTED` registration if
+        there is room. `notify: true` emails the guest their ticket (capped per
+        client).
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/RegistrationId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegistrationDecisionRequest" }
+      responses:
+        "200":
+          description: The registration after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistrationWriteResponse" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/events/{eventId}/registrations/{registrationId}/cancel:
+    post:
+      tags: [Registrations]
+      operationId: cancelRegistration
+      summary: Cancel a registration
+      description: |
+        Scope `registrations:manage`. Cancels on the guest's behalf, as their
+        own cancellation would: the place goes to the waitlist. A parent's
+        registration with children needs `withChildren` (`409 HAS_CHILDREN`);
+        declined and checked-in registrations and crew tickets are refused.
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/RegistrationId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegistrationCancelRequest" }
+      responses:
+        "200":
+          description: The cancellation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistrationCancelResponse" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/events/{eventId}/registrations/{registrationId}/check-in:
+    post:
+      tags: [Check-ins]
+      operationId: checkInRegistration
+      summary: Check in
+      description: |
+        Scope `checkins:write`. Checks a registration in, recorded with source
+        `api`. For an event with check-in for each day, `day` picks the day
+        (default today). A registration that is not confirmed needs `force`
+        (`409 NEEDS_FORCE`). Checking in twice answers `alreadyCheckedIn: true`.
+        The ticket link is never returned.
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/RegistrationId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CheckInRequest" }
+      responses:
+        "200":
+          description: The check-in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CheckInWriteResponse" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/events/{eventId}/registrations/{registrationId}/undo-check-in:
+    post:
+      tags: [Check-ins]
+      operationId: undoCheckIn
+      summary: Undo a check-in
+      description: |
+        Scope `checkins:write`. Undoes the check-in (for `day` on a per-day
+        event). A walk-in whose only check-in is undone is removed.
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/RegistrationId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CheckInUndoRequest" }
+      responses:
+        "200":
+          description: The undone check-in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CheckInUndoResponse" }
         default: { $ref: "#/components/responses/Error" }
   /api/v1/events/{eventId}/registration-fields:
     get:
@@ -346,6 +611,24 @@ components:
       in: path
       required: true
       schema: { type: string, minLength: 1, maxLength: 128 }
+    RegistrationId:
+      name: registrationId
+      in: path
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 128 }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        A new random value (such as a UUID) for each change. Sending the
+        same request again with the same key answers with the first
+        response, marked `Idempotent-Replayed: true`, without changing
+        anything twice. Keys are kept per client for 24 hours; the same key
+        with a different request is refused (`422 IDEMPOTENCY_KEY_REUSED`),
+        and while the first request runs a retry gets
+        `409 IDEMPOTENCY_KEY_IN_USE`.
+      schema: { type: string, minLength: 1, maxLength: 255, pattern: "^[\\x21-\\x7E]+$" }
     Limit:
       name: limit
       in: query
@@ -362,7 +645,15 @@ components:
       schema: { type: string, minLength: 1, maxLength: 1024 }
   responses:
     Error:
-      description: "An error: 400 INVALID_REQUEST, 401 INVALID_CREDENTIAL, 403 INSUFFICIENT_SCOPE, 404 RESOURCE_NOT_FOUND, 429 RATE_LIMITED (with Retry-After) or 500 INTERNAL_ERROR."
+      description: |
+        An error: 400 INVALID_REQUEST, 401 INVALID_CREDENTIAL, 403
+        INSUFFICIENT_SCOPE, 404 RESOURCE_NOT_FOUND, 429 RATE_LIMITED (with
+        Retry-After) or 500 INTERNAL_ERROR. Writes add 409 CONFLICT (the
+        reason in `message`), 409 ALREADY_REGISTERED, 409 PASS_REQUIRED,
+        409 NEEDS_FORCE, 409 HAS_CHILDREN, 409 TEAM_MEMBER, 409 DRAFT_ONLY,
+        409 IDEMPOTENCY_KEY_IN_USE, 422 IDEMPOTENCY_KEY_REUSED, 429
+        CONFIRMATION_EMAIL_LIMIT and 413 INVALID_REQUEST for a body over
+        64 KB.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -379,8 +670,12 @@ components:
           properties:
             code:
               type: string
-              enum: [INVALID_REQUEST, INVALID_CREDENTIAL, INSUFFICIENT_SCOPE, RESOURCE_NOT_FOUND, RATE_LIMITED, INTERNAL_ERROR]
+              enum: [INVALID_REQUEST, INVALID_CREDENTIAL, INSUFFICIENT_SCOPE, RESOURCE_NOT_FOUND, RATE_LIMITED, INTERNAL_ERROR, IDEMPOTENCY_KEY_REUSED, IDEMPOTENCY_KEY_IN_USE, CONFLICT, ALREADY_REGISTERED, PASS_REQUIRED, NEEDS_FORCE, HAS_CHILDREN, TEAM_MEMBER, DRAFT_ONLY, CONFIRMATION_EMAIL_LIMIT]
             message: { type: string }
+            fieldErrors:
+              type: object
+              description: Writes only. What was wrong with each request field, by field name.
+              additionalProperties: { type: array, items: { type: string } }
     Pagination:
       type: object
       additionalProperties: false
@@ -569,7 +864,7 @@ components:
           type: [string, "null"]
           pattern: "^\\d{4}-\\d{2}-\\d{2}$"
           description: The event day of a per-day check-in or its undo.
-        source: { type: [string, "null"], description: "online, offline-sync, venue-station, mobile-scan or mobile-manual (more may be added); null for a removal." }
+        source: { type: [string, "null"], description: "online, offline-sync, venue-station, mobile-scan, mobile-manual or api (more may be added); null for a removal." }
     CheckInChangeListResponse:
       type: object
       additionalProperties: false
@@ -750,3 +1045,149 @@ components:
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/SeriesDate" } }
         pagination: { $ref: "#/components/schemas/Pagination" }
+    EmptyRequest:
+      type: object
+      additionalProperties: false
+      description: An empty JSON object; the body may also be left out.
+    WriteDateTime:
+      type: string
+      minLength: 16
+      maxLength: 40
+      description: An ISO 8601 instant with `Z` or an offset, or a wall-clock `YYYY-MM-DDTHH:mm` read in the event's time zone.
+    RegistrationCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [email, name]
+      properties:
+        email: { type: string, minLength: 3, maxLength: 320 }
+        name: { type: string, minLength: 1, maxLength: 200 }
+        answers:
+          type: object
+          description: Answers by question key, typed as the registrations read returns them. At most 200.
+          additionalProperties:
+            oneOf:
+              - { type: string, maxLength: 10000 }
+              - { type: array, maxItems: 100, items: { type: string, maxLength: 1000 } }
+              - { type: number }
+              - { type: boolean }
+              - { type: "null" }
+        notify: { type: boolean, default: false, description: Email the guest as an organiser's add would. Capped per client. }
+    RegistrationDecisionRequest:
+      type: object
+      additionalProperties: false
+      required: []
+      properties:
+        notify: { type: boolean, default: false, description: Email the guest as the organiser's change would. Capped per client. }
+        onlyThisPerson: { type: boolean, default: false, description: Leave the children registered with this person as they are. }
+    RegistrationCancelRequest:
+      type: object
+      additionalProperties: false
+      required: []
+      properties:
+        withChildren: { type: boolean, default: false, description: Needed for a parent's registration; cancels their children too. }
+    CheckInRequest:
+      type: object
+      additionalProperties: false
+      required: []
+      properties:
+        day: { type: [string, "null"], pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: The event day for per-day check-in; today when left out. }
+        force: { type: boolean, default: false, description: Check in a registration that is not confirmed. }
+    CheckInUndoRequest:
+      type: object
+      additionalProperties: false
+      required: []
+      properties:
+        day: { type: [string, "null"], pattern: "^\\d{4}-\\d{2}-\\d{2}$" }
+    EventCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [title, description, startDateTime, endDateTime, timezone]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, minLength: 1, maxLength: 10000, description: Plain text. }
+        startDateTime: { $ref: "#/components/schemas/WriteDateTime" }
+        endDateTime: { $ref: "#/components/schemas/WriteDateTime" }
+        timezone: { type: string, minLength: 1, maxLength: 64, description: An IANA time zone such as Europe/Berlin. }
+        location: { type: string, maxLength: 500, description: "A place (at least 3 characters), or for an online event its http(s) meeting link." }
+        isOnline: { type: boolean, default: false }
+        mapLinkUrl: { type: [string, "null"], maxLength: 2048 }
+        capacity: { type: [integer, "null"], minimum: 1, maximum: 1000000 }
+        privacyType: { $ref: "#/components/schemas/PrivacyType" }
+        tags: { type: array, maxItems: 12, items: { type: string, minLength: 1, maxLength: 32, pattern: "^[^,\\n]+$" } }
+        registrationClosesAt: { oneOf: [{ type: "null" }, { $ref: "#/components/schemas/WriteDateTime" }] }
+    EventUpdateRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      required: []
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, minLength: 1, maxLength: 10000 }
+        startDateTime: { $ref: "#/components/schemas/WriteDateTime" }
+        endDateTime: { $ref: "#/components/schemas/WriteDateTime" }
+        timezone: { type: string, minLength: 1, maxLength: 64 }
+        location: { type: string, maxLength: 500 }
+        isOnline: { type: boolean }
+        mapLinkUrl: { type: [string, "null"], maxLength: 2048 }
+        capacity: { type: [integer, "null"], minimum: 1, maximum: 1000000 }
+        privacyType: { $ref: "#/components/schemas/PrivacyType" }
+        tags: { type: array, maxItems: 12, items: { type: string, minLength: 1, maxLength: 32, pattern: "^[^,\\n]+$" } }
+        registrationClosesAt: { oneOf: [{ type: "null" }, { $ref: "#/components/schemas/WriteDateTime" }] }
+    RegistrationWrite:
+      type: object
+      additionalProperties: false
+      required: [id, status, notified]
+      properties:
+        id: { type: string }
+        status: { $ref: "#/components/schemas/RegistrationStatus" }
+        notified: { type: boolean, description: The client asked for notify and the change was made, so the guest's email was queued. }
+    RegistrationWriteResponse:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/RegistrationWrite" }
+    RegistrationCancel:
+      type: object
+      additionalProperties: false
+      required: [id, cancelled, childrenCancelled]
+      properties:
+        id: { type: string }
+        cancelled: { type: boolean, const: true }
+        childrenCancelled: { type: integer, minimum: 0 }
+    RegistrationCancelResponse:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/RegistrationCancel" }
+    CheckInWrite:
+      type: object
+      additionalProperties: false
+      required: [registrationId, alreadyCheckedIn, checkedInAt, day]
+      properties:
+        registrationId: { type: string }
+        alreadyCheckedIn: { type: boolean }
+        checkedInAt: { type: [string, "null"], format: date-time }
+        day: { type: [string, "null"], pattern: "^\\d{4}-\\d{2}-\\d{2}$" }
+    CheckInWriteResponse:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/CheckInWrite" }
+    CheckInUndo:
+      type: object
+      additionalProperties: false
+      required: [registrationId, undone, walkInRemoved, day]
+      properties:
+        registrationId: { type: string }
+        undone: { type: boolean, const: true }
+        walkInRemoved: { type: boolean }
+        day: { type: [string, "null"], pattern: "^\\d{4}-\\d{2}-\\d{2}$" }
+    CheckInUndoResponse:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/CheckInUndo" }

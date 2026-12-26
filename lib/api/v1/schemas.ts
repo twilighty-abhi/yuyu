@@ -9,10 +9,26 @@ export const API_ERROR_CODES = [
   "RESOURCE_NOT_FOUND",
   "RATE_LIMITED",
   "INTERNAL_ERROR",
+  // Writes (lib/api/v1/writes.ts, docs/API.md#write-errors).
+  "IDEMPOTENCY_KEY_REUSED",
+  "IDEMPOTENCY_KEY_IN_USE",
+  "CONFLICT",
+  "ALREADY_REGISTERED",
+  "PASS_REQUIRED",
+  "NEEDS_FORCE",
+  "HAS_CHILDREN",
+  "TEAM_MEMBER",
+  "DRAFT_ONLY",
+  "CONFIRMATION_EMAIL_LIMIT",
 ] as const;
 
 export const errorEnvelopeSchema = z.object({
-  error: z.object({ code: z.enum(API_ERROR_CODES), message: z.string() }).strict(),
+  error: z.object({
+    code: z.enum(API_ERROR_CODES),
+    message: z.string(),
+    /** Writes only: what was wrong with each request field, by field name. */
+    fieldErrors: z.record(z.string(), z.array(z.string())).optional(),
+  }).strict(),
 }).strict();
 
 export const apiResourceIdSchema = z.string().trim().min(1).max(128);
@@ -326,7 +342,7 @@ export const checkInChangeDtoSchema = z.object({
   recordedAt: isoDateTime,
   /** The event day of a per-day check-in or its undo (docs/DAILY_CHECK_IN.md); null otherwise. */
   day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
-  /** Where it was done (online, offline-sync, venue-station, mobile-scan, mobile-manual; more may be added); null for a removal. */
+  /** Where it was done (online, offline-sync, venue-station, mobile-scan, mobile-manual, api; more may be added); null for a removal. */
   source: z.string().nullable(),
 }).strict();
 
@@ -339,3 +355,137 @@ export const checkInChangesResponseSchema = z.object({
     hasMore: z.boolean(),
   }).strict(),
 }).strict();
+
+/*
+ * Writes (roadmap 7.1, docs/API.md#writes). Request bodies are strict JSON;
+ * responses carry ids, statuses and times only, never a ticket, check-in,
+ * certificate or pass code, and never a person's name or email, so a stored
+ * idempotent response holds no personal data.
+ */
+
+const writeFlag = z.boolean().optional();
+
+/** One registration answer by question key, as the registrations read returns it. */
+const writeAnswerValueSchema = z.union([z.string().max(10_000), z.array(z.string().max(1_000)).max(100), z.number(), z.boolean(), z.null()]);
+
+export const registrationCreateRequestSchema = z.object({
+  email: z.string().trim().min(3).max(320),
+  name: z.string().trim().min(1).max(200),
+  /** Answers by question key (GET /registration-fields lists the keys). */
+  answers: z.record(z.string().max(128), writeAnswerValueSchema).optional(),
+  /** Queue the email the organiser's own add would send (off by default; capped per client per day). */
+  notify: writeFlag,
+}).strict().refine((body) => Object.keys(body.answers ?? {}).length <= 200, { message: "Too many answers.", path: ["answers"] });
+
+export const registrationDecisionRequestSchema = z.object({
+  /** Queue the email the organiser's own change would send (off by default; capped per client per day). */
+  notify: writeFlag,
+  /** Change only this person, not the children they registered with them. */
+  onlyThisPerson: writeFlag,
+}).strict();
+
+export const registrationCancelRequestSchema = z.object({
+  /** Needed to cancel a parent's registration: their children are cancelled with them. */
+  withChildren: writeFlag,
+}).strict();
+
+const checkInDaySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional();
+
+export const checkInRequestSchema = z.object({
+  /** Events with check-in for each day: the event day (YYYY-MM-DD); today when left out. */
+  day: checkInDaySchema,
+  /** Check in a registration that is not confirmed (waitlisted, pending); recorded in the audit log. */
+  force: writeFlag,
+}).strict();
+
+export const checkInUndoRequestSchema = z.object({
+  day: checkInDaySchema,
+}).strict();
+
+/** An ISO instant with `Z` or an offset, or a wall-clock `YYYY-MM-DDTHH:mm` read in the event's time zone. */
+const writeDateTime = z.string().trim().min(16).max(40);
+const writeTag = z.string().trim().min(1).max(32).regex(/^[^,\n]+$/, "A tag cannot contain a comma.");
+
+const eventWriteFields = {
+  title: z.string().trim().min(1).max(200),
+  /** Plain text; blank lines start a new paragraph on the event page. */
+  description: z.string().trim().min(1).max(10_000),
+  startDateTime: writeDateTime,
+  endDateTime: writeDateTime,
+  timezone: z.string().trim().min(1).max(64),
+  location: z.string().trim().max(500),
+  isOnline: z.boolean(),
+  mapLinkUrl: z.string().trim().max(2048).nullable(),
+  capacity: z.number().int().min(1).max(1_000_000).nullable(),
+  privacyType: z.nativeEnum(EventPrivacyType),
+  tags: z.array(writeTag).max(12),
+  registrationClosesAt: writeDateTime.nullable(),
+};
+
+export const eventCreateRequestSchema = z.object({
+  title: eventWriteFields.title,
+  description: eventWriteFields.description,
+  startDateTime: eventWriteFields.startDateTime,
+  endDateTime: eventWriteFields.endDateTime,
+  timezone: eventWriteFields.timezone,
+  location: eventWriteFields.location.optional(),
+  isOnline: eventWriteFields.isOnline.optional(),
+  mapLinkUrl: eventWriteFields.mapLinkUrl.optional(),
+  capacity: eventWriteFields.capacity.optional(),
+  privacyType: eventWriteFields.privacyType.optional(),
+  tags: eventWriteFields.tags.optional(),
+  registrationClosesAt: eventWriteFields.registrationClosesAt.optional(),
+}).strict();
+
+export const eventUpdateRequestSchema = z.object({
+  title: eventWriteFields.title.optional(),
+  description: eventWriteFields.description.optional(),
+  startDateTime: eventWriteFields.startDateTime.optional(),
+  endDateTime: eventWriteFields.endDateTime.optional(),
+  timezone: eventWriteFields.timezone.optional(),
+  location: eventWriteFields.location.optional(),
+  isOnline: eventWriteFields.isOnline.optional(),
+  mapLinkUrl: eventWriteFields.mapLinkUrl.optional(),
+  capacity: eventWriteFields.capacity.optional(),
+  privacyType: eventWriteFields.privacyType.optional(),
+  tags: eventWriteFields.tags.optional(),
+  registrationClosesAt: eventWriteFields.registrationClosesAt.optional(),
+}).strict().refine((body) => Object.keys(body).length > 0, { message: "Send at least one field to change." });
+
+export const eventPublishRequestSchema = emptyQuerySchema;
+
+export const registrationWriteDtoSchema = z.object({
+  id: z.string(),
+  status: z.nativeEnum(RsvpStatus),
+  /** True when the client asked for `notify` and the change was made, so the guest's email was queued. */
+  notified: z.boolean(),
+}).strict();
+
+export const registrationCancelDtoSchema = z.object({
+  id: z.string(),
+  cancelled: z.literal(true),
+  /** Children cancelled together with a parent's registration. */
+  childrenCancelled: z.number().int().min(0),
+}).strict();
+
+export const checkInWriteDtoSchema = z.object({
+  registrationId: z.string(),
+  /** True when they were already checked in (for that day); nothing changed. */
+  alreadyCheckedIn: z.boolean(),
+  checkedInAt: isoDateTime.nullable(),
+  /** The event day of a per-day check-in (docs/DAILY_CHECK_IN.md); null for other events. */
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+}).strict();
+
+export const checkInUndoDtoSchema = z.object({
+  registrationId: z.string(),
+  undone: z.literal(true),
+  /** A walk-in whose only check-in was undone is removed altogether. */
+  walkInRemoved: z.boolean(),
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+}).strict();
+
+export const registrationWriteResponseSchema = z.object({ data: registrationWriteDtoSchema }).strict();
+export const registrationCancelResponseSchema = z.object({ data: registrationCancelDtoSchema }).strict();
+export const checkInWriteResponseSchema = z.object({ data: checkInWriteDtoSchema }).strict();
+export const checkInUndoResponseSchema = z.object({ data: checkInUndoDtoSchema }).strict();

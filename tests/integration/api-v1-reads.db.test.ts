@@ -5,6 +5,8 @@ import { ContentVisibility, EventGroupRole, EventStatus, RegistrationMode, RsvpS
 // Never let an ambient Redis leak into this suite: the per-client limit counts in memory.
 process.env.REDIS_URL = "";
 vi.mock("next/server", async (importOriginal) => ({ ...(await importOriginal<typeof import("next/server")>()), after: vi.fn() }));
+// The routes share their files with the write handlers, which reach the core mutations and Auth.js.
+vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
 
 import { prisma } from "@/lib/db";
 import { generateApiCredential } from "@/lib/api/v1/credentials";

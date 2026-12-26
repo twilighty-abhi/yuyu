@@ -8,7 +8,8 @@ import { expect, test, type Page } from "@playwright/test";
  * with what it allows, an owner creates a client with only programme:read,
  * and the credential shown once reads the published programme and nothing
  * else; a client given registrations and contact details reads those, and
- * not answers or check-ins.
+ * not answers or check-ins; a client given write scopes registers and checks
+ * in once per idempotency key, and never receives a ticket link.
  */
 
 // The credential is read from the page; it must never land in a trace.
@@ -43,6 +44,8 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
+  if (eventId) await prisma.checkInEvent.deleteMany({ where: { rsvp: { eventId } } });
+  if (organisationId) await prisma.auditEvent.deleteMany({ where: { organisationId } });
   if (organisationId) await prisma.organisation.delete({ where: { id: organisationId } });
   if (userId) await prisma.user.delete({ where: { id: userId } });
   await prisma.$disconnect();
@@ -135,4 +138,65 @@ test("an owner grants registrations with contact details, and the credential rea
   expect((await page.request.get(`/api/v1/events/${eventId}/registrations?include=answers`, { headers })).status()).toBe(403);
   expect((await page.request.get(`/api/v1/events/${eventId}/registration-fields`, { headers })).status()).toBe(403);
   expect((await page.request.get(`/api/v1/events/${eventId}/check-ins`, { headers })).status()).toBe(403);
+});
+
+test("an owner grants write scopes; the credential registers and checks in once per idempotency key, without a ticket link", async ({ page }) => {
+  await signIn(page, ownerEmail, `${ipBase}.23`);
+  await page.goto(`/dashboard/${orgSlug}/settings/api`);
+
+  // The per-client limits, including the cap on emails a write may send, are on the page.
+  await expect(page.getByTestId("api-limits")).toContainText("60 changes a minute");
+  await expect(page.getByTestId("api-limits")).toContainText("200 such emails in 24 hours");
+
+  const scopes = page.getByRole("group", { name: "Scopes" });
+  await expect(scopes.getByText(/those described as “Changes data” let it change your events and registrations/)).toBeVisible();
+  for (const [scope, description] of [
+    ["registrations:write", "Changes data: register people for events, with their name, email and answers."],
+    ["registrations:manage", "Changes data: cancel, approve, decline and promote registrations from the waitlist."],
+    ["checkins:write", "Changes data: check people in and undo check-ins."],
+    ["events:write", "Changes data: create draft events and edit drafts."],
+    ["events:publish", "Changes data: publish events, which puts them live."],
+  ] as const) {
+    await expect(scopes.getByText(scope, { exact: true })).toBeVisible();
+    await expect(scopes.getByText(description, { exact: true })).toBeVisible();
+  }
+
+  await page.getByRole("textbox", { name: /^Application name/ }).fill("Front desk sync");
+  await page.getByRole("textbox", { name: /^Credential label/ }).and(page.locator('input[name="credentialName"]')).fill("Desk server");
+  await scopes.getByRole("checkbox", { name: /^events:read/ }).click();
+  await scopes.getByRole("checkbox", { name: /^registrations:write/ }).click();
+  await scopes.getByRole("checkbox", { name: /^checkins:write/ }).click();
+  await page.getByRole("button", { name: "Create client" }).click();
+
+  const dialog = page.getByRole("dialog", { name: "Copy this credential now" });
+  await expect(dialog).toBeVisible();
+  const token = (await dialog.locator("code").innerText()).trim();
+  await dialog.getByRole("button", { name: "I have stored it" }).click();
+  await expect(dialog).toBeHidden();
+
+  const walkUp = `api-scopes-walkup-${suffix}@example.test`;
+  const key = randomUUID();
+  const headers = { Authorization: `Bearer ${token}`, "Idempotency-Key": key };
+  const body = { email: walkUp, name: "Walk Up Guest" };
+  const created = await page.request.post(`/api/v1/events/${eventId}/registrations`, { headers, data: body });
+  expect(created.status()).toBe(201);
+  const registration = (await created.json()) as { data: { id: string; status: string; notified: boolean } };
+  expect(registration.data).toEqual({ id: expect.any(String), status: "CONFIRMED", notified: false });
+  // A retry with the same key answers the first response and registers nobody twice.
+  const retried = await page.request.post(`/api/v1/events/${eventId}/registrations`, { headers, data: body });
+  expect(retried.status()).toBe(201);
+  expect(retried.headers()["idempotent-replayed"]).toBe("true");
+  await expect(retried.json()).resolves.toEqual(registration);
+  expect(await prisma.rSVP.count({ where: { eventId, guestEmail: walkUp } })).toBe(1);
+  // Without a key, or without the scope, nothing changes.
+  expect((await page.request.post(`/api/v1/events/${eventId}/registrations`, { headers: { Authorization: `Bearer ${token}` }, data: { email: `other-${walkUp}`, name: "Other Guest" } })).status()).toBe(400);
+  expect((await page.request.post(`/api/v1/events/${eventId}/registrations/${registration.data.id}/cancel`, { headers: { ...headers, "Idempotency-Key": randomUUID() }, data: {} })).status()).toBe(403);
+
+  const checkIn = await page.request.post(`/api/v1/events/${eventId}/registrations/${registration.data.id}/check-in`, { headers: { ...headers, "Idempotency-Key": randomUUID() }, data: {} });
+  expect(checkIn.status()).toBe(200);
+  const checkInText = await checkIn.text();
+  expect(checkInText).not.toMatch(/token|ticket|qr/i);
+  expect(checkInText).not.toContain(walkUp);
+  expect(JSON.parse(checkInText)).toMatchObject({ data: { registrationId: registration.data.id, alreadyCheckedIn: false } });
+  await expect(prisma.checkInEvent.findFirst({ where: { rsvpId: registration.data.id, action: "CHECKED_IN" }, select: { source: true, actorApiClientId: true } })).resolves.toMatchObject({ source: "api", actorApiClientId: expect.any(String) });
 });

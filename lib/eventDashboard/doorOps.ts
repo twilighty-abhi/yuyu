@@ -84,14 +84,15 @@ export const loadDoorOps = cache(async (event: DoorEvent, includeOperatorNames: 
       WHERE r."eventId" = ${event.id} AND ce."action" = 'CHECKED_IN'
       GROUP BY ce."source"
     `,
-    prisma.$queryRaw<Array<{ actorUserId: string | null; station: boolean; checkIns: number; undos: number }>>`
+    prisma.$queryRaw<Array<{ actorUserId: string | null; station: boolean; api: boolean; checkIns: number; undos: number }>>`
       SELECT ce."actorUserId", (ce."actorUserId" IS NULL AND ce."source" = 'venue-station') AS "station",
+        (ce."actorUserId" IS NULL AND ce."source" = 'api') AS "api",
         COUNT(*) FILTER (WHERE ce."action" = 'CHECKED_IN')::int AS "checkIns",
         COUNT(*) FILTER (WHERE ce."action" = 'CHECK_IN_UNDONE')::int AS "undos"
       FROM "RSVP" r
       JOIN "CheckInEvent" ce ON ce."rsvpId" = r."id"
       WHERE r."eventId" = ${event.id}
-      GROUP BY 1, 2
+      GROUP BY 1, 2, 3
     `,
     prisma.$queryRaw<Array<{ listId: string; minute: Date; checkIns: number; undos: number }>>`
       SELECT l."id" AS "listId", date_trunc('minute', le."occurredAt") AS "minute",

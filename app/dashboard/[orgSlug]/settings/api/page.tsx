@@ -5,7 +5,8 @@ import { ApiClientManagement } from "@/components/api-clients/ApiClientManagemen
 import { ApiDeveloperReference } from "@/components/api-clients/ApiDeveloperReference";
 import { isApiScope } from "@/lib/api/v1/scopes";
 import { getRequestOrigin } from "@/lib/publicUrl";
-import { PageHeader } from "@/components/ui/display";
+import { Callout, PageHeader } from "@/components/ui/display";
+import { MACHINE_API_LIMITS } from "@/lib/rateLimit";
 import { HelpLink } from "@/components/help/HelpLink";
 
 export const metadata: Metadata = { title: "API access", description: "Manage machine-to-machine access." };
@@ -31,6 +32,14 @@ export default async function ApiAccessPage({ params }: { params: Promise<{ orgS
   return (
     <div className="flex flex-col gap-8 pb-6">
       <PageHeader title="API access" description="Create tenant-bound machine identities and rotate their credentials." actions={<HelpLink article="developers/api" />} />
+      <Callout tone="info" title="Limits for each API client">
+        <span data-testid="api-limits">
+          Up to {MACHINE_API_LIMITS.readsPerMinute} reads and {MACHINE_API_LIMITS.writesPerMinute} changes a minute. A change emails
+          the guest only when the request asks for it with <code className="font-mono">notify</code> (off by default), and at
+          most {MACHINE_API_LIMITS.confirmationEmailsPerDay} such emails in 24 hours, counted from the first; past that, changes
+          that ask to email are refused until the 24 hours are over.
+        </span>
+      </Callout>
       <ApiClientManagement
         organisationSlug={organisation.slug}
         referenceTime={new Date().toISOString()}
@@ -46,7 +55,7 @@ export default async function ApiAccessPage({ params }: { params: Promise<{ orgS
           })),
         }))}
       />
-      <ApiDeveloperReference apiBaseUrl={apiBaseUrl} />
+      <ApiDeveloperReference apiBaseUrl={apiBaseUrl} limits={MACHINE_API_LIMITS} />
     </div>
   );
 }

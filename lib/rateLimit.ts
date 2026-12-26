@@ -378,6 +378,16 @@ function keyFor(bucket: Bucket, id: string) {
  * normalised, IPv6 grouped by /64, or a shared "unknown"/"invalid" identity
  * (lib/clientIp.ts). A client cannot choose it.
  */
+/**
+ * The per-client machine API limits, for the API access page (docs/API.md):
+ * reads and writes a minute, and registration emails a day with `notify`.
+ */
+export const MACHINE_API_LIMITS = {
+  readsPerMinute: limits.apiRead.max,
+  writesPerMinute: limits.apiWrite.max,
+  confirmationEmailsPerDay: limits.apiConfirmationEmail.max,
+} as const;
+
 export function getClientIp(request: NextRequest): string {
   return resolveClientIp(request.headers);
 }

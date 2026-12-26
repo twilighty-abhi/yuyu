@@ -455,6 +455,7 @@ model Organisation {
   savedViews             SavedView[]
   eventGroups            EventGroup[]
   emailTemplates         OrganisationEmailTemplate[]
+  emailTemplateDrafts    OrganisationEmailTemplateDraft[]
   integrationConnections IntegrationConnection[]
   integrationSyncs       IntegrationSync[]
   emailPreferences       EmailPreference[]
@@ -522,6 +523,7 @@ model ApiClient {
   auditEvents  AuditEvent[]     @relation("AuditActorApiClient")
   checkIns     CheckInEvent[]   @relation("CheckInActorApiClient")
   idempotencyKeys ApiIdempotencyKey[]
+  emailTemplateDrafts OrganisationEmailTemplateDraft[] @relation("EmailTemplateDraftSavedBy")
 
   @@index([organisationId, status])
 }
@@ -2843,6 +2845,31 @@ model OrganisationEmailTemplate {
   updatedBy    User?        @relation("OrganisationEmailTemplateUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
 
   @@unique([organisationId, kind])
+}
+
+/// A template an AI assistant saved through MCP (roadmap 8.2 part B,
+/// docs/EMAIL_TEMPLATES.md, "Drafts from AI assistants"). Never sent:
+/// delivery reads only OrganisationEmailTemplate. A member with `emailTemplates.manage` opens it
+/// in the editor and saves it there to use it, or discards it. One per
+/// organisation and kind; a newer save replaces it. Checked with
+/// `checkEmailTemplate` and stored sanitised, like a saved template.
+model OrganisationEmailTemplateDraft {
+  id                 String   @id @default(cuid())
+  organisationId     String
+  kind               String
+  subject            String?
+  html               String
+  accentColor        String?
+  /// The API client that saved it; cleared when the client is deleted.
+  savedByApiClientId String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  organisation     Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  savedByApiClient ApiClient?   @relation("EmailTemplateDraftSavedBy", fields: [savedByApiClientId], references: [id], onDelete: SetNull)
+
+  @@unique([organisationId, kind])
+  @@index([savedByApiClientId])
 }
 
 /// One opt-out from non-essential email (docs/EMAIL_PREFERENCES.md). Keyed by

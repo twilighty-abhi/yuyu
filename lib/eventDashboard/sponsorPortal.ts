@@ -2,6 +2,7 @@ import "server-only";
 
 import { SponsorRevisionStatus, type ContentVisibility, type SponsorTier } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { sponsorBoothUrl } from "@/lib/sponsorLeads";
 import { deliverableAppliesTo, deliverableState, dueOnKey, sponsorContactStatus, type DeliverableState, type SponsorContactStatus } from "@/lib/sponsorPortal";
 
 /*
@@ -61,11 +62,16 @@ export type SponsorPortalRow = {
   progress: SponsorProgressRow[];
   staffPassLimit: number;
   staff: SponsorStaffRow[];
+  /** Lead capture (docs/SPONSOR_PORTAL.md, "Leads"): the booth link to print, or null while it is off. */
+  boothUrl: string | null;
+  /** How many guests shared with this sponsor. Organisers see the count only, never who. */
+  leadCount: number;
 };
 
 export type SponsorPortalData = { deliverables: SponsorDeliverableRow[]; sponsors: SponsorPortalRow[] };
 
-export async function loadSponsorPortalData(eventId: string): Promise<SponsorPortalData> {
+/** `origin` builds each sponsor's absolute booth link (lib/publicUrl.ts `getRequestOrigin`). */
+export async function loadSponsorPortalData(eventId: string, origin = ""): Promise<SponsorPortalData> {
   const [deliverables, sponsors] = await Promise.all([
     prisma.eventSponsorDeliverable.findMany({
       where: { eventId },
@@ -92,6 +98,8 @@ export async function loadSponsorPortalData(eventId: string): Promise<SponsorPor
         submissions: { select: { id: true, deliverableId: true, status: true, note: true, reviewNote: true, fileName: true, fileSize: true, submittedAt: true } },
         staffPassLimit: true,
         staffPasses: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, guestName: true, guestEmail: true, checkedInAt: true, createdAt: true } },
+        boothCode: true,
+        _count: { select: { leads: true } },
       },
     }),
   ]);
@@ -149,6 +157,8 @@ export async function loadSponsorPortalData(eventId: string): Promise<SponsorPor
           checkedInAt: pass.checkedInAt?.toISOString() ?? null,
           createdAt: pass.createdAt.toISOString(),
         })),
+        boothUrl: sponsor.boothCode ? sponsorBoothUrl(origin, sponsor.boothCode) : null,
+        leadCount: sponsor._count.leads,
       };
     }),
   };

@@ -384,7 +384,7 @@ try {
       .filter((name) => !apiActorConstraints.some((row) => row.conname === name && String(row.definition).includes("'api'")))
       .map((name) => `${name}:api`),
   );
-  // Machine API idempotency keys (20270208051600_api_idempotency_keys).
+  // Machine API idempotency keys (20270208061600_api_idempotency_keys).
   const [idempotencyTables, idempotencyConstraints, idempotencyIndexes] = await Promise.all([
     prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'ApiIdempotencyKey'`,
     prisma.$queryRaw`
@@ -521,6 +521,26 @@ try {
     ...["EventSponsor_staff_pass_limit_range", "RSVP_sponsor_staff_shape", "RSVP_sponsor_key"].filter((name) => !staffConstraintNames.has(name)),
     ...(staffConstraints.some((row) => row.conname === "RSVP_sponsorId_fkey" && row.confdeltype === "c") ? [] : ["RSVP_sponsorId_fkey:ON DELETE CASCADE"]),
     ...(staffIndexes.length > 0 ? [] : ["RSVP_sponsorId_idx"]),
+  );
+  // Sponsor leads (20270208060000_sponsor_leads).
+  const leadIndexNames = ["EventSponsor_boothCode_key", "SponsorLead_sponsorId_rsvpId_key", "SponsorLead_rsvpId_idx", "SponsorLead_sponsorId_consentAt_idx"];
+  const [leadTables, leadColumns, leadConstraints, leadIndexes] = await Promise.all([
+    prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'SponsorLead'`,
+    prisma.$queryRaw`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'EventSponsor' AND column_name = 'boothCode'`,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype FROM pg_constraint
+      WHERE conname IN ('EventSponsor_booth_code_shape', 'SponsorLead_shares_something', 'SponsorLead_consent_version_shape', 'SponsorLead_sponsorId_fkey', 'SponsorLead_rsvpId_fkey') AND convalidated
+    `,
+    prisma.$queryRaw`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname = ANY(${leadIndexNames}::text[])`,
+  ]);
+  const leadConstraintNames = new Set(leadConstraints.map((row) => row.conname));
+  const leadIndexSet = new Set(leadIndexes.map((row) => row.indexname));
+  missing.push(
+    ...(leadTables.length > 0 ? [] : ["SponsorLead"]),
+    ...(leadColumns.length > 0 ? [] : ["EventSponsor.boothCode"]),
+    ...["EventSponsor_booth_code_shape", "SponsorLead_shares_something", "SponsorLead_consent_version_shape"].filter((name) => !leadConstraintNames.has(name)),
+    ...["SponsorLead_sponsorId_fkey", "SponsorLead_rsvpId_fkey"].filter((name) => !leadConstraints.some((row) => row.conname === name && row.confdeltype === "c")).map((name) => `${name}:ON DELETE CASCADE`),
+    ...leadIndexNames.filter((name) => !leadIndexSet.has(name)),
   );
   // Bulk badge print runs (20270204120100_badge_print_runs).
   const badgePrintTableNames = ["BadgePrint", "BadgePrintItem"];

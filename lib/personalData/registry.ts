@@ -19,6 +19,7 @@ import {
   deletePassAnswers,
   deleteRsvpAnswers,
   deleteSeekerProfiles,
+  deleteSponsorLeads,
   deleteSubmissionLinks,
   deleteTeamJoinRequests,
   deleteWalletPasses,
@@ -339,6 +340,15 @@ export const personalDataRegistry = {
     deleteForUser: { action: "none", reason: "Not linked to an account; the organiser removes the contact, and it is deleted with its sponsor or event." },
     anonymise: NOT_FROM_REGISTRATION,
     retention: EVENT_LIFETIME,
+  },
+  SponsorLead: {
+    personal: true,
+    about: "A guest's choice to share their name and/or email with one event sponsor (sponsor leads, roadmap 6.2): which fields, when, and the consent wording version.",
+    fields: ["rsvpId", "sharesName", "sharesEmail", "consentAt", "consentVersion"],
+    exportForUser: { includedIn: "registrations", note: "Each registration's shares with sponsors: sponsor name, which fields, when, and the wording version." },
+    deleteForUser: { action: "anonymise", note: "Deleted when the registration is anonymised, so the sponsor stops seeing the person; deleted with a cancelled registration by the cascade." },
+    anonymise: { target: "registration", run: deleteSponsorLeads, note: "Deleted." },
+    retention: WITH_REGISTRATION,
   },
   EventSponsorRevision: actorLink(
     "A sponsor's proposed profile change: which contact sent it, and which organiser reviewed it with what note.",

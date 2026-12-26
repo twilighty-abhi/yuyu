@@ -457,8 +457,11 @@ and emailing the share kit (see [Sponsor portal](SPONSOR_PORTAL.md),
 [Features](FEATURES.md#sponsor-portal) and [Decisions](DECISIONS.md)).
 **Part 2 built** in `feat/sponsor-staff`: staff passes (`RSVP.sponsorId`,
 outside capacity, `EventSponsor.staffPassLimit` set by the organiser; see
-[Sponsor portal](SPONSOR_PORTAL.md#staff-passes)). Lead capture and the
-sponsor report remain.
+[Sponsor portal](SPONSOR_PORTAL.md#staff-passes)). **Part 3 built** in
+`feat/sponsor-leads`: attendee-initiated lead capture (booth QR at
+`/sponsor/booth/:code` or the ticket page, consent, withdrawal, sponsor
+export) and the privacy policy and terms update (see
+[Sponsor portal](SPONSOR_PORTAL.md#leads)). The sponsor report remains.
 
 - **Contacts.** `EventSponsorContact`: name, email, portal token (digest).
   **Invite to portal** emails `/sponsor/:token`.
@@ -646,7 +649,9 @@ Answer these before starting the phase named. Each answer goes into
 5. **Speaker tickets (4.5)**: confirmed speakers get a ticket outside capacity
    like crew (recommended), or register like everyone else?
 6. **Sponsor leads (6.2)**: attendee-initiated only (recommended), or also a
-   separate opt-in "lead QR" on badges that sponsor staff scan?
+   separate opt-in "lead QR" on badges that sponsor staff scan? *Answered:
+   attendee-initiated only (recommended option accepted by the owner,
+   2026-12-25).*
 7. **Push for guests without accounts (5.4)**: allowed from the ticket page
    (recommended), or signed-in users only?
 8. **Ticket links in the machine API (7.1)**: never (recommended), or behind a

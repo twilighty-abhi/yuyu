@@ -121,29 +121,31 @@ test("a super admin sets up the Android and iOS channels without the keys coming
   const page = await context.newPage();
   await signInAsSuperAdmin(page);
   await page.goto("/super-admin/settings");
+  // The wallet settings have a service account field and a Team ID too: stay inside this card.
+  const apps = page.getByRole("region", { name: "Push notifications in the Yuyu apps" });
 
-  const android = page.getByRole("switch", { name: /Android app notifications are/ });
+  const android = apps.getByRole("switch", { name: /Android app notifications are/ });
   await hydrated(android);
   await expect(android).toBeDisabled();
 
-  const keyFile = page.getByRole("textbox", { name: /Service account key file/ });
+  const keyFile = apps.getByRole("textbox", { name: /Service account key file/ });
   await keyFile.fill(serviceAccount);
-  await page.getByRole("button", { name: "Save service account" }).click();
+  await apps.getByRole("button", { name: "Save service account" }).click();
   await expect(page.getByText("Firebase service account saved.")).toBeVisible();
   await expect(page.getByTestId("app-push-android-status")).toContainText(projectId);
   await expect(keyFile).toHaveValue("");
-  await page.getByRole("switch", { name: /Android app notifications are off/ }).click();
-  await expect(page.getByRole("switch", { name: /Android app notifications are on/ })).toBeChecked();
+  await apps.getByRole("switch", { name: /Android app notifications are off/ }).click();
+  await expect(apps.getByRole("switch", { name: /Android app notifications are on/ })).toBeChecked();
 
-  await page.getByRole("textbox", { name: "Team ID" }).last().fill("A1B2C3D4E5");
-  await page.getByRole("textbox", { name: "Key ID" }).fill("K1L2M3N4O5");
-  await page.getByRole("textbox", { name: "Bundle ID" }).fill("org.example.events");
-  await page.getByRole("textbox", { name: /Signing key \(\.p8/ }).fill(ecKey);
-  await page.getByRole("button", { name: "Save APNs settings" }).click();
+  await apps.getByRole("textbox", { name: "Team ID" }).fill("A1B2C3D4E5");
+  await apps.getByRole("textbox", { name: "Key ID" }).fill("K1L2M3N4O5");
+  await apps.getByRole("textbox", { name: "Bundle ID" }).fill("org.example.events");
+  await apps.getByRole("textbox", { name: /Signing key \(\.p8/ }).fill(ecKey);
+  await apps.getByRole("button", { name: "Save APNs settings" }).click();
   await expect(page.getByText("APNs settings saved.")).toBeVisible();
   await expect(page.getByTestId("app-push-ios-status")).toContainText("org.example.events");
-  await page.getByRole("switch", { name: /iOS app notifications are off/ }).click();
-  await expect(page.getByRole("switch", { name: /iOS app notifications are on/ })).toBeChecked();
+  await apps.getByRole("switch", { name: /iOS app notifications are off/ }).click();
+  await expect(apps.getByRole("switch", { name: /iOS app notifications are on/ })).toBeChecked();
 
   // After a reload the page holds identifiers only.
   await page.reload();

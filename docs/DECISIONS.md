@@ -66,6 +66,92 @@ attendee-initiated only; recommended option accepted by the owner,
 Revisit if sponsors need per-sponsor impressions, if an organisation needs
 the report emailed (it would be an organiser-pressed send under rule 6), or
 if counting moves to a consent-based model.
+
+## 2026-12-25: Machine API writes: thin routes over the actor core, a required idempotency key, ids-only answers
+
+Roadmap item 7.1, writes ([API](API.md#writes)). The routes the core actor
+step prepared. Choices the plan left open or that the code forced:
+
+- **Ticket links are never returned.** Owner decision (open question 8). No
+  write answers a ticket, check-in, certificate or pass code; the check-in
+  answer is built from four fields of the core's result, never the result
+  itself, and a contract test refuses a token field in any write response.
+- **Write answers carry ids, statuses and times, not names or emails.** The
+  client sent the name and email, and a stored idempotent answer then holds
+  no personal data beyond a registration id and status. Events answer the
+  full `Event` the reads already return.
+- **`notify` is off by default and capped at 200 emails in 24 hours per
+  client.** Owner decision (API-triggered confirmation emails default off
+  and are capped per client); 200 was chosen in the core actor step and is
+  kept: well above a day's front-desk or membership-sync traffic for one
+  event, far below anything that makes Yuyu a bulk mailer. It covers
+  register, approve, decline and promote. Over the cap the change is
+  refused (`429 CONFIRMATION_EMAIL_LIMIT`), never made silently without
+  the email. The **API access** page shows it with the read and write
+  limits (`MACHINE_API_LIMITS` in `lib/rateLimit.ts`).
+- **The idempotency key is required on every write, per client, for 24
+  hours.** Recommended option accepted by the owner (the plan:
+  `ApiIdempotencyKey` for every write). A required key makes retries safe
+  by default, which matters most for registrations and check-ins. The
+  first request claims the key with an `INSERT ... ON CONFLICT DO NOTHING`
+  on a unique `(apiClientId, keyHash)` index, so concurrent retries cannot
+  both run; a retry while it runs gets `409 IDEMPOTENCY_KEY_IN_USE`, the same
+  key for another request `422 IDEMPOTENCY_KEY_REUSED`. The request is
+  fingerprinted by method, path and canonical JSON body. Successes and
+  refusals are stored; `429` and server errors are not, so a client can
+  retry with the same key once allowed. A claim unfinished after five
+  minutes is treated as abandoned. The key and request are stored only as
+  SHA-256 digests, rows expire after 24 hours and the hourly retention pass
+  removes them. The scope and rate limit are checked before a replay, so
+  revoking a scope also stops replays.
+- **Events in an event group refuse every registration write with
+  `PASS_REQUIRED`,** not only new registrations (which the core already
+  refused): approve, decline, promote and cancel too, because a grouped
+  event's registrations are passes, booked and changed through the group
+  (`lib/core/groupPasses.ts`), and the plan says grouped events refuse
+  registration writes. Check-in is allowed: it is not a registration write,
+  and the desk checks pass holders in the same way.
+- **The API edits a draft's fields, not the whole form.** The core edit
+  replaces every field, so `PATCH` fills what it was not sent from the
+  stored event and leaves the settings the API does not offer (cover image,
+  venue coordinates, team and children settings, page logo and tagline)
+  untouched. `description` is plain text, turned into escaped paragraphs and
+  sanitised again by the core. A concurrent dashboard edit of the same
+  draft may be overwritten field by field (last write wins), as two
+  dashboard tabs would.
+- **Core refusals keep their UI-safe message** with a machine code: the
+  core's own codes where they exist (`PASS_REQUIRED`, `DRAFT_ONLY`,
+  `HAS_CHILDREN`, `TEAM_MEMBER`, `CONFIRMATION_EMAIL_LIMIT`), a few the API
+  adds (`ALREADY_REGISTERED`, `NEEDS_FORCE`, `CONFLICT` for any other state
+  refusal), and always the generic `404` for anything not found, so another
+  organisation's id looks missing. The error envelope gains an optional
+  `fieldErrors`; the OpenAPI version moves to 1.3.0.
+- **A race answers `503 BUSY` and does not use up the key.** A refusal
+  that means "nothing was saved, try again" (the capacity lock was busy,
+  the event's check-in settings changed mid-check-in, another change to the
+  registration landed first) is matched on the core's exported messages
+  (`RETRYABLE_REFUSAL_MESSAGES` in `lib/transactionBusy.ts`), never on a
+  word in the text. It answers `503 BUSY` with `Retry-After: 1`, which is
+  not stored, so a client that correctly retries with the same key runs
+  again instead of getting the failure back for 24 hours. Rate-limited
+  write answers carry `Retry-After` too: the seconds until the client's
+  daily email cap or per-minute core limit opens again.
+- **A sponsor staff pass cannot be cancelled through the API.** It is
+  removed from the sponsor's staff list, so the list and the registration
+  stay together; the organiser's cancel refuses it as the guest's own
+  cancel and the registration edit already did.
+- **API check-ins are labelled.** The door-operations card counts source
+  `api` as **Machine API**, and its operator list shows a **Machine API**
+  row instead of folding API check-ins into "Removed account".
+
+Recorded per the shared roadmap context: the other open questions take the
+recommended option accepted by the owner; none of them changes this item.
+New personal data: `ApiIdempotencyKey.responseBody` holds a registration id
+and status for 24 hours (registry entry: not exported, not deleted with an
+account, expires). No email kind, permission or enum value is added. Revisit
+when the MCP server (8.2) wraps these writes, or if an integrator needs ticket
+links (a separate `tickets:issue` scope, which the owner declined).
+
 ## 2026-12-25: MCP server part A: an API client surface, owner-switched, read tools only, one request per call
 
 Roadmap item 8.2, first pull request (`feat/mcp-server`; [MCP](MCP.md)). It
@@ -373,6 +459,74 @@ Choices made while building it, where the roadmap or the code left them open:
 To revisit: a provider that rewrites the envelope sender (some hosted SMTP
 services do) gets no VERP tag back, so its bounces are not matched; use its
 webhooks (part 3) instead.
+
+## 2026-12-25: Proposal decisions: private until sent, final once sent, a separate acceptance link, draft speakers and sessions
+
+Roadmap item 4.4, third pull request (`feat/proposal-decisions`; [Call for
+speakers](SPEAKER_CALL.md#decisions)). It relies on the owner's acceptance of
+the recommended options (recommended option accepted by the owner,
+2026-12-25), in particular rule 6 (no automatic bulk sends: decisions go out
+only when an organiser presses **Send decisions**). Open question 5
+(confirmed speakers get tickets outside capacity, like crew) belongs to the
+speaker portal (4.5) and is not built here: confirming creates a programme
+speaker, not a registration. Choices made where the plan left room:
+
+- **A decision is a separate, private column; `status` is what the speaker
+  was told.** The plan has organisers "set decisions, then press Send
+  decisions". Writing the decision straight into `status` would show it on
+  the speaker's page, in their export and to reviewers before any email,
+  and would change what the speaker may do (edit, withdraw) in a way that
+  gives the decision away. So `SpeakerProposal.decision` holds the unsent
+  decision and **Send decisions** copies it into `status`. A CHECK keeps a
+  decision only on a proposal still waiting for one.
+- **Reviews stay open until the decision is sent.** Reviews freeze when the
+  status leaves `SUBMITTED`, as part 2 built it; an unsent decision doesn't
+  freeze them, so reviewers learn nothing from a closed form.
+- **Sending checks the decisions the organiser saw.** Two organisers can
+  decide at once; the button sends exactly the decisions it showed or
+  nothing ("The decisions changed"). It carries a fingerprint of the pending
+  `id:decision` pairs, compared under the call lock, so a flipped or swapped
+  decision is caught even when the total stays the same. Nobody emails a
+  decision they didn't see, and two presses send once.
+- **A sent acceptance or rejection is final; a waitlist is not.** Taking
+  back an emailed acceptance or rejection would mean a second, contradicting
+  email; organisers who must do that write to the speaker themselves. A
+  waitlisted proposal moves on to accepted or not selected with a new email,
+  which is what a waiting list is for.
+- **Decision emails are essential, not bulk.** They answer the person's own
+  proposal (like a registration status email), so no unsubscribe. They are
+  left out of `BULK_OUTBOX_KINDS` because bulk kinds must be opt-out-able
+  (the email-categories rule); a call's decisions are hundreds of emails at
+  most.
+- **The acceptance carries a new link, not the manage link.** The manage
+  token is stored only as a digest, so it can't be emailed again; replacing
+  it would break the link in the receipt. An acceptance of a proposal sent
+  by email gets a fresh 256-bit token (digest in `responseTokenHash`), and
+  `/proposal/{token}` accepts either digest. A signed-in speaker's
+  acceptance links to the call page, as their receipt does.
+- **Confirming creates one draft programme speaker for the submitter.**
+  Named as on the proposal, hidden until an organiser completes and
+  publishes it. A submitter who confirms several accepted talks in one call
+  (same account or same address) keeps one programme speaker with several
+  sessions, so the programme never lists them twice. The draft is organiser
+  content: it stays after the submitter deletes their account (the proposal
+  and its link to it go), like any speaker an organiser entered.
+  Co-speakers have no account link and may have no address, so organisers
+  add them by hand. Answers close when the event ends.
+- **Nobody decides on a proposal they are a speaker on.** The review rule
+  carries over; another organiser decides. An organiser running a call
+  alone can still add themselves to the programme by hand.
+- **The Unscheduled tray is for call organisers, and placing creates a
+  draft session.** Proposals belong to the call (`events.manage`); a
+  co-organiser with only the schedule grant sees the schedule without the
+  tray. The session takes the title, the public abstract (never notes for
+  reviewers or answers) and the format, and stays a draft until an organiser
+  publishes it, like the speaker.
+- **The migration is named `20270209060000_proposal_decisions`, not with
+  the reserved `20270203060000` prefix.** The reserved prefix sorts before
+  `20270205020000_speaker_call`, which creates the table this migration
+  alters, so a fresh database would fail; the migration order check also
+  requires new migrations to sort last.
 
 ## 2026-12-25: Notion sync: a database in a page the organiser names, OAuth or an internal token, archive on removal
 

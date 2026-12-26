@@ -44,7 +44,7 @@ export async function purgeExpiredOperationalData(now = new Date()) {
   const sentBefore = new Date(now.getTime() - outboxRetentionDays * DAY_MS);
   const webhookBefore = new Date(now.getTime() - 30 * DAY_MS);
   const walletBefore = new Date(now.getTime() - 30 * DAY_MS);
-  const [tokens, sessions, organisationInvites, collaboratorInvites, undoSnapshots, sentMessages, failedMessages, mobileRefreshTokens, mobileSessions, webhookDeliveries, walletPasses, unconfirmedFollows, mcpUsageDays] = await prisma.$transaction([
+  const [tokens, sessions, organisationInvites, collaboratorInvites, undoSnapshots, sentMessages, failedMessages, mobileRefreshTokens, mobileSessions, webhookDeliveries, walletPasses, unconfirmedFollows, apiIdempotencyKeys, mcpUsageDays] = await prisma.$transaction([
     prisma.verificationToken.deleteMany({ where: { expires: { lt: now } } }),
     prisma.session.deleteMany({ where: { expires: { lt: now } } }),
     prisma.organisationInvite.deleteMany({ where: { usedAt: null, expiresAt: { lt: now } } }),
@@ -85,6 +85,8 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     prisma.walletPass.deleteMany({ where: { endsAt: { lt: walletBefore } } }),
     // Follow requests nobody confirmed (docs/FOLLOWERS.md): gone once the link expires.
     prisma.organisationFollower.deleteMany({ where: { confirmedAt: null, confirmExpiresAt: { lt: now } } }),
+    // Machine API idempotency keys (docs/API.md#idempotency): 24 hours after the first request.
+    prisma.apiIdempotencyKey.deleteMany({ where: { expiresAt: { lt: now } } }),
     // Daily MCP call counts (docs/MCP.md): the settings page shows 30 days; kept 90.
     prisma.mcpUsageDay.deleteMany({ where: { day: { lt: mcpUsageCutoff(now) } } }),
   ]);
@@ -112,6 +114,7 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     walletPasses: walletPasses.count,
     bounceRecords,
     unconfirmedFollows: unconfirmedFollows.count,
+    apiIdempotencyKeys: apiIdempotencyKeys.count,
     mcpUsageDays: mcpUsageDays.count,
     orphanUploads,
   };

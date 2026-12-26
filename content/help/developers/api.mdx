@@ -1,4 +1,4 @@
-The machine API lets your own systems read your organisation's events, participant and registration lists, registration answers, check-ins, recurring series, published programme, teams and feedback totals, for example to fill a membership database, print badges from your own system, follow the door from a dashboard, show your programme on a lobby screen, or put attendance and ratings on a club website. It is read-only, and a credential only ever sees the organisation it was created in.
+The machine API lets your own systems read your organisation's events, participant and registration lists, registration answers, check-ins, recurring series, published programme, teams and feedback totals, for example to fill a membership database, print badges from your own system, follow the door from a dashboard, show your programme on a lobby screen, or put attendance and ratings on a club website. With the [change scopes](#what-you-can-change) it can also register people, approve, decline and cancel registrations, check people in, and create and publish events, for example from a membership system or your own front desk. A credential only ever sees the organisation it was created in.
 
 <Callout kind="permission">
 
@@ -25,13 +25,36 @@ Organisation owners only. Admins, members and co-organisers can't see **API acce
 
 The last four scopes send people's personal details to the other system, and so does `participants:read` with names. Tick them only for an application that really needs them, and tell the people who register how you use their details, for example in your event description or privacy notice.
 
-The API never returns user ids, invitations, written feedback, who gave feedback, who scanned a ticket, draft or hidden sessions and speakers, or ticket, check-in or certificate links, and it can't change anything. Email addresses and answers are returned only to a client with the scope for them.
+The API never returns user ids, invitations, written feedback, who gave feedback, who scanned a ticket, draft or hidden sessions and speakers, or ticket, check-in or certificate links. Email addresses and answers are returned only to a client with the scope for them.
 
 <Callout kind="note">
 
 An event that belongs to an [event group](/help/events/event-groups) shows `eventGroup` with the group's id. People register for it through the group's pass, so don't offer registration for it in your own system.
 
 </Callout>
+
+## What you can change
+
+| Scope | What it allows |
+| --- | --- |
+| `registrations:write` | Register someone for one of your one-off events with their name, email and answers, as if you added them from **Guests**. |
+| `registrations:manage` | Approve, decline and promote registrations from the waitlist, and cancel a registration for the guest. |
+| `checkins:write` | Check a registration in, and undo a check-in. |
+| `events:write` | Create draft events and change drafts: title, description, dates, time zone, place, map link, online or not, capacity, privacy, tags and when registration closes. |
+| `events:publish` | Publish an event, which puts the event and its website live. |
+
+Changes follow the same rules as in Yuyu: a full event puts new people on the waitlist, an event that approves sign-ups leaves them pending, the same email can't register twice, and a cancelled place goes to the next person on the waitlist. Some things stay in Yuyu:
+
+- Events in an [event group](/help/events/event-groups) take registrations only through the group's passes, so the API can't register people for them or change their registrations. It can check them in.
+- The API creates and edits **drafts** only. Once an event is published, edit it in Yuyu. Cover images, team and children settings aren't changed through the API.
+- Publishing through the API never emails your followers; announce the event from the dashboard if you want to.
+- Teams, crew tickets and sponsor staff passes are managed in Yuyu.
+
+**Emails.** A change emails the guest only when the request asks for it (`notify`), exactly as the same change in Yuyu would, for example the confirmation with their ticket. Without it, nobody is emailed. Each API client may send at most 200 such emails in 24 hours; the **API access** page shows the limit. Past it, changes that ask for an email are refused until the 24 hours are over, and nothing changes.
+
+**Audit log.** Every change made through the API is recorded in your organisation's audit log under the API client's name, and [webhooks](/help/developers/webhooks) fire as for changes made in Yuyu. Check-ins appear as **Machine API** in the event's door figures.
+
+The API never sends a ticket, check-in or certificate link to the other system, and a change's answer contains ids and statuses, not names or email addresses.
 
 ## Create an API client
 
@@ -115,6 +138,30 @@ On the registrations list, add `include=contact`, `include=answers` or `include=
 
 Sessions come with the times your public programme shows, including any running-late delay. In feedback totals, an answer typed into a choice question that matches no option is counted as "Other"; written answers are only counted, never shown.
 
+### Making changes
+
+Changes are `POST` (or `PATCH` to edit a draft) with a JSON body and an `Idempotency-Key` header: a new random value, such as a UUID, for each change.
+
+```bash
+curl -X POST "https://events.example.org/api/v1/events/EVENT_ID/registrations" \
+  -H "Authorization: Bearer YOUR_CLIENT_SECRET" \
+  -H "Idempotency-Key: 3f1c2a9e-8d4b-4d1e-9c7a-5b6f0e2d1a44" \
+  -H "Content-Type: application/json" \
+  -d '{"email": "alex@example.test", "name": "Alex Example", "answers": {"tshirt_size": "L"}}'
+```
+
+If a request times out or you aren't sure it arrived, send it again with the **same key and the same body**: Yuyu answers with the first answer instead of making the change twice. Use a new key for every new change; the same key with a different request is refused. Yuyu remembers keys for 24 hours.
+
+| Endpoint | Scope needed |
+| --- | --- |
+| `POST /api/v1/events/{eventId}/registrations` registers someone; add `"notify": true` to email them | `registrations:write` |
+| `POST /api/v1/events/{eventId}/registrations/{registrationId}/approve`, `/reject` or `/promote` | `registrations:manage` |
+| `POST /api/v1/events/{eventId}/registrations/{registrationId}/cancel`; add `"withChildren": true` for a parent with children | `registrations:manage` |
+| `POST /api/v1/events/{eventId}/registrations/{registrationId}/check-in` or `/undo-check-in`; add `"day": "2030-03-01"` on an event with a check-in each day | `checkins:write` |
+| `POST /api/v1/events` creates a draft event | `events:write` |
+| `PATCH /api/v1/events/{eventId}` changes a draft event | `events:write` |
+| `POST /api/v1/events/{eventId}/publish` publishes an event | `events:publish` |
+
 The full contract, with every field, is the OpenAPI file `docs/api-v1.openapi.yaml` in the Yuyu source.
 
 ### Paging through results
@@ -137,7 +184,9 @@ Errors look like `{ "error": { "code": "...", "message": "..." } }`.
 | 401 | `INVALID_CREDENTIAL` | The credential is wrong, expired or revoked, or its client is disabled. |
 | 403 | `INSUFFICIENT_SCOPE` | The client doesn't have the scope this request needs. |
 | 404 | `RESOURCE_NOT_FOUND` | No such event or series in your organisation. Another organisation's looks exactly like a missing one. |
-| 429 | `RATE_LIMITED` | Each client may make up to 600 requests a minute. Wait for the `Retry-After` seconds. |
+| 429 | `RATE_LIMITED` | Each client may read up to 600 times and change up to 60 times a minute. Wait for the `Retry-After` seconds. |
+
+Changes can also answer `409 CONFLICT` with the reason in `message` (for example approving someone who isn't pending), `409 ALREADY_REGISTERED`, `409 PASS_REQUIRED` (an event in an event group), `409 NEEDS_FORCE` (checking in someone who isn't confirmed: send `"force": true`), `409 HAS_CHILDREN`, `409 TEAM_MEMBER`, `409 DRAFT_ONLY` (the event is no longer a draft), `422 IDEMPOTENCY_KEY_REUSED`, `409 IDEMPOTENCY_KEY_IN_USE` (the first request with that key is still running) and `429 CONFIRMATION_EMAIL_LIMIT` (the email limit is reached). An invalid body lists what is wrong with each field in `fieldErrors`.
 
 ## Rotate, revoke and disable
 
@@ -149,6 +198,7 @@ Each client shows its scopes and credentials, with when each credential was crea
 
 ## Good to know
 
-- Keep credentials out of URLs, code repositories, chat and logs. Anyone holding one can read whatever its scopes allow.
-- Creating clients, changing scopes, creating or revoking credentials and disabling clients are recorded in the audit log. Ordinary reads aren't, but **Last used** updates.
+- Keep credentials out of URLs, code repositories, chat and logs. Anyone holding one can read and change whatever its scopes allow.
+- Creating clients, changing scopes, creating or revoking credentials and disabling clients are recorded in the audit log, and so is every change a client makes. Ordinary reads aren't, but **Last used** updates.
+- Give change scopes only to a system you trust to act for your organisation, and keep them on a client of their own, so you can disable it without stopping your reads.
 - To be told about changes as they happen, rather than asking for them, use [webhooks](/help/developers/webhooks).

@@ -69,10 +69,14 @@ function EndpointReference({ endpoint }: { endpoint: Endpoint }) {
   );
 }
 
-export function ApiDeveloperReference({ apiBaseUrl }: { apiBaseUrl: string }) {
+export function ApiDeveloperReference({ apiBaseUrl, limits }: { apiBaseUrl: string; limits: { readsPerMinute: number; writesPerMinute: number; confirmationEmailsPerDay: number } }) {
   const token = "<credential-shown-once>";
   const eventId = "<event-id>";
   const seriesId = "<series-id>";
+  const registrationId = "<registration-id>";
+  const key = "<new-uuid-per-change>";
+  const write = (method: string, path: string, body?: string) =>
+    `curl --request ${method} --url "${apiBaseUrl}${path}" --header "Authorization: Bearer ${token}" --header "Idempotency-Key: ${key}"${body ? ` --header "Content-Type: application/json" --data '${body}'` : ""}`;
   const endpoints: Endpoint[] = [
     {
       title: "List events",
@@ -334,6 +338,51 @@ export function ApiDeveloperReference({ apiBaseUrl }: { apiBaseUrl: string }) {
   "pagination": { "nextCursor": "opaque-cursor", "hasMore": false }
 }`,
     },
+    {
+      title: "Register someone",
+      scope: "registrations:write",
+      description: "Registers a person for a one-off event as an organiser would add them: capacity, waitlist, approval and duplicate rules all apply, and an event in an event group refuses with PASS_REQUIRED. Answers go by question key. The guest is emailed only with notify: true. Send a new Idempotency-Key with every change.",
+      request: write("POST", `/events/${eventId}/registrations`, `{"email":"alex@example.test","name":"Alex Example","answers":{"tshirt_size":"L"},"notify":false}`),
+      response: `{
+  "data": { "id": "registration-id", "status": "CONFIRMED", "notified": false }
+}`,
+    },
+    {
+      title: "Approve, decline, promote or cancel",
+      scope: "registrations:manage",
+      description: "POST /approve, /reject, /promote or /cancel on a registration. Approve, reject and promote take notify (off by default) and onlyThisPerson; cancel takes withChildren for a parent with children. Cancelling frees the place for the waitlist.",
+      request: write("POST", `/events/${eventId}/registrations/${registrationId}/approve`, `{"notify":true}`),
+      response: `{
+  "data": { "id": "registration-id", "status": "CONFIRMED", "notified": true }
+}`,
+    },
+    {
+      title: "Check in and undo",
+      scope: "checkins:write",
+      description: "POST /check-in or /undo-check-in on a registration. For an event with check-in for each day, send day (YYYY-MM-DD); it defaults to today. force checks in a registration that is not confirmed. The ticket link is never returned.",
+      request: write("POST", `/events/${eventId}/registrations/${registrationId}/check-in`, `{}`),
+      response: `{
+  "data": { "registrationId": "registration-id", "alreadyCheckedIn": false, "checkedInAt": "2030-01-01T10:15:00.000Z", "day": null }
+}`,
+    },
+    {
+      title: "Create and edit a draft event",
+      scope: "events:write",
+      description: "POST /events creates a draft; PATCH /events/{eventId} changes any of the same fields of a draft. The description is plain text. Times are ISO instants, or wall-clock times read in the event’s time zone. Published events can’t be edited through the API (DRAFT_ONLY).",
+      request: write("POST", "/events", `{"title":"Repair café","description":"Bring something broken.","startDateTime":"2030-05-04T10:00","endDateTime":"2030-05-04T13:00","timezone":"Europe/Berlin","location":"Community hall","capacity":40}`),
+      response: `{
+  "data": { "id": "event-id", "title": "Repair café", "status": "DRAFT", "...": "every Event field" }
+}`,
+    },
+    {
+      title: "Publish an event",
+      scope: "events:publish",
+      description: "Puts the event and its website live in one step. Followers are never emailed from the API; an organiser announces the event from the dashboard.",
+      request: write("POST", `/events/${eventId}/publish`),
+      response: `{
+  "data": { "id": "event-id", "status": "PUBLISHED", "...": "every Event field" }
+}`,
+    },
   ];
   const scopes: ScopeReference[] = [
     {
@@ -402,6 +451,36 @@ export function ApiDeveloperReference({ apiBaseUrl }: { apiBaseUrl: string }) {
       includes: "Each check-in, undo and removed registration, with its registration ID, the day for per-day check-in, the source and times.",
       excludes: "Who scanned, names, contact details, ticket links, and all write operations.",
     },
+    {
+      scope: "registrations:write",
+      capability: "Register people for this organisation’s one-off events.",
+      includes: "A new registration with a name, email and answers, under the same capacity, waitlist, approval and duplicate rules as an organiser’s own add, and optionally the guest’s email (notify).",
+      excludes: "Reading registrations, events in an event group, and ticket links.",
+    },
+    {
+      scope: "registrations:manage",
+      capability: "Change the status of existing registrations.",
+      includes: "Approve, decline, promote from the waitlist and cancel on the guest’s behalf, optionally emailing the guest (notify).",
+      excludes: "Crew tickets, team members (manage the team in Yuyu), registrations of events in an event group, and ticket links.",
+    },
+    {
+      scope: "checkins:write",
+      capability: "Check registrations in and undo check-ins.",
+      includes: "Check in by registration ID, with a day for per-day check-in and an optional override, and undo it. Recorded in the door log and audit log under the client’s name.",
+      excludes: "Ticket links and scanned codes; reading check-ins (checkins:read).",
+    },
+    {
+      scope: "events:write",
+      capability: "Create draft events and edit drafts.",
+      includes: "Title, description, dates, time zone, location, map link, online flag, capacity, privacy, tags and a registration cutoff.",
+      excludes: "Published, hidden or cancelled events, cover images, team and children settings, and publishing.",
+    },
+    {
+      scope: "events:publish",
+      capability: "Publish events.",
+      includes: "Putting an event and its website live together.",
+      excludes: "Emailing followers, hiding or cancelling events.",
+    },
   ];
 
   return (
@@ -458,6 +537,12 @@ export function ApiDeveloperReference({ apiBaseUrl }: { apiBaseUrl: string }) {
               <EndpointReference endpoint={endpoint} />
             </AccordionItem>
           ))}
+          <AccordionItem value="changes" title="Changes: idempotency keys and limits">
+            <div className="flex flex-col gap-3">
+              <p className="text-body-ui text-ink-secondary">Every change (POST or PATCH) needs an `Idempotency-Key` header: a new random value, such as a UUID, for each change. If a request times out, send it again with the same key and the same body: Yuyu answers with the first response (marked `Idempotent-Replayed: true`) instead of changing anything twice. Keys are kept for 24 hours; the same key with a different request is refused.</p>
+              <p className="text-body-ui text-ink-secondary">Each client may make {limits.writesPerMinute} changes a minute. A change emails the guest only with `notify: true`, and at most {limits.confirmationEmailsPerDay} such emails in 24 hours per client; past that, changes that ask to email are refused with `CONFIRMATION_EMAIL_LIMIT`. Every change is recorded in your organisation’s audit log under the client’s name, and webhooks fire as for changes made in Yuyu.</p>
+            </div>
+          </AccordionItem>
           <AccordionItem value="pagination" title="Pagination and errors" className="border-b-0">
             <div className="flex flex-col gap-3">
               <p className="text-body-ui text-ink-secondary">Collection endpoints default to 50 items and accept `limit` from 1 through 100. When `pagination.nextCursor` is non-null, pass it back as the `cursor` query parameter of the same list. Do not inspect or construct cursors.</p>
@@ -467,7 +552,8 @@ export function ApiDeveloperReference({ apiBaseUrl }: { apiBaseUrl: string }) {
     "message": "The API client does not have the required scope."
   }
 }`} />
-              <p className="text-body-ui text-ink-secondary">Error codes: `INVALID_REQUEST`, `INVALID_CREDENTIAL`, `INSUFFICIENT_SCOPE`, `RESOURCE_NOT_FOUND`, `RATE_LIMITED`, and `INTERNAL_ERROR`. A rate-limited response includes `Retry-After`. Reads count against a limit of 600 requests a minute per client. The check-in feed is the exception to null cursors: its nextCursor is always set.</p>
+              <p className="text-body-ui text-ink-secondary">Error codes: `INVALID_REQUEST`, `INVALID_CREDENTIAL`, `INSUFFICIENT_SCOPE`, `RESOURCE_NOT_FOUND`, `RATE_LIMITED`, and `INTERNAL_ERROR`. A rate-limited response includes `Retry-After`. Reads count against a limit of {limits.readsPerMinute} requests a minute per client. The check-in feed is the exception to null cursors: its nextCursor is always set.</p>
+              <p className="text-body-ui text-ink-secondary">Changes add `CONFLICT` (with the reason in `message`), `ALREADY_REGISTERED`, `PASS_REQUIRED`, `NEEDS_FORCE`, `HAS_CHILDREN`, `TEAM_MEMBER`, `DRAFT_ONLY`, `CONFIRMATION_EMAIL_LIMIT`, `IDEMPOTENCY_KEY_REUSED`, `IDEMPOTENCY_KEY_IN_USE` and `BUSY` (503: a race saved nothing; retry with the same key after `Retry-After`); an invalid body lists `fieldErrors` by field.</p>
             </div>
           </AccordionItem>
         </Accordion>

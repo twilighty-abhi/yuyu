@@ -51,7 +51,7 @@ export function sustainedRate(minutes: ReadonlyArray<MinuteCount>, size = SUSTAI
  * their latest check-in), these count every check-in action, and the Yuyu
  * app is split out from the desk.
  */
-export type DoorSource = "desk" | "mobile" | "station" | "offline";
+export type DoorSource = "desk" | "mobile" | "station" | "offline" | "api";
 export type DoorSourceCounts = Record<DoorSource, number>;
 
 export const DOOR_SOURCE_LABELS: Record<DoorSource, { label: string; hint: string }> = {
@@ -59,12 +59,14 @@ export const DOOR_SOURCE_LABELS: Record<DoorSource, { label: string; hint: strin
   mobile: { label: "Yuyu app", hint: "Scanned or looked up in the mobile app" },
   station: { label: "Door station", hint: "Volunteers with the station link and PIN" },
   offline: { label: "Offline, synced later", hint: "Checked in without a connection" },
+  api: { label: "Machine API", hint: "Recorded by a connected system with an API client" },
 };
 
 export function foldDoorSources(rows: ReadonlyArray<{ source: string | null; count: number }>): DoorSourceCounts {
-  const result: DoorSourceCounts = { desk: 0, mobile: 0, station: 0, offline: 0 };
+  const result: DoorSourceCounts = { desk: 0, mobile: 0, station: 0, offline: 0, api: 0 };
   for (const row of rows) {
     if (row.source === "venue-station") result.station += row.count;
+    else if (row.source === "api") result.api += row.count;
     else if (row.source === "offline-sync") result.offline += row.count;
     else if (row.source === "mobile-scan" || row.source === "mobile-manual") result.mobile += row.count;
     else result.desk += row.count;
@@ -85,8 +87,8 @@ export function summariseMinutes(minutes: ReadonlyArray<MinuteCount>) {
 
 export type MinuteSummary = ReturnType<typeof summariseMinutes>;
 
-/** Who checked people in, for owners and admins. Station check-ins have no account. */
-export type OperatorRow = { kind: "person" | "station" | "removed"; label: string; checkIns: number; undos: number };
+/** Who checked people in, for owners and admins. Station and machine API check-ins have no account. */
+export type OperatorRow = { kind: "person" | "station" | "api" | "removed"; label: string; checkIns: number; undos: number };
 
 /** At most this many operators are listed; the rest are summed into one line. */
 export const MAX_OPERATORS = 12;
@@ -98,17 +100,18 @@ export const MAX_OPERATORS = 12;
  * people the rest are summed as "N others".
  */
 export function operatorRows(
-  rows: ReadonlyArray<{ actorUserId: string | null; station: boolean; name: string | null; checkIns: number; undos: number }>,
+  rows: ReadonlyArray<{ actorUserId: string | null; station: boolean; api?: boolean; name: string | null; checkIns: number; undos: number }>,
 ): { rows: OperatorRow[]; others: { people: number; checkIns: number; undos: number } | null } {
   const people: OperatorRow[] = [];
   const station: OperatorRow = { kind: "station", label: "Door station", checkIns: 0, undos: 0 };
+  const api: OperatorRow = { kind: "api", label: "Machine API", checkIns: 0, undos: 0 };
   const removed: OperatorRow = { kind: "removed", label: "Removed account", checkIns: 0, undos: 0 };
   for (const row of rows) {
     if (row.actorUserId) {
       people.push({ kind: "person", label: row.name?.trim() || "Unnamed account", checkIns: row.checkIns, undos: row.undos });
       continue;
     }
-    const target = row.station ? station : removed;
+    const target = row.station ? station : row.api ? api : removed;
     target.checkIns += row.checkIns;
     target.undos += row.undos;
   }
@@ -118,7 +121,7 @@ export function operatorRows(
   const others = rest.length
     ? { people: rest.length, checkIns: rest.reduce((sum, row) => sum + row.checkIns, 0), undos: rest.reduce((sum, row) => sum + row.undos, 0) }
     : null;
-  const extra = [station, removed].filter((row) => row.checkIns + row.undos > 0);
+  const extra = [station, api, removed].filter((row) => row.checkIns + row.undos > 0);
   return { rows: [...shown, ...extra], others };
 }
 

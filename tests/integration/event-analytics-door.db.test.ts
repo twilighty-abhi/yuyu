@@ -125,7 +125,7 @@ describe("loadDoorOps", () => {
     expect(forAdmin!.peak).toEqual({ minute: at(10), count: 3 });
     // Minutes 10..14: 3 + 2 + 1 + 0 + 1.
     expect(forAdmin!.sustained).toEqual({ start: at(10), count: 7, perMinute: 1.4 });
-    expect(forAdmin!.sources).toEqual({ desk: 3, mobile: 2, station: 2, offline: 1 });
+    expect(forAdmin!.sources).toEqual({ desk: 3, mobile: 2, station: 2, offline: 1, api: 0 });
     expect(forAdmin!.staff).toBe(3);
     expect(forAdmin!.station).toBe(true);
     expect(forAdmin!.days).toBeNull();

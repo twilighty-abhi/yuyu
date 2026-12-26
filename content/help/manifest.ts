@@ -125,6 +125,7 @@ export const helpSections = [
       { slug: "event-page/speakers-and-sponsors", title: "Speakers and sponsors", summary: "Speaker profiles and pages, and sponsors with their tiers." },
       { slug: "event-page/call-for-speakers", title: "Call for speakers", summary: "Collect talk proposals on a public page, with formats, your own questions and a receipt for each speaker." },
       { slug: "event-page/reviewing-proposals", title: "Reviewing proposals", summary: "Invite reviewers to score call-for-speakers proposals, filter and compare the scores, and download them as a CSV." },
+      { slug: "event-page/proposal-decisions", title: "Decisions and confirmations", summary: "Accept, waitlist or decline call-for-speakers proposals, email everyone at once, and put confirmed talks in your schedule." },
       { slug: "event-page/share-kits", title: "Share kits for speakers and sponsors", summary: "Ready-made images, posts and tracked links your speakers, sponsors and guests can share." },
       { slug: "event-page/sponsor-portal", title: "The sponsor portal", summary: "Give sponsors a private page to update their profile, send what you need from them, name their booth staff, collect leads and see their report." },
     ],
@@ -208,7 +209,7 @@ export const helpSections = [
     description: "For organisation owners and admins: the machine API, AI assistants, outgoing webhooks and Google Sheets or Notion sync.",
     access: "org-admin",
     articles: [
-      { slug: "developers/api", title: "The machine API", summary: "Read events, participant rosters, registrations, answers, check-ins, series, the published programme, teams and feedback totals from your own systems." },
+      { slug: "developers/api", title: "The machine API", summary: "Read events, registrations, answers, check-ins, series, the programme, teams and feedback totals from your own systems, and register people, check them in and publish events." },
       { slug: "developers/webhooks", title: "Webhooks", summary: "Get notified in other tools when guests register, check in and more." },
       { slug: "developers/integrations", title: "Google Sheets and Notion sync", summary: "Keep a spreadsheet or Notion database of an event's registrations up to date, and connect Notion with sign-in or a token." },
       { slug: "developers/ai-assistants", title: "AI assistants (MCP)", summary: "Let Claude, ChatGPT or an AI coding tool read your events, registrations and check-ins through the Model Context Protocol." },

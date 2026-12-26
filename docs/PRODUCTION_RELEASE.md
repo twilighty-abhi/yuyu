@@ -1563,6 +1563,49 @@ if they really are invalid. A cleared image simply disappears from its page.
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'proposal';
   ```
 
+### `20270209060000_proposal_decisions`
+
+- **What it adds.** [Call for speakers](SPEAKER_CALL.md#decisions), part 3:
+  a new enum type `ProposalDecision` (`ACCEPTED`, `WAITLISTED`, `REJECTED`)
+  and four nullable columns on `SpeakerProposal`: `decision`,
+  `decisionSentAt`, `respondedAt` and `responseTokenHash` (unique index
+  `SpeakerProposal_responseTokenHash_key`, CHECK
+  `SpeakerProposal_response_token_hash_shape`), plus CHECK
+  `SpeakerProposal_decision_pending_only` (a decision only while the status
+  is `SUBMITTED` or `WAITLISTED`). It also swaps the unique index
+  `SpeakerProposal_eventSpeakerId_key` for the plain index
+  `SpeakerProposal_eventSpeakerId_idx`: one submitter's confirmed proposals
+  in a call now share one programme speaker. No backfill; no existing row
+  changes. The release also adds the outbox kinds `proposal-accepted`,
+  `proposal-waitlisted` and `proposal-rejected` (essential, listed in
+  `OUTBOX_KINDS_ADDED_AFTER_1_1`). `npm run db:verify` checks the two CHECKs
+  and the index.
+- **Locks.** `ADD COLUMN` without a default is a catalogue change (a brief
+  ACCESS EXCLUSIVE lock on `SpeakerProposal` only). Both CHECKs are added
+  `NOT VALID` and then validated (SHARE UPDATE EXCLUSIVE: reads and writes
+  go on). The unique index is built in the migration transaction (SHARE
+  lock on `SpeakerProposal`, so proposal writes wait while it builds; the
+  table holds hundreds of rows per call, so milliseconds); the plain
+  `eventSpeakerId` index is built the same way before the unique one is
+  dropped. No registration, check-in or event table is touched.
+- **Ordering.** Named to sort after every migration on the integration
+  branch and the open pull requests when it was written
+  (`scripts/check-migration-order.mjs`); it depends only on
+  `20270205020000_speaker_call`.
+- **Rollback.** No existing enum gains a value: the `SpeakerProposalStatus`
+  values this release starts writing (`ACCEPTED`, `WAITLISTED`, `REJECTED`,
+  `CONFIRMED`, `DECLINED`) already exist since `20270205020000_speaker_call`,
+  and the previous release's Prisma client never selects the new columns.
+  An image-only rollback therefore keeps working: proposals show their
+  status, an unsent decision waits unseen, the acceptance link
+  (`responseTokenHash`) is not recognised (the speaker's original manage
+  link still works, and signed-in speakers find the proposal on the call
+  page, though the older release has no Confirm button), and a queued
+  decision email fails once in the older worker and is requeued after the
+  roll-forward (within seven days). The columns, enum and constraints can
+  stay. Don't recreate the unique `eventSpeakerId` index once two proposals
+  share a speaker; the older release never relies on it.
+
 ### `20270204100000_custom_roles`
 
 - **What it adds.** [Custom roles](PERMISSIONS.md#custom-roles): the tables
@@ -1764,9 +1807,32 @@ if they really are invalid. A cleared image simply disappears from its page.
   -- Only if a row came back, with the agreed slug:
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'sponsor';
   ```
+### `20270209070000_api_idempotency_keys`
+
+- **What it adds.** [Machine API writes](API.md#idempotency): the
+  `ApiIdempotencyKey` table (SHA-256 digests of a client's key and request,
+  the stored response, created and expiry times) with the CHECKs
+  `ApiIdempotencyKey_digest_length`, `ApiIdempotencyKey_response_shape` and
+  `ApiIdempotencyKey_expiry_after_creation`, the unique index
+  `ApiIdempotencyKey_apiClientId_keyHash_key`, the index
+  `ApiIdempotencyKey_expiresAt_idx` and the foreign key
+  `ApiIdempotencyKey_apiClientId_fkey` to `ApiClient` (`ON DELETE CASCADE`).
+  No enum values, no backfill, no new outbox kind, no existing row changes.
+- **Locks.** Only the new, empty table is created and indexed; the foreign
+  key takes a brief SHARE ROW EXCLUSIVE lock on `ApiClient` (client edits
+  wait an instant; API reads only select it). Safe at any time.
+- **Rollback.** The previous release has no write routes and never reads the
+  table, so an image-only rollback keeps working; clients then get `404` or
+  `405` for writes. Rows expire within 24 hours, and the previous release's
+  retention pass does not remove them: drop the table once it is no longer
+  needed (`DROP TABLE "ApiIdempotencyKey";`). API check-ins already in the
+  door log keep source `'api'`, which the previous release reads (it is a
+  CHECK value, not an enum value). Clients that hold the new write scopes
+  keep them as stored strings, which the previous release ignores.
+
 ### `20270208040000_api_client_actor`
 
-- **What it adds.** Groundwork for machine API writes ([API](API.md#writes-the-core-actor-no-routes-yet)):
+- **What it adds.** Groundwork for machine API writes ([API](API.md#writes)):
   nullable `CheckInEvent.actorApiClientId` (no default) with the index
   `CheckInEvent_actorApiClientId_idx` and the foreign key
   `CheckInEvent_actorApiClientId_fkey` to `ApiClient` (`ON DELETE SET

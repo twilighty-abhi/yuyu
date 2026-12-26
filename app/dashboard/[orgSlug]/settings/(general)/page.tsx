@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ExternalLink, KeyRound, Mail, Plug, ShieldCheck, Webhook } from "lucide-react";
+import { Bot, ExternalLink, KeyRound, Mail, Plug, ShieldCheck, Webhook } from "lucide-react";
 import { prisma } from "@/lib/db";
 import { canDeleteOrg, canManageIntegrations, canManageRetention, hasOrgPermission, requireOrgPermission } from "@/lib/permissions";
 import { ORG_SETTINGS_PERMISSIONS } from "@/lib/permissionCatalogue";
@@ -17,6 +17,7 @@ import { HelpLink } from "@/components/help/HelpLink";
 import { loadInstanceRetention } from "@/lib/retention/settings";
 import { OrganisationWalletSettings } from "@/components/org/OrganisationWalletSettings";
 import { getWalletAvailability } from "@/lib/wallet/settings";
+import { loadMcpSettings } from "@/lib/mcp/settings";
 
 import type { Metadata } from "next";
 
@@ -46,6 +47,7 @@ export default async function OrgSettingsPage({ params }: Props) {
 
   const canEditProfile = hasOrgPermission(membership, "org.settings");
   const canManageApi = hasOrgPermission(membership, "api.manage");
+  const canManageMcp = hasOrgPermission(membership, "mcp.manage");
   const canManageWebhooks = hasOrgPermission(membership, "webhooks.manage");
   const canDesignEmails = hasOrgPermission(membership, "emailTemplates.manage");
   const canManageRoles = hasOrgPermission(membership, "members.roles");
@@ -70,6 +72,8 @@ export default async function OrgSettingsPage({ params }: Props) {
       ])
     : [0, 0];
   const webhooks = canManageWebhooks ? await countWebhookEndpoints(organisation.id) : { total: 0, enabled: 0 };
+  // AI assistants (docs/MCP.md): owner only, off unless the owner turned it on.
+  const mcp = canManageMcp ? await loadMcpSettings(organisation.id) : null;
   const integrations = canIntegrate ? await countIntegrations(organisation.id) : { connections: 0, syncs: 0 };
   const designedEmails = canDesignEmails ? await prisma.organisationEmailTemplate.count({ where: { organisationId: organisation.id } }) : 0;
   const [activeRoles, presets] = canManageRoles || canManagePresets
@@ -170,6 +174,26 @@ export default async function OrgSettingsPage({ params }: Props) {
                 <Link href={`/dashboard/${org.slug}/settings/api`}>
                   <KeyRound aria-hidden className="size-4" />
                   Manage API access
+                </Link>
+              </Button>
+            </div>
+          </section>
+        ) : null}
+
+        {canManageMcp && mcp ? (
+          <section id="ai-assistants" aria-labelledby="ai-assistants-title" className={cn(sectionCard, "flex flex-col gap-4 md:flex-row md:items-center")}>
+            <div className="min-w-0 flex-1">
+              <h2 id="ai-assistants-title" className="text-h4 text-ink">AI assistants (MCP)</h2>
+              <p className="mt-0.5 text-body-ui text-ink-muted">Let AI assistants read your events and registrations through the Model Context Protocol.</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <Chip tone={mcp.enabled ? "success" : "neutral"}>
+                {mcp.enabled ? `On, ${mcp.toolGroups.length} ${mcp.toolGroups.length === 1 ? "tool group" : "tool groups"}` : "Off"}
+              </Chip>
+              <Button asChild variant="secondary">
+                <Link href={`/dashboard/${org.slug}/settings/mcp`}>
+                  <Bot aria-hidden className="size-4" />
+                  Manage AI assistants
                 </Link>
               </Button>
             </div>

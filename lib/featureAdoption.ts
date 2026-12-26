@@ -256,6 +256,12 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "customRoles", label: "Custom roles", group: "Organisation", organisations: customRoleOrgs, recent: customRoleRecent },
     { key: "coOrganiserPresets", label: "Co-organiser presets", group: "Organisation", organisations: presetOrgs, recent: presetRecent },
   );
+  // AI assistants (docs/MCP.md): organisations with MCP turned on, and MCP calls in the period. Daily counts only.
+  const [mcpOrgs, mcpRecentCalls] = await Promise.all([
+    prisma.organisationMcpSettings.count({ where: { enabled: true } }),
+    prisma.mcpUsageDay.aggregate({ where: { day: { gte: recentSince } }, _sum: { calls: true } }).then((row) => row._sum.calls ?? 0),
+  ]);
+  organisationRows.push({ key: "mcp", label: "AI assistants (MCP)", group: "Organisation", organisations: mcpOrgs, recent: mcpRecentCalls, recentLabel: "calls" });
 
   const [pendingDeletions, deletedRecently, emailChangesRecently, guestLinksSent, guestRemovals] = await Promise.all([
     prisma.user.count({ where: { deleteScheduledAt: { not: null } } }),

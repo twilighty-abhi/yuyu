@@ -4,6 +4,66 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: MCP server part A: an API client surface, owner-switched, read tools only, one request per call
+
+Roadmap item 8.2, first pull request (`feat/mcp-server`; [MCP](MCP.md)). It
+relies on two owner decisions: the machine API and MCP never return ticket,
+check-in, certificate or other bearer links (confirmed by the owner,
+2026-12-25), and MCP is off by default per organisation and owner-controlled
+(recommended option accepted by the owner, 2026-12-25). Choices made where the
+plan left room:
+
+- **MCP is a machine API client surface.** Part A authenticates with an
+  existing API credential plus `mcp:use`; each tool needs the same scope as
+  the REST read it wraps, and returns the same DTO from the same
+  `lib/api/v1` function. A second set of rules for assistants would drift;
+  reusing the API's keeps one place to audit what leaves Yuyu, and the
+  personal data registry's disclosures cover MCP without a new channel.
+  `mcp:use` grants nothing on `/api/v1`, and no REST scope grants MCP.
+- **Three tool groups, owner-chosen, off by default.** `events` (no
+  registrant data), `registrations` and `check_ins` (personal data). Tools are
+  listed only when both the group and the scope allow them, so an assistant
+  never sees a tool it cannot call. Settings are read on every request, so
+  switching off is immediate. The permission is a new owner-only catalogue
+  entry, `mcp.manage`, like `api.manage`: it lets software read guests' data.
+- **A fresh sign-in to widen access, never to narrow it.** Turning MCP on or
+  adding a group while it is on needs a sign-in within 10 minutes; switching
+  off or removing a group never does, so an owner can always stop assistants
+  at once. Saves lock the organisation row so the rule is judged against the
+  settings actually replaced.
+- **Stateless JSON responses, one message per request.** No sessions, no
+  server-sent stream: `GET` and `DELETE` answer 405. JSON-RPC batches are
+  refused (they left the protocol in 2025-06-18), so each request is one
+  counted call and the rate limit cannot be multiplied by batching. Requests
+  count against the client's existing `apiRead` bucket, shared with `/api/v1`.
+- **The reserved migration prefix was not used.** The orchestrator reserved
+  `20270206020000`, but `feat/roadmap-2027` already held migrations up to
+  `20270208180000` when this merged, and `scripts/check-migration-order.mjs`
+  (run in CI against the base branch) refuses a new migration that sorts
+  before the newest one. The migration is `20270208190000_mcp_server` instead.
+- **Two tools beyond the plan's list.** `list_series` (to find a series id for
+  `list_series_dates`) and `list_registration_fields` (to read answers by
+  question key) wrap existing API reads under existing scopes; without them
+  the planned tools are hard to use. `get_programme` returns the first page
+  of sessions and speakers, or one `part` page by page, so both cursors stay
+  the API's.
+- **`get_registration_counts` needs `registrations:read`**, not
+  `events:read`: counts by status and checked in are about registrants, even
+  when aggregated. Capacity is reported as the organiser's number, never as
+  "places left", which depends on teams, crew and passes and stays the
+  dashboard's. It has no REST route yet.
+- **Origin check.** A browser `Origin` other than the instance's own is
+  refused, as the Streamable HTTP transport requires against DNS rebinding.
+  Assistants and their desktop or command-line hosts send none.
+- **Errors never carry exception text.** The SDK copies a thrown error's
+  message into the tool result, so every tool catches and answers the API's
+  code with a fixed message.
+- **Usage as daily counts per tool**, kept 90 days, so the settings page can
+  show recent use without recording what assistants asked or read.
+
+Revisit when part C adds OAuth: grants will act as a member, so the tool list
+will also intersect the member's current permissions.
+
 ## 2026-12-25: Google Sheets sync: drive.file only, an instance switch, a spreadsheet per sync, rows found by a hidden key
 
 Roadmap item 7.2, second PR ([Integrations](INTEGRATIONS.md#google-sheets)).
@@ -251,6 +311,7 @@ Choices made while building it, where the roadmap or the code left them open:
 To revisit: a provider that rewrites the envelope sender (some hosted SMTP
 services do) gets no VERP tag back, so its bounces are not matched; use its
 webhooks (part 3) instead.
+
 ## 2026-12-25: Notion sync: a database in a page the organiser names, OAuth or an internal token, archive on removal
 
 Roadmap item 7.2, Notion PR ([Integrations](INTEGRATIONS.md#notion)). The

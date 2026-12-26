@@ -27,6 +27,8 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/help/**": ["./content/help/**/*.mdx"],
     "/api/help/**": ["./content/help/**/*.mdx"],
+    // The MCP server serves the agent email template guide as a resource (lib/mcp/resources.ts).
+    "/api/mcp": ["./docs/agents/email-templates.md"],
   },
   poweredByHeader: false,
   allowedDevOrigins,

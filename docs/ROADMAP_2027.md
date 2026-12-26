@@ -603,6 +603,12 @@ templates they draft pass `checkEmailTemplate` and render well in mail clients.
 
 ### 8.2 MCP server for organisations · L
 
+**Built (part A, `feat/mcp-server`):** the endpoint, the owner settings with
+tool groups, authentication part A (`mcp:use`), the read tools (plus
+`list_series` and `list_registration_fields`), both resources, rate limits and
+the security rules below ([MCP](MCP.md)). Parts B (write tools) and C (OAuth)
+are still planned.
+
 **Goal.** An organisation can connect AI assistants (Claude, ChatGPT, IDE
 agents) to Yuyu through the Model Context Protocol, scoped to that one
 organisation and to explicit capabilities, using the same core as the machine

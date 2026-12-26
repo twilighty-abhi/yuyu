@@ -164,6 +164,12 @@ const nextConfig: NextConfig = {
         source: "/follow/confirm/:token",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      // Guests' data request links (docs/ACCOUNT_DELETION.md#guests-without-an-account)
+      // carry their token in the path.
+      {
+        source: "/my-data/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // "Now and next" display links (docs/FEATURES.md) carry their token in
       // the path, on the screen and on the JSON it polls.
       {

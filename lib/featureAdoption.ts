@@ -117,6 +117,12 @@ export type AdoptionData = {
    * RECENT_DAYS days (audit counts only).
    */
   accountLifecycle: { pendingDeletions: number; deletedRecently: number; emailChangesRecently: number };
+  /**
+   * Guests' data requests (/my-data, docs/ACCOUNT_DELETION.md#guests-without-an-account):
+   * links emailed and organisations' records anonymised on a guest's request in
+   * the last RECENT_DAYS days (audit counts only; the audit rows hold no address).
+   */
+  guestDataRequests: { linksSent: number; removals: number };
   /** Personal calendar feed links (docs/FEATURES.md, "Calendar feeds"): turned on, and read by a calendar app in the last ACTIVE_DAYS days. */
   calendarFeeds: { links: number; used: number };
   /** Super admin → Settings → "Page visits": whether visits are counted on this instance now. */
@@ -251,10 +257,12 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "coOrganiserPresets", label: "Co-organiser presets", group: "Organisation", organisations: presetOrgs, recent: presetRecent },
   );
 
-  const [pendingDeletions, deletedRecently, emailChangesRecently] = await Promise.all([
+  const [pendingDeletions, deletedRecently, emailChangesRecently, guestLinksSent, guestRemovals] = await Promise.all([
     prisma.user.count({ where: { deleteScheduledAt: { not: null } } }),
     prisma.auditEvent.count({ where: { action: "ACCOUNT_DELETED", createdAt: { gte: recentSince } } }),
     prisma.auditEvent.count({ where: { action: "ACCOUNT_EMAIL_CHANGED", createdAt: { gte: recentSince } } }),
+    prisma.auditEvent.count({ where: { action: "GUEST_DATA_LINK_SENT", createdAt: { gte: recentSince } } }),
+    prisma.auditEvent.count({ where: { action: "GUEST_DATA_REMOVED", createdAt: { gte: recentSince } } }),
   ]);
 
   return {
@@ -264,6 +272,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     activeOrganisers: { week: weekActors.length, month: monthActors.length },
     appUsers: appUsers.length,
     accountLifecycle: { pendingDeletions, deletedRecently, emailChangesRecently },
+    guestDataRequests: { linksSent: guestLinksSent, removals: guestRemovals },
     calendarFeeds: { links: calendarFeedLinks, used: calendarFeedsUsed },
     pageAnalyticsEnabled: settings?.pageAnalyticsEnabled ?? true,
     bounceMailbox: { enabled: settings?.bounceMailboxEnabled ?? false, recorded: bounceMailboxRecorded },

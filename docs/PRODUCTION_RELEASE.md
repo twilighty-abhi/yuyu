@@ -1940,6 +1940,31 @@ if they really are invalid. A cleared image simply disappears from its page.
   triggers, the two functions, the three tables and the column (this forgets
   which passes were live; they stay static on guests' phones).
 
+### Guests' data requests (no migration)
+
+- **What it adds.** `/my-data` and `/my-data/:token`
+  ([Account deletion](ACCOUNT_DELETION.md#guests-without-an-account)): guests
+  who registered without an account get a one-hour link to cancel or remove
+  their registrations. No schema change: links are `VerificationToken` rows
+  (`guest-data:<address>`, purged hourly like the others). New outbox kind
+  `guest-data-link` (essential, account-access tier), listed in
+  `OUTBOX_KINDS_ADDED_AFTER_1_1`.
+- **Configuration.** None. The link needs `NEXT_PUBLIC_BASE_URL`, already
+  required, and the rate limits use the shared Redis like the others.
+- **Rollback.** Image-only rollback is safe. The previous release ignores the
+  `guest-data:` rows (they expire within the hour) and its worker fails a
+  queued `guest-data-link` once; this release requeues it after the
+  roll-forward, and the delivery check drops it if the link has expired by
+  then. Registrations already cancelled or anonymised stay so.
+- **Before deploying.** The new route takes over `/my-data` and
+  `/my-data/…`: an organisation whose slug is exactly `my-data` would lose its
+  home and event pages. New slugs can't be `my-data` any more; check existing
+  data first and rename such an organisation before deploying:
+
+  ```sql
+  SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'my-data';
+  ```
+
 ### `20270207200300_account_deletion`
 
 - **What it adds.** Self-service account deletion and email change

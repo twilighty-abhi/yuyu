@@ -314,6 +314,67 @@ Choices made here:
 Revisit these together with docs/INTEGRATIONS.md#notion; the bearer-link line
 only with open question 8.
 
+## 2026-12-25: Guests' data requests: one answer, a link only for guest rows, cancel before the event and anonymise after
+
+Roadmap item 2.2, "Guests without an account" (`feat/guest-data-requests`;
+[Account deletion](ACCOUNT_DELETION.md#guests-without-an-account)). It relies
+on two owner answers (open questions 3 and 4, recommended options accepted by
+the owner on 2026-12-25): past registrations are **anonymised**, not deleted,
+so removing details keeps event numbers right. The 7-day grace period
+belongs to accounts; a guest's change happens when they confirm it, because
+there is no account to sign back in to and the page already asks for
+confirmation. Choices made where the plan left room:
+
+- **Which rows a link reaches.** Only rows made with the address while
+  signed out: guest registrations (attendee key `guest:<address>`, no
+  account) and event-group bookings whose contact is the address (no
+  account). Registrations tied to an account stay with the account (sign in,
+  or delete the account), so a mailbox can never act on an account's
+  registrations, even one using the same address. Children ride with the
+  parent's registration, and a booking acts for everyone in it, as the
+  booking's own manage link does. Sponsor staff passes issued to the
+  address (never an account's) are listed too and treated like crew places:
+  the sponsor or organiser issued them, so they are not cancelled here while
+  the event runs, and their details can be removed once it has ended.
+- **Cancel while the event runs, remove details once it has ended.** The plan
+  says "cancel them or remove their details from past ones". Cancelling
+  deletes the row (the ordinary cancel path), so it already removes the
+  details. A crew place, a declined registration or a checked-in one on an
+  event that has not ended is left alone with a reason: those are the
+  organiser's decisions or the venue's record, and they can have the details
+  removed once the event ends.
+- **A link only when there is something to show; the same answer always.**
+  Sending every typed address an email would let the form mail strangers;
+  answering differently would reveal who registered. The answer is the same
+  either way, and a link goes out only for an address with guest rows, at
+  most once per address every five minutes, after per-address and per-client
+  limits. The answer is sent before the address is looked up (the lookup,
+  link and email run after the response), so its timing and any failure do
+  not depend on whether the address is known.
+- **Several links may be valid at once, for one hour each.** Replacing the
+  previous link on each request (as password reset does) would let anyone
+  who knows an address keep breaking that person's link. Old links simply
+  expire; the hourly sweep purges them.
+- **The link works for the whole hour, not once.** People cancel or remove
+  several rows in one visit. The page changes nothing when opened (mail
+  scanners), and every action is confirmed and rate limited per link.
+- **No new table, index or migration.** Links live in `VerificationToken`
+  (already registered as personal data, purged hourly, deleted with an
+  account for the same address). Bookings are found by contact address
+  without an index of their own; the lookup is rate limited and the table is
+  small next to registrations. Add an index if that changes. The migration
+  prefix reserved for this pull request sorts before migrations already on
+  the base branch, which the migration-order check refuses, so a migration
+  would have needed a new name anyway.
+- **Audit.** A link going out is audited without address, link or
+  organisation (`GUEST_DATA_LINK_SENT`), so operators can see the feature is
+  used; removals are audited per organisation with counts only
+  (`GUEST_DATA_REMOVED`); cancellations keep the usual `RSVP_CANCELLED`.
+- **Discoverable but generic.** The site footer links **Your registrations**
+  to `/my-data`. The built-in privacy policy text is unchanged (its wording
+  is pinned and changing it is the owner's call); operators who edit their
+  own policy can point to `/my-data`.
+
 ## 2026-12-25: Proposal review: organisers see everything, reviewers see only their own scores, nobody reviews their own proposal
 
 Roadmap item 4.4, second pull request (`feat/proposal-review`; [Call for
@@ -789,7 +850,8 @@ choice was taken:
   that: scores and reviews are still deleted with the account, as they were
   before it (the existing `User` cascade). This is **not** an owner decision
   or an accepted recommended option; it is an open follow-up recorded in
-  [Roadmap 2027](ROADMAP_2027.md) (2.2) that needs the owner's sign-off.
+  [Roadmap 2027](ROADMAP_2027.md) (2.2; open question 11 since 2.2 shipped)
+  that needs the owner's sign-off.
   Results count only reviews by someone who can still judge the event (a
   revoked judge drops out the same way), so a deleted judge's scores count
   until the account is deleted and stop counting from then on. Keeping them

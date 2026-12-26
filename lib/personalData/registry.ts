@@ -155,7 +155,7 @@ export const personalDataRegistry = {
   },
   VerificationToken: {
     personal: true,
-    about: "Pending two-step setup, email verification, email change, password reset and Keep my account links.",
+    about: "Pending two-step setup, email verification, email change, password reset and Keep my account links, and guests' one-hour data request links (`guest-data:<email>`).",
     fields: ["identifier", "token"],
     exportForUser: { excluded: "Short-lived secrets." },
     deleteForUser: { action: "delete", run: deleteVerificationTokens, note: "Keyed by user id or email in `identifier`, not by a foreign key." },

@@ -44,7 +44,7 @@ export type RemovedPersonalData = { guardianDetails: number; consents: number; a
 class Refusal extends Error {}
 
 /** When the group counts as over: its own end, or its last event's end if that is later. */
-async function groupEnd(client: Prisma.TransactionClient | typeof prisma, organisationId: string, groupId: string) {
+export async function groupEnd(client: Prisma.TransactionClient | typeof prisma, organisationId: string, groupId: string) {
   const group = await client.eventGroup.findFirst({
     where: { id: groupId, organisationId },
     select: { endDateTime: true, personalDataRemovedAt: true },

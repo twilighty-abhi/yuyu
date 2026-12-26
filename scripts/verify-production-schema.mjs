@@ -384,7 +384,7 @@ try {
       .filter((name) => !apiActorConstraints.some((row) => row.conname === name && String(row.definition).includes("'api'")))
       .map((name) => `${name}:api`),
   );
-  // Machine API idempotency keys (20270208061600_api_idempotency_keys).
+  // Machine API idempotency keys (20270208181600_api_idempotency_keys).
   const [idempotencyTables, idempotencyConstraints, idempotencyIndexes] = await Promise.all([
     prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'ApiIdempotencyKey'`,
     prisma.$queryRaw`
@@ -461,6 +461,9 @@ try {
     ...(integrationConstraints.some((row) => row.conname === "IntegrationSync_eventId_fkey" && row.confdeltype === "c") ? [] : ["IntegrationSync_eventId_fkey:ON DELETE CASCADE"]),
     ...["IntegrationSyncRow_syncId_rsvpId_key", "IntegrationSyncRow_rsvpId_idx"].filter((name) => !integrationIndexNames.has(name)),
   );
+  // Google Sheets sync (20270208070000_google_sheets_sync): the instance switch.
+  const googleSheetsColumns = await prisma.$queryRaw`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'InstanceSetting' AND column_name = 'googleSheetsSyncEnabled'`;
+  if (googleSheetsColumns.length === 0) missing.push("InstanceSetting.googleSheetsSyncEnabled");
   // Wallet pass live updates (20270205153140_wallet_pass_updates): the switch,
   // the three tables, the source foreign keys (cleared, never cascaded, so a
   // cancellation is delivered) and the change triggers.
@@ -587,6 +590,33 @@ try {
     ...(agendaConstraints.some((row) => row.conname === "AgendaItem_pkey") ? [] : ["AgendaItem_pkey"]),
     ...["AgendaItem_rsvpId_fkey", "AgendaItem_sessionId_fkey"].filter((name) => !agendaConstraints.some((row) => row.conname === name && row.confdeltype === "c")).map((name) => `${name}:ON DELETE CASCADE`),
     ...(agendaIndexes.length > 0 ? [] : ["AgendaItem_sessionId_idx"]),
+  );
+  // Session check-in (20270208180000_session_check_in): the two Event
+  // switches, the session link and station flag on "CheckInList", the
+  // cascading foreign key, the narrowed active-name index, and the
+  // 'venue-station' list source.
+  const [sessionColumns, sessionConstraints, sessionIndexes] = await Promise.all([
+    prisma.$queryRaw`
+      SELECT table_name, column_name FROM information_schema.columns
+      WHERE table_schema = 'public' AND (
+        (table_name = 'Event' AND column_name IN ('sessionCheckIn', 'stationSessionCheckIn'))
+        OR (table_name = 'CheckInList' AND column_name IN ('sessionId', 'stationEnabled'))
+      )
+    `,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype, pg_get_constraintdef(oid) AS definition FROM pg_constraint
+      WHERE conname IN ('CheckInList_station_custom_only', 'CheckInList_sessionId_fkey', 'CheckInListRecord_known_source', 'CheckInListEvent_known_source')
+    `,
+    prisma.$queryRaw`SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('CheckInList_sessionId_key', 'CheckInList_eventId_active_name_key')`,
+  ]);
+  const sessionColumnNames = new Set(sessionColumns.map((row) => `${row.table_name}.${row.column_name}`));
+  missing.push(
+    ...["Event.sessionCheckIn", "Event.stationSessionCheckIn", "CheckInList.sessionId", "CheckInList.stationEnabled"].filter((name) => !sessionColumnNames.has(name)),
+    ...(sessionConstraints.some((row) => row.conname === "CheckInList_station_custom_only") ? [] : ["CheckInList_station_custom_only"]),
+    ...(sessionConstraints.some((row) => row.conname === "CheckInList_sessionId_fkey" && row.confdeltype === "c") ? [] : ["CheckInList_sessionId_fkey:ON DELETE CASCADE"]),
+    ...["CheckInListRecord_known_source", "CheckInListEvent_known_source"].filter((name) => !sessionConstraints.some((row) => row.conname === name && String(row.definition).includes("venue-station"))).map((name) => `${name}:venue-station`),
+    ...(sessionIndexes.some((row) => row.indexname === "CheckInList_sessionId_key") ? [] : ["CheckInList_sessionId_key"]),
+    ...(sessionIndexes.some((row) => row.indexname === "CheckInList_eventId_active_name_key" && String(row.indexdef).includes("sessionId")) ? [] : ["CheckInList_eventId_active_name_key:custom lists only"]),
   );
   // Calendar feeds (20270204120000_calendar_feeds): the SEQUENCE column and
   // its trigger on "Event", and the personal feed table.

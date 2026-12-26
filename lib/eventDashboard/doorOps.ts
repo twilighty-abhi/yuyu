@@ -100,7 +100,7 @@ export const loadDoorOps = cache(async (event: DoorEvent, includeOperatorNames: 
         COUNT(*) FILTER (WHERE le."action" = 'CHECK_IN_UNDONE')::int AS "undos"
       FROM "CheckInList" l
       JOIN "CheckInListEvent" le ON le."listId" = l."id"
-      WHERE l."eventId" = ${event.id}
+      WHERE l."eventId" = ${event.id} AND l."sessionId" IS NULL
       GROUP BY 1, 2
       ORDER BY 2, 1
       LIMIT ${MINUTE_ROW_CAP + 1}
@@ -146,8 +146,9 @@ export const loadDoorOps = cache(async (event: DoorEvent, includeOperatorNames: 
 
   let lists: DoorList[] = [];
   if (listRows.length > 0) {
+    // Organisers' own lists; sessions have their own card (docs/SESSION_CHECK_IN.md).
     const listMeta = await prisma.checkInList.findMany({
-      where: { eventId: event.id },
+      where: { eventId: event.id, sessionId: null },
       orderBy: [{ archived: "asc" }, { sortOrder: "asc" }, { createdAt: "asc" }],
       select: { id: true, name: true, archived: true },
     });
@@ -198,12 +199,12 @@ export async function loadLiveDoor(event: LiveEvent, now: Date): Promise<LiveDoo
     day
       ? prisma.rsvpDayCheckIn.count({ where: { eventId: event.id, day, checkedInAt: { gte: since60, lte: now } } })
       : prisma.rSVP.count({ where: { eventId: event.id, checkedInAt: { gte: since60, lte: now } } }),
-    prisma.checkInList.findFirst({ where: { eventId: event.id, archived: false }, select: { id: true } }),
+    prisma.checkInList.findFirst({ where: { eventId: event.id, archived: false, sessionId: null }, select: { id: true } }),
   ]);
 
   const lists = hasLists
     ? (await loadCheckInLists(event.id))
-        .filter((list) => !list.archived)
+        .filter((list) => !list.archived && list.sessionId === null)
         .slice(0, LIVE_MAX_LISTS)
         .map((list) => ({ id: list.id, collected: list.collected, eligible: list.eligible }))
     : [];

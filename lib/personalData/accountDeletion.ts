@@ -2,6 +2,7 @@ import "server-only";
 
 import { OutboxStatus, type Prisma } from "@prisma/client";
 import type { DeleteForUserHandler } from "@/lib/personalData/types";
+import { guestDataIdentifier } from "@/lib/guestData/rules";
 
 /**
  * Account deletion handlers for rows no foreign key ties to the `User` row:
@@ -17,13 +18,14 @@ const emailMatch = (email: string) => ({ equals: email, mode: "insensitive" as c
 /**
  * Pending second-factor setups (`mfa:<userId>`), email verification links
  * (`email-verification:<userId>`), email change links (`email-change:<userId>`),
- * the "Keep my account" link of a pending deletion (`keep-account:<userId>`)
- * and password reset links (`reset:<email>`). The anonymous one-minute MFA
+ * the "Keep my account" link of a pending deletion (`keep-account:<userId>`),
+ * password reset links (`reset:<email>`) and guests' data request links for
+ * the same address (`guest-data:<email>`, lib/guestData/rules.ts). The anonymous one-minute MFA
  * replay markers are keyed by a digest, not by the person, and expire on
  * their own.
  */
 export const deleteVerificationTokens: DeleteForUserHandler = async (client, { userId, email }) => {
-  const identifiers = [`mfa:${userId}`, `email-verification:${userId}`, `email-change:${userId}`, `keep-account:${userId}`, ...(email ? [`reset:${email}`, `reset:${email.toLowerCase()}`] : [])];
+  const identifiers = [`mfa:${userId}`, `email-verification:${userId}`, `email-change:${userId}`, `keep-account:${userId}`, ...(email ? [`reset:${email}`, `reset:${email.toLowerCase()}`, guestDataIdentifier(email)] : [])];
   return (await client.verificationToken.deleteMany({ where: { identifier: { in: [...new Set(identifiers)] } } })).count;
 };
 

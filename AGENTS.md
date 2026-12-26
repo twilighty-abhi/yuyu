@@ -201,6 +201,14 @@ field, constraint, or cascade from a component alone.
   only for `Event.dailyCheckIn` events (resolve it with `resolveCheckInDay`),
   keep `RSVP.checkedInAt` as the earliest remaining day, and never accept a
   day from the public venue station.
+- Session check-in (`lib/core/sessionCheckIn.ts`, `docs/SESSION_CHECK_IN.md`)
+  is opt-in per event. Session lists are `CheckInList` rows with `sessionId`,
+  written only by `syncSessionCheckInLists` under the `Event` row lock; a new
+  path that creates, renames, publishes or hides a session calls
+  `syncSessionCheckInListsAfterProgrammeChange`. Room mode picks the session
+  on the server for every scan. The PIN station reaches lists only through
+  `/api/check-in/station/lists`, scanned codes only, and only lists an
+  `events.manage` admin allowed.
 - Event groups (`lib/core/eventGroups.ts`, `docs/EVENT_GROUPS.md`) are
   owner/admin only and organisation-scoped. A grouped event registers only
   through its group: keep the `eventGroupId` checks in `reserveRsvp`,

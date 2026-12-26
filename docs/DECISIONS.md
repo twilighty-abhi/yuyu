@@ -89,6 +89,80 @@ account, expires). No email kind, permission or enum value is added. Revisit
 when the MCP server (8.2) wraps these writes, or if an integrator needs ticket
 links (a separate `tickets:issue` scope, which the owner declined).
 
+## 2026-12-25: Google Sheets sync: drive.file only, an instance switch, a spreadsheet per sync, rows found by a hidden key
+
+Roadmap item 7.2, second PR ([Integrations](INTEGRATIONS.md#google-sheets)).
+The plan ("OAuth with the `drive.file` scope only, using the instance Google
+client with the Sheets API enabled") is a recommended option accepted by the
+owner on 2026-12-25; Disconnect revoking the token is part of the same
+accepted plan, and the no-bearer-links rule is the owner's decision on open
+question 8. Choices made here:
+
+- **`drive.file` and nothing else.** No `openid`, `email` or Sheets-wide
+  scope, and no `include_granted_scopes`, so a Google sign-in grant through
+  the same client is never merged in. Yuyu can only open spreadsheets it
+  created. The account label comes from Drive's `about` resource, which
+  `drive.file` allows; without the Drive API enabled the label is "Google
+  account". A grant without the Drive permission (Google's granular consent
+  lets people untick it) or without a refresh token is refused.
+- **Off until a super admin turns it on** (`InstanceSetting.googleSheetsSyncEnabled`,
+  default false), even when Google sign-in is configured: the operator also
+  has to enable the Sheets API and register the redirect URI, and an instance
+  that never does sees no change (rule 1). It also needs a canonical public
+  address (`NEXT_PUBLIC_BASE_URL`, else `AUTH_URL`), so the redirect URI is
+  never built from a request header.
+- **One new spreadsheet per sync, no picker.** The framework's sync has no
+  "choose a file" step, and the Google Picker needs a browser API key; with
+  `drive.file`, a Yuyu-created spreadsheet is the safe default. Resync after
+  the spreadsheet (or its tab) was deleted or unshared starts a new one.
+- **Rows are found by a hidden key column, not by row number.** Column A holds
+  the row map's own id (`IntegrationSyncRow.id`, random, never a registration
+  or user id). Each write reads that column and updates rows where they are
+  now, so sorting, filtering or inserting rows by hand between passes does
+  not make Yuyu write over the wrong guest; deletes remove every row holding
+  the key. The read and the write are separate requests, so a row moved by
+  hand in the moment between them can still be hit; Resync repairs the tab.
+  Developer metadata was rejected because of its per-spreadsheet size limit.
+  Because the key is known before the write, the adapter sets
+  `externalIdIsRowKey`: a deleted registration's row is removed even when
+  the pass that wrote it failed part-way and stored no row id.
+- **An early 401 is renewed, not a reconnect.** Google can reject an access
+  token before the expiry it stated while the refresh token still works, so
+  a Sheets 401 is `token_rejected`: the worker marks the token expired and
+  renews it on the next pass, and asks to connect again only when renewing
+  fails (`invalid_grant`) or the renewed token is refused too.
+- **Publishing the consent screen is an operator step.** While a Google
+  client's consent screen is in **Testing**, Google expires refresh tokens
+  after 7 days; the super-admin help, the integrations guide and the release
+  notes tell operators to publish it.
+- **Literal values through `batchUpdate`** (`stringValue` cells), never
+  formulas, so a guest's answer starting with `=` stays text. Resync clears
+  the whole Registrations tab; other tabs are never touched.
+- **OAuth state in a sealed cookie, not a table.** The start route seals the
+  256-bit state, the PKCE verifier, the member, the organisation and the
+  connection being replaced (AES-256-GCM, own HKDF label) into an HttpOnly
+  cookie scoped to the Google Sheets routes for ten minutes; the callback
+  needs the same browser, member and state, clears the cookie whatever
+  happens, and re-checks `integrations.manage`. The recent sign-in is checked
+  when connecting starts (the state cannot be older than ten minutes), not
+  again after Google's consent screen, so a slow consent does not loop back
+  to sign-in.
+- **No revocation after a failed save, and Disconnect revokes the grant.**
+  Google revokes per account and client, so revoking a fresh token that could
+  not be saved (connection limit, a removed connection) would also cut off
+  another connection of the same Google account. Disconnect still revokes,
+  as planned; the help article says that this also ends other connections of
+  that Google account on the server.
+- **Quotas below Google's limits:** 40 requests a minute per connection and
+  200 per instance, at most one read and one write per quota unit, 50 rows per
+  write (Google allows 60 per account and 300 per project, each for reads and
+  writes).
+
+**Revisit if** organisers need to sync into an existing spreadsheet (that
+needs the Picker and an API key), Google changes what `drive.file` allows, or
+spreadsheets grow past what reading the key column on every write handles
+comfortably (tens of thousands of rows).
+
 ## 2026-12-25: Sponsor leads: attendee-initiated only, a reprintable booth code, account tickets share only signed in, fields not values
 
 Roadmap item 6.2, part 3 (`feat/sponsor-leads`; [Sponsor portal](SPONSOR_PORTAL.md#leads)).
@@ -151,6 +225,23 @@ Revisit if organisers need to see who shared (that would need wording that
 names the organiser as a recipient too), or if the owner later wants the
 badge QR option of question 6, which would need its own opt-in code separate
 from the ticket.
+
+## 2026-12-25: Session check-in uses one list per published session, room mode picks the session on the server, and the door station reaches only what an admin allows
+
+Roadmap item 4.2 ([Session check-in](SESSION_CHECK_IN.md)), except the mobile API endpoints for list check-in (a separate pull request). Decisions this work relies on:
+
+- **Built on custom check-in lists** (the roadmap's design): a session list is a `CheckInList` with `sessionId` set (nullable, unique, `ON DELETE CASCADE`, as the roadmap asks). Every list rule (scoping, `CHECK_IN`, the entry gate and Override, the unique record, the history) applies unchanged, and the desk, guest view and export work for sessions without new code paths.
+- **Off by default; "Track attendance at sessions" needs `EDIT_DETAILS`**, the permission that already manages check-in lists (roadmap rule 1 and rule 9: no new grant). New session lists start with **Only after entry check-in** on (the roadmap's default); an organiser may turn it off per session on its desk.
+- **One writer keeps session lists in step** (`syncSessionCheckInLists`, under the `Event` row lock). A list follows its session: created when published, renamed with it, archived (never deleted) when it is hidden, drafted or tracking is turned off, restored when published again. Organisers cannot rename, archive or reorder a session list by hand, so the list and the programme never disagree. Deleting a session deletes its list and check-ins (the roadmap's cascade); the help article suggests hiding a session to keep them.
+- **Session titles may repeat**, so the active-name unique index now covers organisers' own lists only, and session lists have their own cap (500 per event) apart from the 30 for organisers' lists.
+- **In Yuyu a track is the room** (the 2026-12-25 "Now and next" decision), so room mode works on a track. The roadmap's "room" for sessions is not `EventVenueRoom`, which sessions do not reference.
+- **Room mode decides on the server, on every scan**: the window is 15 minutes before the live start to the live end (delays included, an overrun keeps a session open, as on the "Now and next" screen), and where windows overlap the session that starts latest wins, since someone walking in during a lead-in is there for the next session. The device only says which room it is in; its clock and its idea of the running session are never trusted.
+- **The door station reaches only what an organisation admin allows** (roadmap: "limited to the lists the organiser allows"). The station switches need `events.manage`, like the station PIN and the station walk-in switches, because they widen what anyone holding the PIN can do; an `EDIT_DETAILS` co-organiser can set up lists but not open them to the station. Organisers' own lists are allowed one by one (`stationEnabled`); sessions are allowed together (`Event.stationSessionCheckIn`) and reached through room mode only, which is how a room's door volunteer works.
+- **The station checks in scanned or typed codes only**, never an RSVP id, on a separate route (`/api/check-in/station/lists`) with the main station route's proof, auto-off, same-origin and per-device limits. Search at the station is for entry; adding people to a session by name from a public device would let anyone with the PIN mark attendance for people who are not there. Station list check-ins are recorded as `venue-station`, like entry.
+- **Analytics compare attendance with stars as counts only**: per session, guests checked in, guests who starred it, and how many of those came (declined registrations left out, as in the schedule editor's counts). No names. Session lists are left out of the existing check-in list cards, door activity and live door counts, which describe organisers' own lists.
+- **The migration is named `20270208180000_session_check_in`**, not the reserved `20270202180000_…`, so it sorts after the migrations already merged into the roadmap branch (roadmap rule 4 and the CI order check); the time part keeps the reserved suffix.
+- **Not in this version** (roadmap): places per session, offline list check-in, and the mobile API endpoints (`feat/check-in-lists-mobile`).
+- Owner decisions this work relies on: none of the numbered open questions applies directly; the defaults above follow the roadmap's own wording and rule 1 (recommended option accepted by the owner for all open questions).
 
 ## 2026-12-25: Bounce mailbox: VERP with a mac, a 30-day send record, reports matched to the recipient
 
@@ -307,6 +398,67 @@ Choices made here:
 
 Revisit these together with docs/INTEGRATIONS.md#notion; the bearer-link line
 only with open question 8.
+
+## 2026-12-25: Guests' data requests: one answer, a link only for guest rows, cancel before the event and anonymise after
+
+Roadmap item 2.2, "Guests without an account" (`feat/guest-data-requests`;
+[Account deletion](ACCOUNT_DELETION.md#guests-without-an-account)). It relies
+on two owner answers (open questions 3 and 4, recommended options accepted by
+the owner on 2026-12-25): past registrations are **anonymised**, not deleted,
+so removing details keeps event numbers right. The 7-day grace period
+belongs to accounts; a guest's change happens when they confirm it, because
+there is no account to sign back in to and the page already asks for
+confirmation. Choices made where the plan left room:
+
+- **Which rows a link reaches.** Only rows made with the address while
+  signed out: guest registrations (attendee key `guest:<address>`, no
+  account) and event-group bookings whose contact is the address (no
+  account). Registrations tied to an account stay with the account (sign in,
+  or delete the account), so a mailbox can never act on an account's
+  registrations, even one using the same address. Children ride with the
+  parent's registration, and a booking acts for everyone in it, as the
+  booking's own manage link does. Sponsor staff passes issued to the
+  address (never an account's) are listed too and treated like crew places:
+  the sponsor or organiser issued them, so they are not cancelled here while
+  the event runs, and their details can be removed once it has ended.
+- **Cancel while the event runs, remove details once it has ended.** The plan
+  says "cancel them or remove their details from past ones". Cancelling
+  deletes the row (the ordinary cancel path), so it already removes the
+  details. A crew place, a declined registration or a checked-in one on an
+  event that has not ended is left alone with a reason: those are the
+  organiser's decisions or the venue's record, and they can have the details
+  removed once the event ends.
+- **A link only when there is something to show; the same answer always.**
+  Sending every typed address an email would let the form mail strangers;
+  answering differently would reveal who registered. The answer is the same
+  either way, and a link goes out only for an address with guest rows, at
+  most once per address every five minutes, after per-address and per-client
+  limits. The answer is sent before the address is looked up (the lookup,
+  link and email run after the response), so its timing and any failure do
+  not depend on whether the address is known.
+- **Several links may be valid at once, for one hour each.** Replacing the
+  previous link on each request (as password reset does) would let anyone
+  who knows an address keep breaking that person's link. Old links simply
+  expire; the hourly sweep purges them.
+- **The link works for the whole hour, not once.** People cancel or remove
+  several rows in one visit. The page changes nothing when opened (mail
+  scanners), and every action is confirmed and rate limited per link.
+- **No new table, index or migration.** Links live in `VerificationToken`
+  (already registered as personal data, purged hourly, deleted with an
+  account for the same address). Bookings are found by contact address
+  without an index of their own; the lookup is rate limited and the table is
+  small next to registrations. Add an index if that changes. The migration
+  prefix reserved for this pull request sorts before migrations already on
+  the base branch, which the migration-order check refuses, so a migration
+  would have needed a new name anyway.
+- **Audit.** A link going out is audited without address, link or
+  organisation (`GUEST_DATA_LINK_SENT`), so operators can see the feature is
+  used; removals are audited per organisation with counts only
+  (`GUEST_DATA_REMOVED`); cancellations keep the usual `RSVP_CANCELLED`.
+- **Discoverable but generic.** The site footer links **Your registrations**
+  to `/my-data`. The built-in privacy policy text is unchanged (its wording
+  is pinned and changing it is the owner's call); operators who edit their
+  own policy can point to `/my-data`.
 
 ## 2026-12-25: Proposal review: organisers see everything, reviewers see only their own scores, nobody reviews their own proposal
 
@@ -783,7 +935,8 @@ choice was taken:
   that: scores and reviews are still deleted with the account, as they were
   before it (the existing `User` cascade). This is **not** an owner decision
   or an accepted recommended option; it is an open follow-up recorded in
-  [Roadmap 2027](ROADMAP_2027.md) (2.2) that needs the owner's sign-off.
+  [Roadmap 2027](ROADMAP_2027.md) (2.2; open question 11 since 2.2 shipped)
+  that needs the owner's sign-off.
   Results count only reviews by someone who can still judge the event (a
   revoked judge drops out the same way), so a deleted judge's scores count
   until the account is deleted and stop counting from then on. Keeping them

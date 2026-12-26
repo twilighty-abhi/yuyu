@@ -55,6 +55,10 @@ export type CheckInListSummary = {
   requiresEntryCheckIn: boolean;
   /** Per-day events: the day this list belongs to (`YYYY-MM-DD`), or null for any day. */
   eventDay: string | null;
+  /** Session check-in (docs/SESSION_CHECK_IN.md): the programme session this list tracks, or null for an organiser's own list. */
+  sessionId: string | null;
+  /** An organiser's own list the PIN door station may use; always false on session lists. */
+  stationEnabled: boolean;
 };
 
 export type ListCheckInResultData = {
@@ -90,6 +94,14 @@ function attendeeLabel(r: { user: { name: string | null; email: string | null } 
   return r.user?.name?.trim() || r.guestName?.trim() || r.user?.email || r.guestEmail || "Guest";
 }
 
+/**
+ * The caller, the organisation and one of its events, with the permission and
+ * rate limit `need` and `bucket` ask for. Shared with lib/core/sessionCheckIn.ts.
+ */
+export async function resolveCheckInListEvent(actorUserId: string | null, organisationSlug: string, eventId: string, need: Need, bucket: Bucket) {
+  return resolveEvent(actorUserId, organisationSlug, eventId, need, bucket);
+}
+
 async function resolveEvent(actorUserId: string | null, organisationSlug: string, eventId: string, need: Need, bucket: Bucket) {
   if (!actorUserId) return fail("You must be signed in.");
   // Checking people in is per operator (gate devices share the venue IP);
@@ -109,7 +121,7 @@ async function resolveEvent(actorUserId: string | null, organisationSlug: string
   return { ok: true as const, org, event, actorUserId };
 }
 
-function revalidateLists(orgSlug: string, eventId: string) {
+export function revalidateLists(orgSlug: string, eventId: string) {
   revalidatePath(`/dashboard/${orgSlug}/event/${eventId}`);
   revalidatePath(`/dashboard/${orgSlug}/event/${eventId}/check-in`);
 }
@@ -118,16 +130,23 @@ function isUniqueViolation(error: unknown) {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 }
 
-const toSummary = (list: Omit<CheckInListSummary, "eventDay"> & { eventDay: Date | null }): CheckInListSummary => ({
+export const toCheckInListSummary = (list: Omit<CheckInListSummary, "eventDay"> & { eventDay: Date | null }): CheckInListSummary => ({
   id: list.id,
   name: list.name,
   sortOrder: list.sortOrder,
   archived: list.archived,
   requiresEntryCheckIn: list.requiresEntryCheckIn,
   eventDay: list.eventDay ? checkInDayFromDbDate(list.eventDay) : null,
+  sessionId: list.sessionId,
+  stationEnabled: list.stationEnabled,
 });
+const toSummary = toCheckInListSummary;
 
-const summarySelect = { id: true, name: true, sortOrder: true, archived: true, requiresEntryCheckIn: true, eventDay: true } as const;
+export const checkInListSummarySelect = { id: true, name: true, sortOrder: true, archived: true, requiresEntryCheckIn: true, eventDay: true, sessionId: true, stationEnabled: true } as const;
+const summarySelect = checkInListSummarySelect;
+
+/** Session lists follow the programme (lib/core/sessionCheckIn.ts); organisers never rename, archive or restore them by hand. */
+export const SESSION_LIST_MANAGED = "Session lists follow the programme: rename or unpublish the session instead.";
 
 export async function createCheckInListForUser(actorUserId: string | null, input: unknown): Promise<ActionResult<CheckInListSummary>> {
   const parsed = createCheckInListSchema.safeParse(input);
@@ -145,7 +164,8 @@ export async function createCheckInListForUser(actorUserId: string | null, input
     const created = await prisma.$transaction(async (tx) => {
       // Serialise list creation per event so the cap and the next position hold.
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${ctx.event.id} FOR UPDATE`;
-      const aggregate = await tx.checkInList.aggregate({ where: { eventId: ctx.event.id }, _count: { _all: true }, _max: { sortOrder: true } });
+      // Session lists (docs/SESSION_CHECK_IN.md) have their own cap and order.
+      const aggregate = await tx.checkInList.aggregate({ where: { eventId: ctx.event.id, sessionId: null }, _count: { _all: true }, _max: { sortOrder: true } });
       if (aggregate._count._all + plan.length > MAX_CHECK_IN_LISTS) return null;
       const createdLists = [];
       for (const [index, item] of plan.entries()) {
@@ -187,6 +207,11 @@ export async function updateCheckInListForUser(actorUserId: string | null, input
       await tx.$queryRaw`SELECT "id" FROM "CheckInList" WHERE "id" = ${listId} FOR UPDATE`;
       const current = await tx.checkInList.findFirst({ where: { id: listId, eventId: ctx.event.id }, select: summarySelect });
       if (!current) return { kind: "error", error: "List not found." } as const;
+      // A session list takes its session's title and follows its publication;
+      // only "Only after entry check-in" is the organiser's to change.
+      if (current.sessionId && ((name !== undefined && name !== current.name) || (archived !== undefined && archived !== current.archived))) {
+        return { kind: "error", error: SESSION_LIST_MANAGED } as const;
+      }
       // An archived list is read-only: the only change it accepts is a restore.
       const staysArchived = current.archived && archived !== false;
       if (staysArchived && (name !== undefined || requiresEntryCheckIn !== undefined)) {
@@ -237,7 +262,8 @@ export async function reorderCheckInListsForUser(actorUserId: string | null, inp
 
   const ok = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${ctx.event.id} FOR UPDATE`;
-    const owned = await tx.checkInList.count({ where: { eventId: ctx.event.id, id: { in: listIds } } });
+    // Only organisers' own lists have a position; session lists sort by time.
+    const owned = await tx.checkInList.count({ where: { eventId: ctx.event.id, sessionId: null, id: { in: listIds } } });
     if (owned !== listIds.length) return false;
     for (const [index, id] of listIds.entries()) {
       await tx.checkInList.update({ where: { id }, data: { sortOrder: index } });
@@ -260,6 +286,91 @@ export async function reorderCheckInListsForUser(actorUserId: string | null, inp
 
 const rsvpInclude = { user: { select: { name: true, email: true } } } as const;
 
+type ListCheckInContext = { event: { id: string; organisationId: string; timezone: string; dailyCheckIn: boolean; startDateTime: Date; endDateTime: Date; checkInDayStartMinute: number; eventGroupId: string | null }; actorUserId: string | null };
+type ScanList = { id: string; name: string; eventDay: Date | null };
+type ScannedRsvp = Prisma.RSVPGetPayload<{ include: typeof rsvpInclude }>;
+
+/**
+ * The registration a scan or search pick names, inside the context's event:
+ * a ticket URL, raw token or typed code (the same parser as entry), an
+ * event-group pass QR, or an RSVP id from this event's search. Shared by the
+ * desk, room mode and the PIN door station (lib/core/sessionCheckIn.ts).
+ */
+export async function findListRsvp(event: ListCheckInContext["event"], input: { rawInput?: string; rsvpId?: string }): Promise<{ ok: true; rsvp: ScannedRsvp; token: string | null } | ReturnType<typeof fail>> {
+  if (input.rawInput) {
+    const token = parseCheckInPayload(input.rawInput);
+    if (!token) return fail("Could not read a ticket code from that input.");
+    let rsvp = await prisma.rSVP.findUnique({ where: { checkInToken: token }, include: rsvpInclude });
+    if (!rsvp) {
+      // An event-group pass QR resolves to this event's registration for that pass.
+      const scanned = await resolvePassScanCode(event, token);
+      if (scanned.kind === "not-registered") return fail(NOT_REGISTERED_MESSAGE, { code: "NOT_REGISTERED" });
+      if (scanned.kind === "registered") rsvp = await prisma.rSVP.findUnique({ where: { id: scanned.rsvpId }, include: rsvpInclude });
+    }
+    if (!rsvp) return fail("No matching ticket found.");
+    if (rsvp.eventId !== event.id) return fail("This ticket is not for this event.");
+    return { ok: true, rsvp, token };
+  }
+  const rsvp = await prisma.rSVP.findFirst({ where: { id: input.rsvpId, eventId: event.id }, include: rsvpInclude });
+  if (!rsvp) return fail("RSVP not found.");
+  return { ok: true, rsvp, token: null };
+}
+
+export type ListCheckInOutcome =
+  | { ok: true; rsvp: ScannedRsvp; already: boolean; checkedInAt: Date; entryCheckedInAt: Date | null; message: string; token: string | null }
+  | ReturnType<typeof fail>;
+
+/**
+ * Checks the named registration into `list` (already loaded inside the
+ * context's event and not archived): the shared core of the desk, room mode
+ * and the PIN door station. `force` is the waitlist Override, which the
+ * caller has already limited to who may use it.
+ */
+export async function checkRsvpIntoList(ctx: ListCheckInContext, list: ScanList, input: { rawInput?: string; rsvpId?: string; force: boolean }, source: CheckInListSource): Promise<ListCheckInOutcome> {
+  const found = await findListRsvp(ctx.event, input);
+  if (!found.ok) return found;
+  const { rsvp } = found;
+  const committed = await commitListCheckIn({
+    listId: list.id,
+    rsvpId: rsvp.id,
+    actorUserId: ctx.actorUserId,
+    source,
+    checkedInAt: new Date(),
+    force: input.force,
+  });
+  if (committed.state === "missing") return fail("RSVP not found.");
+  if (committed.state === "ineligible") {
+    return committed.gate.needsForce ? fail(committed.gate.reason, { needsForce: true }) : fail(committed.gate.reason);
+  }
+  const already = committed.state === "already-checked-in";
+  const entryAt = (await listEntryTimes(ctx.event, list, [rsvp])).get(rsvp.id) ?? null;
+  return {
+    ok: true,
+    rsvp,
+    already,
+    checkedInAt: committed.checkedInAt,
+    entryCheckedInAt: entryAt,
+    message: already ? alreadyInListMessage(list.name, committed.checkedInAt, ctx.event.timezone) : `Checked in to ${list.name}`,
+    token: found.token,
+  };
+}
+
+/** The signed-in desk's answer for one list check-in (also room mode's, with the session added). */
+export function toListCheckInResult(list: { id: string; name: string }, outcome: Extract<ListCheckInOutcome, { ok: true }>): ListCheckInResultData {
+  return {
+    listId: list.id,
+    listName: list.name,
+    rsvpId: outcome.rsvp.id,
+    displayName: attendeeLabel(outcome.rsvp),
+    email: outcome.rsvp.user?.email ?? outcome.rsvp.guestEmail,
+    status: outcome.rsvp.status,
+    alreadyCheckedIn: outcome.already,
+    checkedInAt: outcome.checkedInAt.toISOString(),
+    entryCheckedInAt: outcome.entryCheckedInAt?.toISOString() ?? null,
+    message: outcome.message,
+  };
+}
+
 export async function checkInToListForUser(actorUserId: string | null, input: unknown, options: CheckInListOptions = {}): Promise<ActionResult<ListCheckInResultData>> {
   const parsed = listCheckInSchema.safeParse(input);
   if (!parsed.success) return fail("Invalid input.", { fieldErrors: flattenZodErrors(parsed.error) });
@@ -271,56 +382,10 @@ export async function checkInToListForUser(actorUserId: string | null, input: un
   if (!list) return fail("List not found.");
   if (list.archived) return fail("This list is archived and read-only.");
 
-  let rsvp;
-  if (rawInput) {
-    // The same parser as entry: ticket URL, raw token, or typed code.
-    const token = parseCheckInPayload(rawInput);
-    if (!token) return fail("Could not read a ticket code from that input.");
-    rsvp = await prisma.rSVP.findUnique({ where: { checkInToken: token }, include: rsvpInclude });
-    if (!rsvp) {
-      // An event-group pass QR resolves to this event's registration for that pass.
-      const scanned = await resolvePassScanCode(ctx.event, token);
-      if (scanned.kind === "not-registered") return fail(NOT_REGISTERED_MESSAGE, { code: "NOT_REGISTERED" });
-      if (scanned.kind === "registered") rsvp = await prisma.rSVP.findUnique({ where: { id: scanned.rsvpId }, include: rsvpInclude });
-    }
-    if (!rsvp) return fail("No matching ticket found.");
-    if (rsvp.eventId !== ctx.event.id) return fail("This ticket is not for this event.");
-  } else {
-    rsvp = await prisma.rSVP.findFirst({ where: { id: rsvpId, eventId: ctx.event.id }, include: rsvpInclude });
-    if (!rsvp) return fail("RSVP not found.");
-  }
-
-  const committed = await commitListCheckIn({
-    listId: list.id,
-    rsvpId: rsvp.id,
-    actorUserId: ctx.actorUserId,
-    source: options.source ?? "online",
-    checkedInAt: new Date(),
-    force: Boolean(force),
-  });
-  if (committed.state === "missing") return fail("RSVP not found.");
-  if (committed.state === "ineligible") {
-    return committed.gate.needsForce ? fail(committed.gate.reason, { needsForce: true }) : fail(committed.gate.reason);
-  }
-
-  const already = committed.state === "already-checked-in";
-  if (!already) revalidateLists(ctx.org.slug, ctx.event.id);
-  const entryAt = (await listEntryTimes(ctx.event, list, [rsvp])).get(rsvp.id) ?? null;
-  return {
-    ok: true,
-    data: {
-      listId: list.id,
-      listName: list.name,
-      rsvpId: rsvp.id,
-      displayName: attendeeLabel(rsvp),
-      email: rsvp.user?.email ?? rsvp.guestEmail,
-      status: rsvp.status,
-      alreadyCheckedIn: already,
-      checkedInAt: committed.checkedInAt.toISOString(),
-      entryCheckedInAt: entryAt?.toISOString() ?? null,
-      message: already ? alreadyInListMessage(list.name, committed.checkedInAt, ctx.event.timezone) : `Checked in to ${list.name}`,
-    },
-  };
+  const outcome = await checkRsvpIntoList(ctx, list, { rawInput, rsvpId, force: Boolean(force) }, options.source ?? "online");
+  if (!outcome.ok) return outcome;
+  if (!outcome.already) revalidateLists(ctx.org.slug, ctx.event.id);
+  return { ok: true, data: toListCheckInResult(list, outcome) };
 }
 
 export async function undoListCheckInForUser(actorUserId: string | null, input: unknown, options: CheckInListOptions = {}): Promise<ActionResult> {

@@ -95,13 +95,25 @@ function dayColumnHeader(day: { number: number; date: string }) {
 /**
  * "Check-in: Lunch" per custom list. A list whose name would repeat a day
  * column ("Check-in: Day 2 (2027-03-07)") is marked "(list)" so each column
- * keeps a distinct header; other headers are unchanged.
+ * keeps a distinct header; other headers are unchanged. Session lists
+ * (docs/SESSION_CHECK_IN.md) come after the custom lists as "Session: Keynote";
+ * session titles can repeat, so a repeated session header gets " (2)", " (3)".
  */
-function listColumnHeaders(lists: ReadonlyArray<{ name: string; archived: boolean }>, days: ReadonlyArray<{ number: number; date: string }>) {
+function listColumnHeaders(lists: ReadonlyArray<{ name: string; archived: boolean; sessionId?: string | null }>, days: ReadonlyArray<{ number: number; date: string }>) {
   const dayHeaders = new Set(days.map(dayColumnHeader));
+  const used = new Set<string>();
   return lists.map((list) => {
+    if (list.sessionId) {
+      const base = `Session: ${list.name}${list.archived ? " (not tracked)" : ""}`;
+      let header = base;
+      for (let n = 2; used.has(header); n += 1) header = `${base} (${n})`;
+      used.add(header);
+      return header;
+    }
     const header = `Check-in: ${list.name}${list.archived ? " (archived)" : ""}`;
-    return dayHeaders.has(header) ? `${header} (list)` : header;
+    const unique = dayHeaders.has(header) ? `${header} (list)` : header;
+    used.add(unique);
+    return unique;
   });
 }
 
@@ -149,7 +161,7 @@ export async function GET(request: Request, context: RouteContext) {
       // One column per custom check-in list, after the registration answers,
       // so existing columns keep their positions.
       checkInLists: {
-        select: { id: true, name: true, archived: true },
+        select: { id: true, name: true, archived: true, sessionId: true, session: { select: { startDateTime: true } } },
         orderBy: [{ archived: "asc" }, { sortOrder: "asc" }, { createdAt: "asc" }],
       },
     },
@@ -171,7 +183,11 @@ export async function GET(request: Request, context: RouteContext) {
   const groupFields = event.eventGroup && event.eventGroup.organisationId === event.organisationId ? event.eventGroup.fields : null;
   // TEAM events add Team and Team role columns (docs/TEAMS.md); other exports keep their columns.
   const teamColumns = event.registrationMode === "TEAM";
-  const lists = event.checkInLists;
+  // Custom lists in their own order, then session lists in programme order.
+  const lists = [
+    ...event.checkInLists.filter((list) => !list.sessionId),
+    ...event.checkInLists.filter((list) => list.sessionId).sort((a, b) => (a.session?.startDateTime.getTime() ?? 0) - (b.session?.startDateTime.getTime() ?? 0) || a.id.localeCompare(b.id)),
+  ];
   // Single events where parents register children (docs/FEATURES.md,
   // "Registering children"): the parent's name and email, last, so existing
   // columns keep their positions. Grouped events show children through their passes.

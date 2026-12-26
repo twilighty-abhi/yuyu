@@ -155,7 +155,7 @@ export const personalDataRegistry = {
   },
   VerificationToken: {
     personal: true,
-    about: "Pending two-step setup, email verification, email change, password reset and Keep my account links.",
+    about: "Pending two-step setup, email verification, email change, password reset and Keep my account links, and guests' one-hour data request links (`guest-data:<email>`).",
     fields: ["identifier", "token"],
     exportForUser: { excluded: "Short-lived secrets." },
     deleteForUser: { action: "delete", run: deleteVerificationTokens, note: "Keyed by user id or email in `identifier`, not by a foreign key." },
@@ -564,7 +564,7 @@ export const personalDataRegistry = {
       { channel: "machine-api", scope: "participants:attendance:read", fields: ["checkedInAt"], note: "Each day a registrant was checked in, for per-day check-in events." },
     ],
   },
-  CheckInList: { personal: false, reason: "An organiser's check-in list (swag, meals, workshops)." },
+  CheckInList: { personal: false, reason: "An organiser's check-in list (swag, meals, workshops), or a programme session's list (docs/SESSION_CHECK_IN.md)." },
   CheckInListRecord: actorLink(
     "A registration checked into a custom list, and who checked them in.",
     ["rsvpId", "actorUserId"],

@@ -748,6 +748,13 @@ model Event {
   /// Crew may sign themselves up for open volunteer shifts from their crew
   /// ticket (docs/VOLUNTEER_SHIFTS.md). Off by default.
   crewShiftSignupEnabled              Boolean            @default(false)
+  /// Session check-in (docs/SESSION_CHECK_IN.md): one check-in list per
+  /// published programme session (`CheckInList.sessionId`), kept in step by
+  /// lib/core/sessionCheckIn.ts. Off by default.
+  sessionCheckIn                      Boolean            @default(false)
+  /// Whether the PIN door station may check guests into sessions (room mode
+  /// only). Off by default; changed only with `events.manage`.
+  stationSessionCheckIn               Boolean            @default(false)
   /// Calendar feeds (docs/FEATURES.md, "Calendar feeds"): the iCalendar
   /// SEQUENCE, so subscribed calendars replace their copy. Written only by
   /// the "Event_calendar_sequence" trigger, which adds 1 whenever the start,
@@ -1284,6 +1291,8 @@ model EventSession {
   proposal    SpeakerProposal?
   /// Registrations that starred this session (personal agenda).
   agendaItems AgendaItem[]
+  /// Session check-in: this session's check-in list, when tracking is on.
+  checkInList CheckInList?
 
   @@unique([eventId, slug])
   @@index([eventId, startDateTime, sortOrder])
@@ -2326,10 +2335,20 @@ model CheckInList {
   requiresEntryCheckIn Boolean   @default(false)
   /// For events with per-day check-in: the day this list belongs to; null for any day.
   eventDay             DateTime? @db.Date
+  /// Session check-in (docs/SESSION_CHECK_IN.md): the programme session this
+  /// list tracks; null for an organiser's own list. Session lists are created,
+  /// renamed, archived and restored only by lib/core/sessionCheckIn.ts, and
+  /// are left out of the custom-list cap and the active-name unique index.
+  sessionId            String?   @unique
+  /// A custom list the PIN door station may check guests into (organisation
+  /// `events.manage` only). Always false on session lists, which follow
+  /// `Event.stationSessionCheckIn` instead (CHECK CheckInList_station_custom_only).
+  stationEnabled       Boolean   @default(false)
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
 
   event   Event               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  session EventSession?       @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   records CheckInListRecord[]
   history CheckInListEvent[]
 
@@ -2344,7 +2363,7 @@ model CheckInListRecord {
   listId      String
   rsvpId      String
   actorUserId String?
-  /// `online`, `mobile-scan` or `mobile-manual` (`CheckInListRecord_known_source`).
+  /// `online`, `mobile-scan`, `mobile-manual` or `venue-station` (`CheckInListRecord_known_source`).
   source      String
   checkedInAt DateTime @default(now())
 
@@ -2517,6 +2536,10 @@ model InstanceSetting {
   /// updates): the PassKit web service, APNs pushes and Google object patches.
   /// Off until a super admin turns it on.
   walletLiveUpdatesEnabled    Boolean   @default(false)
+  /// Google Sheets sync (docs/INTEGRATIONS.md, "Google Sheets"): lets
+  /// organisation admins connect Google accounts through the instance Google
+  /// client with the drive.file scope. Off until a super admin turns it on.
+  googleSheetsSyncEnabled     Boolean   @default(false)
   /// Daily bounce and complaint rates that raise an operational alert
   /// (docs/EMAIL_BOUNCES.md), in basis points (1 = 0.01%). Null uses the
   /// defaults, 500 (5%) and 30 (0.3%). CHECKs keep 1..10000.

@@ -76,6 +76,8 @@ export async function loadRegistrations(client: PersonalDataClient, { userId }: 
       dayCheckIns: { select: { day: true, checkedInAt: true }, orderBy: { day: "asc" }, take: 31 },
       // Personal agenda: the starred sessions' titles and planned starts only.
       agendaItems: { select: { createdAt: true, session: { select: { title: true, startDateTime: true } } }, orderBy: { session: { startDateTime: "asc" } }, take: 1000 },
+      // Sponsor leads: which sponsor, which fields and when; never the sponsor's booth code.
+      sponsorLeads: { select: { sharesName: true, sharesEmail: true, consentAt: true, consentVersion: true, sponsor: { select: { name: true } } }, orderBy: { consentAt: "asc" }, take: 500 },
       event: { select: { title: true, startDateTime: true, endDateTime: true, timezone: true, organisation: { select: { name: true } } } },
       eventInstance: { select: { startDateTime: true, endDateTime: true, series: { select: { title: true, timezone: true, organisation: { select: { name: true } } } } } },
       answers: { select: { ...answerSelect, field: { select: { label: true } } }, orderBy: { field: { sortOrder: "asc" } }, take: 200 },

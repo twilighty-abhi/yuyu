@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   pooled: vi.fn(),
   rate: vi.fn(),
   retention: vi.fn(),
+  bounceMailbox: vi.fn(),
 }));
 vi.mock("@/lib/outbox", () => ({ deliverOutboxBatchWithCount: mocks.deliver }));
 vi.mock("@/lib/db", () => ({ prisma: {} }));
@@ -31,6 +32,7 @@ vi.mock("@/lib/integrations/worker", () => ({ runIntegrationSyncBatch: mocks.int
 vi.mock("@/lib/wallet/updates", () => ({ runWalletUpdates: mocks.wallet }));
 vi.mock("@/lib/retention", () => ({ purgeExpiredOperationalData: mocks.purge }));
 vi.mock("@/lib/retention/job", () => ({ runRetentionPolicies: mocks.retention }));
+vi.mock("@/lib/email/bounceMailbox", () => ({ pollBounceMailbox: mocks.bounceMailbox }));
 vi.mock("@/lib/operationalHeartbeat", () => ({
   recordOutboxSchedulerStarted: mocks.started,
   recordOutboxSchedulerSuccess: mocks.success,
@@ -54,6 +56,33 @@ describe("outbox scheduler", () => {
     mocks.integrations.mockResolvedValue({ synced: 1, failed: 0, written: 3, deleted: 0 });
     mocks.wallet.mockResolvedValue({ checked: 0, changed: 0, pushed: 0, patched: 0, failed: 0 });
     mocks.retention.mockResolvedValue(null);
+    mocks.bounceMailbox.mockResolvedValue({ status: "disabled" });
+  });
+
+  it("polls the bounce mailbox beside the drain and reports it only when it is on", async () => {
+    const result = await runOutboxScheduler();
+    expect(mocks.bounceMailbox).toHaveBeenCalledTimes(1);
+    expect(result).not.toHaveProperty("bounceMailbox");
+    mocks.bounceMailbox.mockResolvedValue({ status: "ok", read: 2, recorded: 1 });
+    await expect(runOutboxScheduler()).resolves.toMatchObject({ sent: 2, bounceMailbox: { status: "ok", read: 2, recorded: 1 } });
+    // A poll that fails never fails the pass.
+    mocks.bounceMailbox.mockRejectedValue(new Error("imap"));
+    await expect(runOutboxScheduler()).resolves.toMatchObject({ sent: 2 });
+    expect(mocks.failure).not.toHaveBeenCalled();
+  });
+
+  it("never waits for a slow bounce mailbox poll past its limit", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.bounceMailbox.mockReturnValue(new Promise(() => undefined));
+      const pass = runOutboxScheduler();
+      await vi.advanceTimersByTimeAsync(46_000);
+      const result = await pass;
+      expect(result).toMatchObject({ sent: 2 });
+      expect(result).not.toHaveProperty("bounceMailbox");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("runs the daily retention job in the pass and never lets it fail the pass", async () => {

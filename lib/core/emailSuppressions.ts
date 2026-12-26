@@ -22,8 +22,9 @@ import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
  *   reported (no more of its non-essential mail), counted against it.
  *
  * Each recorder adds to the day's counts in the same transaction. The send
- * time source (SMTP) is wired in lib/outbox.ts; the bounce mailbox and
- * provider webhooks (roadmap 1.3 parts 2 and 3) call the same functions.
+ * time source (SMTP) is wired in lib/outbox.ts, the bounce mailbox in
+ * lib/core/bounceMailboxReports.ts; provider webhooks (roadmap 1.3 part 3)
+ * call the same functions.
  * Nothing here logs or audits a key.
  */
 
@@ -97,6 +98,11 @@ export async function recordSoftBounce(input: { emailKey: string; source: EmailS
   });
 }
 
+/** True for the foreign key error of an organisation deleted between a check and an insert. */
+export function isDeletedOrganisationError(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003";
+}
+
 /**
  * Records a complaint (the recipient reported the email as spam): no more
  * non-essential mail from that organisation to the address, and one
@@ -108,7 +114,7 @@ export async function recordComplaint(input: { emailKey: string; organisationId:
     return await client.$transaction((tx) => recordComplaintIn(tx, input));
   } catch (error) {
     // The organisation was deleted between the check and the insert.
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") return { recorded: false };
+    if (isDeletedOrganisationError(error)) return { recorded: false };
     throw error;
   }
 }

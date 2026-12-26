@@ -6,8 +6,10 @@ Roadmap 2027 item 6.2, part 1 (`feat/sponsor-portal`): sponsor contacts with a
 private portal link, profile changes that wait for approval, an organiser
 checklist of deliverables, and emailing a sponsor's share kit. Part 2
 (`feat/sponsor-staff`): [staff passes](#staff-passes), booth staff a sponsor
-names who get confirmed tickets outside capacity. Lead capture and the
-sponsor report are later parts (`feat/sponsor-leads`, `feat/sponsor-report`).
+names who get confirmed tickets outside capacity. Part 3
+(`feat/sponsor-leads`): [leads](#leads), guests who choose to share their
+name or email with a sponsor, from its booth QR or their own ticket. The
+sponsor report is a later part (`feat/sponsor-report`).
 The portal never takes money: it tracks deliverables, never payments or
 invoices.
 
@@ -36,6 +38,8 @@ an empty checklist, nothing is emailed, and no public route answers.
 | `EventSponsorDeliverable` | One checklist item per event: `title`, `description`, `dueOn` (a `DATE` in the event's time zone), `requiresFile`, `tiers` (empty means every sponsor), `sortOrder`. At most 30 per event, counted under the `Event` row lock |
 | `EventSponsor.staffPassLimit` | How many [staff passes](#staff-passes) the sponsor may name: 0 (the default, none) to 100 (CHECK `EventSponsor_staff_pass_limit_range`) |
 | `RSVP.sponsorId` | Marks a registration as one of the sponsor's staff passes (`ON DELETE CASCADE`, indexed). CHECK `RSVP_sponsor_staff_shape`: a one-off event registration that is `CONFIRMED`, not crew, not in a team, not a pass, walk-in or child, with the key `sponsor:<sponsorId>:<email>` (or `removed:<id>` once anonymised); CHECK `RSVP_sponsor_key`: only such a registration uses a `sponsor:` key |
+| `EventSponsor.boothCode` | The sponsor's [booth code](#leads): 128 random bits in base64url (22 characters, CHECK `EventSponsor_booth_code_shape`, unique). Null, the default, means lead capture is off |
+| `SponsorLead` | One guest's choice to share with one sponsor (unique `(sponsorId, rsvpId)`): `sharesName`, `sharesEmail` (CHECK `SponsorLead_shares_something`: at least one), `consentAt` and `consentVersion` (the wording version they saw). Holds which fields, never their values. Cascades with the sponsor and with the registration |
 | `EventSponsorDeliverableSubmission` | One sponsor's progress on one item (unique `(deliverableId, sponsorId)`): `status` `SUBMITTED`, `ACCEPTED` or `CHANGES_REQUESTED`, the sponsor's `note`, an optional private file (`fileKey`, `fileName`, `fileType`, `fileSize`, all or none, at most 5 MB, CHECK), who sent it and when, and the organiser's review |
 
 Everything cascades with its sponsor or event. Contacts that sent a change or
@@ -44,7 +48,11 @@ passes cascade with their sponsor too, but **Page & programme** refuses to
 delete a sponsor that still has staff passes (checked under the sponsor row
 lock), so tickets are only ever removed in Event page → Sponsors.
 
-Personal data (`docs/PERSONAL_DATA.md`): contacts are personal (name, email,
+Personal data (`docs/PERSONAL_DATA.md`): leads are personal (which
+registration shared what with which sponsor, and when): they are in the
+personal export with each registration, deleted when the registration is
+anonymised (account deletion, retention) and with a cancelled registration.
+Contacts are personal (name, email,
 link digest, invitation and opening times); they are not linked to an
 account, so the personal export leaves them out and account deletion does not
 touch them; the organiser removes a contact, and it goes with its sponsor or
@@ -133,6 +141,7 @@ admins and custom roles), matches records through that event, and is audited:
 | Mark an item done (with or without a submission), ask for changes (note), reopen | `SPONSOR_DELIVERABLE_REVIEWED` (`decision`) |
 | Email the share kit to every contact | `SPONSOR_SHARE_KIT_EMAILED` (`recipients`) |
 | Set a sponsor's staff pass limit; remove a staff pass | `SPONSOR_STAFF_LIMIT_SET` (`limit`), `SPONSOR_STAFF_REMOVED` (`byOrganiser`, `checkedIn`) |
+| Turn lead capture on or off; replace the booth code | `SPONSOR_LEAD_CAPTURE_SET` (`enabled`), `SPONSOR_BOOTH_CODE_REPLACED` |
 
 Approval is a compare-and-set from `PENDING`, so two organisers approving at
 once apply it once. Approving copies the description and website, and the
@@ -214,6 +223,82 @@ gets a confirmed ticket that never takes a guest place.
   email checks), their own registration answers first; the pass answers only
   when it is the only one.
 
+## Leads
+
+Part 3 of the portal. Guests choose to share their name, their email or both
+with a sponsor they meet; the sponsor sees and downloads what each chose.
+Lead capture is attendee-initiated only (recommended option accepted by the owner, 2026-12-25): **the
+ticket QR is never used for leads**, because it is the guest's bearer
+ticket, and sponsors never scan anyone.
+
+- **The organiser's switch.** In Event page → Sponsors each sponsor has
+  **Let guests share their details with this sponsor** (off by default). On
+  makes a booth code (`generateSponsorBoothCode`, `lib/sponsorBoothCode.ts`)
+  and shows its QR and link, with **Download QR (SVG)** for the booth sign.
+  **Replace booth code** retires the printed code at once; off clears it.
+  Leads already shared stay either way, until each guest withdraws.
+  Organisers see each sponsor's lead count, never who shared (audited as
+  `SPONSOR_LEAD_CAPTURE_SET`, `SPONSOR_BOOTH_CODE_REPLACED`).
+- **The booth code is stored as it is**, unlike the portal link: organisers
+  and the sponsor show it again to reprint the sign, and it only lets a
+  registered guest offer their own details to that sponsor. It is never
+  logged, audited, put in a webhook or shown in an error (see
+  [Decisions](DECISIONS.md)).
+- **The booth page** `/sponsor/booth/:code` (under the reserved `/sponsor/`
+  prefix, so it never shadows an organisation slug) checks the code's shape
+  before any lookup and answers a plain 404 for an unknown or retired code, a
+  sponsor whose lead capture is off, or an event that isn't live (published
+  with its website released). It is `force-dynamic`, `noindex`,
+  `Referrer-Policy: no-referrer` (`next.config.ts`) and `private, no-store`
+  (`proxy.ts`). It asks "Share your details with *Sponsor*?" and shows exactly
+  what would be sent:
+  - signed in: the person's own earliest confirmed registration for the
+    event, with their account's name and email;
+  - otherwise, a ticket saved in this browser when the guest registered here
+    (`yuyu:rsvp:<org>:e:<event>`), with the email masked (`a•••@example.org`),
+    since whoever holds a ticket link sees the ticket, not the address;
+  - otherwise, how to sign in or share from the ticket page.
+- **The ticket page** lists the event's published sponsors with lead capture
+  on under **Share with sponsors**, and every sponsor the registration shared
+  with, each with **Change what I share** and **Withdraw**. Hidden sponsors
+  are never listed there; their own printed code still works.
+- **Who can share.** A confirmed one-off registration that is not a
+  child's, not an event-group pass (one contact email can cover several
+  people) and not this sponsor's own staff pass, with a real address (never
+  an anonymised placeholder). A ticket that belongs to an account shares only
+  with that account signed in, as cancelling does, because sharing hands the
+  person's details to a third party. Guests can share while the event is live
+  and until `SPONSOR_LEADS_HOURS_AFTER_EVENT` (24) hours after it ends.
+- **Consent.** The guest ticks fields and reads the wording
+  (`sponsorLeadConsentText`, version `SPONSOR_LEAD_CONSENT_VERSION`) before
+  **Share**; a form showing an older wording is refused and reloads. The lead
+  records the fields, the time and the version. Sharing again updates the
+  same lead (unique `(sponsorId, rsvpId)`; a double tap retries once and
+  finds the first row). Each share takes `FOR SHARE` on the `EventSponsor`
+  row and re-reads the code, so once an organiser's switch-off or
+  replacement commits, nothing gets in through the old code.
+- **Withdrawing** deletes the lead, from the ticket page (the ticket link
+  alone is enough: it can only take data back) or the booth page, at any
+  time. The sponsor stops seeing the guest at once; a copy already downloaded
+  is the sponsor's responsibility, which the wording says.
+- **What the sponsor sees.** The portal's **Leads** card (shown once lead
+  capture is on or anyone shared): the booth QR, the count, the newest 500
+  leads with only the fields each guest chose, and **Download CSV** with them
+  all (formula-safe cells; audited as `SPONSOR_LEADS_EXPORTED` with the count
+  only). The values are read from the registration now: a cancelled or
+  anonymised registration shows nothing. The portal link is the only
+  credential here too, so a forwarded link shows the leads: the same reason
+  the portal already warns contacts to keep it to themselves.
+- **Audit and rate limits.** Sharing and withdrawing are audited as
+  `SPONSOR_LEAD_SHARED` (`shareName`, `shareEmail`, `updated`, `via`) and
+  `SPONSOR_LEAD_WITHDRAWN` with the sponsor only: no actor and no
+  registration, so the organisation's audit log never says who shared.
+  Limits: `sponsorLead` per signed-in person or per ticket, `sponsorLeadIp`
+  (venue-sized) per client address for ticket holders, `sponsorLeadExport`
+  per portal link and address.
+
+No email is sent for leads, and no webhook or integration carries them.
+
 ## Email
 
 | Outbox kind | Template kind | Sent | Re-checked at delivery |
@@ -242,7 +327,7 @@ category: `rsvp-confirmation` stays `essential`.
 `MANAGE_SPONSORS` is web-only, like `JUDGE`: the mobile API leaves it out of
 `GET /me` collaborations and does not list an event to a collaborator whose
 only mobile-relevant grants are web-only (`hasMobileGrant`). The mobile
-contract is unchanged. The machine API has no sponsor routes. A staff pass
+contract is unchanged, and leads are web-only. The machine API has no sponsor routes. A staff pass
 appears in the mobile guest list and check-in like any confirmed ticket;
 the mobile API cancels and edits registrations through the same
 `lib/core/*` functions, so it refuses a staff pass too.

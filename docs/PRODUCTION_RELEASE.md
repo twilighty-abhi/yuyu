@@ -1267,7 +1267,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'display';
   ```
 
-### `20270208040000_google_sheets_sync`
+### `20270208070000_google_sheets_sync`
 
 - **What it adds.** Google Sheets sync ([Integrations](INTEGRATIONS.md#google-sheets);
   roadmap 7.2, second PR): the column
@@ -1717,6 +1717,33 @@ if they really are invalid. A cleared image simply disappears from its page.
   -- Only if a row came back, with the agreed slug:
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'sponsor';
   ```
+### `20270208040000_api_client_actor`
+
+- **What it adds.** Groundwork for machine API writes ([API](API.md#writes-the-core-actor-no-routes-yet)):
+  nullable `CheckInEvent.actorApiClientId` (no default) with the index
+  `CheckInEvent_actorApiClientId_idx` and the foreign key
+  `CheckInEvent_actorApiClientId_fkey` to `ApiClient` (`ON DELETE SET
+  NULL`); the value `'api'` in the `CheckInEvent_known_source` and
+  `RsvpDayCheckIn_known_source` CHECKs (both dropped and re-added with the
+  longer list); and the CHECK `CheckInEvent_api_actor_source` (only an `'api'`
+  row names an API client). No enum values, no backfill, no new outbox kind.
+  No route writes these values yet.
+- **Locks.** `ALTER TABLE "CheckInEvent"` and `ALTER TABLE "RsvpDayCheckIn"`
+  take ACCESS EXCLUSIVE on each until commit. The index build and the three
+  CHECK validations each scan `CheckInEvent` (or `RsvpDayCheckIn`) once under
+  that lock, and the foreign key briefly locks `ApiClient`; nothing is
+  rewritten. Check-ins and undos wait until it commits: quick, but run it
+  outside doors-open hours. On a large instance, pre-build the index first:
+  `CREATE INDEX CONCURRENTLY IF NOT EXISTS "CheckInEvent_actorApiClientId_idx"
+  ON "CheckInEvent"("actorApiClientId");` (the migration then skips it).
+- **Rollback.** The previous release ignores the column and never writes
+  `'api'`, so an image-only rollback keeps working. The new CHECK value is not
+  an enum value, so no row stops the previous release from reading the door
+  log; while no write routes exist there are no `'api'` rows. To remove the
+  schema once no `'api'` row exists: `ALTER TABLE "CheckInEvent" DROP
+  CONSTRAINT "CheckInEvent_api_actor_source", DROP CONSTRAINT
+  "CheckInEvent_actorApiClientId_fkey", DROP COLUMN "actorApiClientId";` and
+  re-add both known-source CHECKs without `'api'`.
 
 ### `20270208030000_sponsor_staff_passes`
 
@@ -1756,6 +1783,38 @@ if they really are invalid. A cleared image simply disappears from its page.
   DROP INDEX "RSVP_sponsorId_idx";
   ALTER TABLE "RSVP" DROP COLUMN "sponsorId";
   ALTER TABLE "EventSponsor" DROP CONSTRAINT "EventSponsor_staff_pass_limit_range", DROP COLUMN "staffPassLimit";
+  COMMIT;
+  ```
+
+### `20270208060000_sponsor_leads`
+
+- **What it adds.** [Sponsor portal](SPONSOR_PORTAL.md#leads), part 3:
+  nullable `EventSponsor.boothCode` (unique index `EventSponsor_boothCode_key`;
+  CHECK `EventSponsor_booth_code_shape`, 22 base64url characters) and the table
+  `SponsorLead` (unique `(sponsorId, rsvpId)`, indexes on `rsvpId` and
+  `(sponsorId, consentAt)`; CHECKs `SponsorLead_shares_something` and
+  `SponsorLead_consent_version_shape`; foreign keys to `EventSponsor` and
+  `RSVP`, both `ON DELETE CASCADE`). No enum values, no backfill, no new
+  outbox kind; every existing sponsor keeps lead capture off.
+- **Locks.** One transaction. `ADD COLUMN` on `EventSponsor` (nullable, no
+  default) is stored without a rewrite but takes ACCESS EXCLUSIVE on
+  `EventSponsor` until commit; the unique index and the CHECK validation each
+  scan that small table once under it. The new table's foreign keys take SHARE
+  ROW EXCLUSIVE on `EventSponsor` and `RSVP` until commit: reads continue,
+  registration and check-in writes wait for the (short) commit, and nothing is
+  validated because `SponsorLead` is empty.
+- **Rollback.** The previous release ignores the column and the table, so an
+  image-only rollback runs: while it runs, the booth page is a 404, tickets
+  show no **Share with sponsors**, the portal shows no **Leads** card and no
+  one can withdraw (withdrawals wait for the roll forward); leads stay and
+  reappear when rolling forward. To remove the schema (deletes every lead):
+
+  ```sql
+  BEGIN;
+  DROP TABLE "SponsorLead";
+  ALTER TABLE "EventSponsor" DROP CONSTRAINT "EventSponsor_booth_code_shape";
+  DROP INDEX "EventSponsor_boothCode_key";
+  ALTER TABLE "EventSponsor" DROP COLUMN "boothCode";
   COMMIT;
   ```
 
@@ -1923,3 +1982,40 @@ if they really are invalid. A cleared image simply disappears from its page.
   which makes the migration a no-op.
 - **Rollback.** The previous release never uses it; image-only rollback is
   safe. To remove it: `DROP INDEX "CheckInEvent_recordedAt_occurredAt_idx";`.
+
+### `20270208050000_email_bounce_mailbox`
+
+- **What it adds.** Bounce handling, part 2, the bounce mailbox
+  ([Bounce handling](EMAIL_BOUNCES.md#the-bounce-mailbox)): the
+  `InstanceSetting` columns `bounceMailboxEnabled BOOLEAN NOT NULL DEFAULT
+  false`, `bounceMailboxAddress`, `bounceImapHost`, `bounceImapPort`
+  (CHECK `InstanceSetting_bounce_imap_port`, 1..65535),
+  `bounceImapSecure BOOLEAN NOT NULL DEFAULT true`, `bounceImapUser`,
+  `bounceImapPasswordEncrypted`, `bounceImapFolder` and
+  `bounceMailboxDeleteReports BOOLEAN NOT NULL DEFAULT true`, with CHECK
+  `InstanceSetting_bounce_mailbox_complete` (on only with an address, host,
+  user and password); the tables `EmailSendRecord` (outbox id, HMAC email
+  key with CHECK `EmailSendRecord_email_key_shape`, organisation, broadcast,
+  times; index on `createdAt`) and `EmailBounceMailboxState` (one row, CHECKs
+  `_single_row` and `_last_error_shape`). No foreign keys, no backfill, no
+  new outbox kind.
+- **New enum values.** None (`BOUNCE_MAILBOX` exists since
+  `20270204150100_email_bounces`).
+- **Locks.** `InstanceSetting` is one row: the new columns are nullable or
+  have a constant default, so PostgreSQL 11+ adds them under a brief ACCESS
+  EXCLUSIVE lock without a rewrite; the CHECKs are added `NOT VALID` and
+  validated separately under SHARE UPDATE EXCLUSIVE. The two new tables have
+  no foreign keys, so no other table is locked.
+- **Configuration.** None required: the mailbox is off until a super-admin
+  sets it up on Super admin → Email. It needs `MFA_ENCRYPTION_KEY` (already
+  required in production) for the VERP mac and the encrypted password;
+  rotating the key makes VERP addresses on mail already sent stop matching.
+  IMAP uses verified TLS 1.2+ in production (implicit TLS on 993, or STARTTLS
+  required), with the existing transport relaxations. The scheduler must
+  allow outbound IMAP from the app servers.
+- **Rollback.** The previous release ignores the columns and tables. While
+  it runs, its worker sends with the plain envelope sender and never polls;
+  reports about those messages are not matched. To remove everything after
+  rolling back for good:
+  `DROP TABLE "EmailSendRecord", "EmailBounceMailboxState";` and
+  `ALTER TABLE "InstanceSetting" DROP CONSTRAINT "InstanceSetting_bounce_imap_port", DROP CONSTRAINT "InstanceSetting_bounce_mailbox_complete", DROP COLUMN "bounceMailboxEnabled", DROP COLUMN "bounceMailboxAddress", DROP COLUMN "bounceImapHost", DROP COLUMN "bounceImapPort", DROP COLUMN "bounceImapSecure", DROP COLUMN "bounceImapUser", DROP COLUMN "bounceImapPasswordEncrypted", DROP COLUMN "bounceImapFolder", DROP COLUMN "bounceMailboxDeleteReports";`.

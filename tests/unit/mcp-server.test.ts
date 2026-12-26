@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/auth", () => ({ auth: async () => null }));
 vi.mock("next/server", async (importOriginal) => ({ ...(await importOriginal<typeof import("next/server")>()), after: vi.fn() }));
 
-import { API_PERSONAL_DATA_SCOPES, API_SCOPES } from "@/lib/api/v1/scopes";
+import { API_PERSONAL_DATA_SCOPES, API_SCOPES, API_WRITE_SCOPES } from "@/lib/api/v1/scopes";
 import {
   MCP_RESOURCE_USAGE_KEY,
   MCP_TOOLS,
@@ -25,14 +25,16 @@ import { AGENT_EMAIL_GUIDE_PATH } from "@/lib/emailTemplates/agentGuide";
 const root = resolve(import.meta.dirname, "../..");
 
 describe("MCP tool catalogue", () => {
-  it("gives every tool a known group, a read scope other than mcp:use, a title and a description", () => {
+  it("gives every tool a known group, a read or write scope other than mcp:use, a title and a description", () => {
     for (const name of MCP_TOOL_NAMES) {
       const tool = MCP_TOOLS[name];
       expect(name).toMatch(/^[a-z][a-z_]+$/);
       expect(MCP_TOOL_GROUPS).toContain(tool.group);
       expect(API_SCOPES).toContain(tool.scope);
       expect(tool.scope).not.toBe("mcp:use");
-      expect(tool.scope).toMatch(/:read$/);
+      // Tools that change data need a write scope; every other tool a read scope.
+      if (tool.access === "write") expect(API_WRITE_SCOPES as readonly string[], name).toContain(tool.scope);
+      else expect(tool.scope, name).toMatch(/:read$/);
       expect(tool.title.trim()).not.toBe("");
       expect(tool.description.trim()).toMatch(/\.$/);
     }

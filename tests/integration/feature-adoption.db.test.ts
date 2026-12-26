@@ -69,7 +69,7 @@ describe("loadFeatureAdoption", () => {
     const data = await loadFeatureAdoption();
     const keys = data.features.map((row) => row.key);
     expect(new Set(keys).size).toBe(keys.length);
-    expect(keys).toEqual(expect.arrayContaining([...EVENT_FEATURES.map((row) => row.key), "series", "eventGroups", "webhooks", "api", "apiWiderReads", "walletPasses", "walletLiveUpdates", "apiPeopleReads", "apiWrites", "retention", "customRoles", "coOrganiserPresets", "mcp"]));
+    expect(keys).toEqual(expect.arrayContaining([...EVENT_FEATURES.map((row) => row.key), "series", "eventGroups", "webhooks", "api", "apiWiderReads", "walletPasses", "walletLiveUpdates", "apiPeopleReads", "apiWrites", "retention", "customRoles", "coOrganiserPresets", "mcp", "mcpChanges"]));
   });
 
   it("counts organisations with AI assistants (MCP) on and their recent calls", async () => {
@@ -87,6 +87,24 @@ describe("loadFeatureAdoption", () => {
     expect(feature(after, "mcp").organisations - feature(before, "mcp").organisations).toBe(1);
     expect(feature(after, "mcp").recent! - feature(before, "mcp").recent!).toBe(4);
     expect(feature(after, "mcp").recentLabel).toBe("calls");
+  });
+
+  it("counts organisations that let AI assistants change data, and drafts assistants saved", async () => {
+    const before = await loadFeatureAdoption();
+    const changes = await organisation();
+    const readsOnly = await organisation();
+    const switchedOff = await organisation();
+    await prisma.organisationMcpSettings.createMany({ data: [
+      { organisationId: changes, enabled: true, toolGroups: ["events", "email_templates"] },
+      { organisationId: readsOnly, enabled: true, toolGroups: ["events", "registrations"] },
+      { organisationId: switchedOff, enabled: false, toolGroups: ["registration_changes"] },
+    ] });
+    const client = await prisma.apiClient.create({ data: { organisationId: changes, name: "Drafting assistant" } });
+    await prisma.auditEvent.create({ data: { action: "EMAIL_TEMPLATE_DRAFT_SAVED", actorApiClientId: client.id, organisationId: changes } });
+    const after = await loadFeatureAdoption();
+    expect(feature(after, "mcpChanges")).toMatchObject({ group: "Organisation", recentLabel: "email drafts saved" });
+    expect(feature(after, "mcpChanges").organisations - feature(before, "mcpChanges").organisations).toBe(1);
+    expect(feature(after, "mcpChanges").recent! - feature(before, "mcpChanges").recent!).toBe(1);
   });
 
   it("counts organisations with active custom roles and with co-organiser presets", async () => {

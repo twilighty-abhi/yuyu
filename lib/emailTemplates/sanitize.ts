@@ -14,7 +14,7 @@ import {
   variableTypes,
   type EmailTemplateId,
 } from "./catalog";
-import { lineIndex, MAX_TEMPLATE_ERRORS, parseTemplate, templateReferences, type TemplateIssue, type TemplateNode, type TemplateValueType } from "./engine";
+import { lineIndex, MAX_TEMPLATE_ERRORS, parseTemplate, shownWheneverSet, templateReferences, type TemplateIssue, type TemplateNode, type TemplateValueType } from "./engine";
 
 /*
  * Sanitising and checking organisation email templates
@@ -317,7 +317,9 @@ export function isFullEmailDocument(html: string): boolean {
   return /<(html|body)\b/i.test(html);
 }
 
-type Placement = { name: string; tag: string; attribute: string | null; whole: boolean; inStyle: boolean; inTitle: boolean };
+type VarNode = Extract<TemplateNode, { type: "var" }>;
+
+type Placement = { name: string; node: VarNode; tag: string; attribute: string | null; whole: boolean; inStyle: boolean; inTitle: boolean };
 
 /**
  * Where each value ends up in the HTML: text, or which attribute and whether
@@ -329,15 +331,15 @@ type Placement = { name: string; tag: string; attribute: string | null; whole: b
  */
 function placements(nodes: TemplateNode[]): { placements: Placement[]; inAttributeNames: string[]; misplacedConditions: string[] } {
   const prefix = `yv${randomBytes(6).toString("hex")}`;
-  const names: string[] = [];
+  const vars: VarNode[] = [];
   const conditions: string[] = [];
   const flatten = (list: TemplateNode[]): string =>
     list
       .map((node) => {
         if (node.type === "text") return node.value;
         if (node.type === "var") {
-          names.push(node.name);
-          return `${prefix}v${names.length - 1}z`;
+          vars.push(node);
+          return `${prefix}v${vars.length - 1}z`;
         }
         conditions.push(`${node.negate ? "#unless" : "#if"} ${node.name}`);
         const mark = `${prefix}c${conditions.length - 1}z`;
@@ -351,10 +353,10 @@ function placements(nodes: TemplateNode[]): { placements: Placement[]; inAttribu
   const stack: string[] = [];
   const marker = new RegExp(`${prefix}([vc])(\\d+)z`, "g");
   const wholeValue = new RegExp(`^${prefix}v\\d+z$`);
-  const visit = (text: string, onValue: (name: string) => void) => {
+  const visit = (text: string, onValue: (node: VarNode) => void) => {
     for (const match of text.matchAll(marker)) {
       if (match[1] === "c") misplaced.add(conditions[Number(match[2])]!);
-      else onValue(names[Number(match[2])]!);
+      else onValue(vars[Number(match[2])]!);
     }
   };
   const parser = new Parser(
@@ -362,11 +364,11 @@ function placements(nodes: TemplateNode[]): { placements: Placement[]; inAttribu
       onopentag(name, attributes) {
         stack.push(name);
         for (const [attribute, value] of Object.entries(attributes)) {
-          visit(attribute, (variable) => inAttributeNames.push(variable));
+          visit(attribute, (variable) => inAttributeNames.push(variable.name));
           const whole = wholeValue.test(value.trim());
-          visit(value, (variable) => found.push({ name: variable, tag: name, attribute, whole, inStyle: false, inTitle: false }));
+          visit(value, (variable) => found.push({ name: variable.name, node: variable, tag: name, attribute, whole, inStyle: false, inTitle: false }));
         }
-        visit(name, (variable) => inAttributeNames.push(variable));
+        visit(name, (variable) => inAttributeNames.push(variable.name));
       },
       onclosetag() {
         stack.pop();
@@ -379,7 +381,8 @@ function placements(nodes: TemplateNode[]): { placements: Placement[]; inAttribu
           if (match[1] === "c") {
             if (inStyle || inTitle) misplaced.add(conditions[Number(match[2])]!);
           } else {
-            found.push({ name: names[Number(match[2])]!, tag, attribute: null, whole: false, inStyle, inTitle });
+            const variable = vars[Number(match[2])]!;
+            found.push({ name: variable.name, node: variable, tag, attribute: null, whole: false, inStyle, inTitle });
           }
         }
       },
@@ -420,6 +423,25 @@ function placementError(placement: Placement, type: TemplateValueType): string |
   if (type === "flag") return `${value} is a yes/no switch: use it as {{#if ${placement.name}}}, not as a value.`;
   if (type === "imageUrl") return null;
   return null;
+}
+
+/**
+ * Why a required value does not count: missing, only tested in a condition,
+ * or shown only on some paths (or only where nobody sees it).
+ */
+function requiredValueMessage(id: EmailTemplateId, name: string, type: TemplateValueType | undefined, use: { asValue: boolean } | undefined): string {
+  const value = `{{${name}}}`;
+  if (id === EMAIL_LAYOUT_KIND) {
+    if (!use) return "The layout must include {{content}} where each email's content goes.";
+    if (!use.asValue) return "The layout must show {{content}}, not only test it: {{#if content}} checks whether there is content but does not put it in the email. Put {{content}} where each email's content goes.";
+    return "The layout must show {{content}} in every email: put it outside any condition (or inside {{#if content}}), not only in an {{else}}, under a condition on another value, or in the <title>.";
+  }
+  if (!use) return `This email must include ${value}: it is the reason the email is sent.`;
+  const how = type === "html" ? `on its own between tags` : `as a whole link destination (href="${value}") or as visible text`;
+  if (!use.asValue) {
+    return `This email must show ${value}, not only test it: {{#if ${name}}} checks whether it is there but does not put it in the email. Insert ${value} ${how}; it is the reason the email is sent.`;
+  }
+  return `This email must show ${value} every time it is sent: it is only shown in an {{else}}, under a condition on another value, or where readers do not see it (such as the <title>). Insert ${value} ${how} outside any condition, or inside {{#if ${name}}}.`;
 }
 
 export type TemplateCheck = {
@@ -492,17 +514,13 @@ export function checkEmailTemplate(id: EmailTemplateId, source: string, subject:
   if (original.errors.length === 0) issues.push(...parsed.errors.map((error) => ({ ...error, message: `After cleaning: ${error.message}` })));
   const types = variableTypes(id);
   const references = templateReferences(parsed.nodes);
-  for (const name of requiredFor(id)) {
-    if (!references.has(name)) {
-      issues.push({
-        severity: "error",
-        message: id === EMAIL_LAYOUT_KIND
-          ? "The layout must include {{content}} where each email's content goes."
-          : `This email must include {{${name}}}: it is the reason the email is sent.`,
-      });
-    }
-  }
   const { placements: found, inAttributeNames, misplacedConditions } = placements(parsed.nodes);
+  // A required value counts only where a reader sees it: visible text or a link destination.
+  const seen = new Set(found.filter((placement) => !placement.inStyle && !placement.inTitle && (placement.attribute === null || placement.attribute === "href")).map((placement) => placement.node));
+  for (const name of requiredFor(id)) {
+    if (shownWheneverSet(parsed.nodes, name, (node) => seen.has(node))) continue;
+    issues.push({ severity: "error", message: requiredValueMessage(id, name, types[name], references.get(name)) });
+  }
   for (const condition of misplacedConditions) {
     issues.push({ severity: "error", message: `{{${condition}}} must start and end between tags: put the whole element (or whole text) inside the condition, not part of a tag, an attribute, a <style> block or the <title>.` });
   }

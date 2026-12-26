@@ -28,11 +28,27 @@ export default async function EmailTemplatesPage({ params }: { params: Promise<{
     if (!row) return <><Chip tone="neutral" size="sm">Yuyu&apos;s design</Chip>{draft}</>;
     return (
       <>
-        <Chip tone="success" size="sm">
-          {row.fullDocument ? "Custom HTML" : "Customised"}
-        </Chip>
+        {row.needsAttention ? (
+          <Chip tone="warning" size="sm">Needs attention</Chip>
+        ) : (
+          <Chip tone="success" size="sm">
+            {row.fullDocument ? "Custom HTML" : "Customised"}
+          </Chip>
+        )}
         {draft}
       </>
+    );
+  };
+  // A saved template that no longer passes its checks is not used until it is fixed.
+  const attention = (id: string) => {
+    const row = saved.get(id as never);
+    if (!row?.needsAttention) return null;
+    return (
+      <span className="mt-0.5 block text-caption text-warning-fg">
+        {id === EMAIL_LAYOUT_KIND
+          ? "Not in use: it no longer passes the checks, so emails go out in Yuyu's design. Open it to see what to fix."
+          : "Not in use: it no longer passes the checks, so Yuyu sends its own email. Open it to see what to fix."}
+      </span>
     );
   };
   const updated = (id: string) => {
@@ -69,6 +85,7 @@ export default async function EmailTemplatesPage({ params }: { params: Promise<{
             The header, brand colour and footer around every email below. Start here: one layout restyles them all.
           </span>
           {layout ? <span className="mt-1 block text-caption text-ink-muted">{updated(EMAIL_LAYOUT_KIND)}</span> : null}
+          {attention(EMAIL_LAYOUT_KIND)}
         </span>
         <ChevronRight aria-hidden className="hidden size-5 text-ink-muted group-hover:text-ink sm:block" />
       </Link>
@@ -92,6 +109,7 @@ export default async function EmailTemplatesPage({ params }: { params: Promise<{
                       </span>
                       <span className="mt-0.5 block text-caption text-ink-muted">{kind.description}</span>
                       {saved.has(kind.id) ? <span className="mt-0.5 block text-caption text-ink-muted">{updated(kind.id)}</span> : null}
+                      {attention(kind.id)}
                     </span>
                     <ChevronRight aria-hidden className="size-4 shrink-0 text-ink-muted group-hover:text-ink" />
                   </Link>

@@ -115,8 +115,16 @@ again before every send:
    checked. Conditions nest at most 20 deep, and at most 25 errors are
    reported. So an organisation can never append a recipient's private link to
    another address.
-5. Required values must be present, and the layout must contain
-   `{{content}}`.
+5. Required values must be **shown**, not only tested, and the layout must
+   show `{{content}}`. A required value counts only where it is inserted as
+   visible text or a link destination (`href`; not the `<title>`, a `<style>`
+   block or another attribute), on a path that renders whenever the value is
+   set: outside any condition, inside conditions on that same value
+   (`{{#if ticketUrl}}`, or the `{{else}}` of `{{#unless ticketUrl}}`), or in
+   both branches of a condition on another value (`shownWheneverSet` in
+   `engine.ts`). Only testing it (`{{#if ticketUrl}}Ready.{{/if}}`), inserting
+   it only in the `{{else}}` of its own `{{#if}}`, or only under a condition on
+   another value is an error that names the value and says it must be shown.
 
 Errors stop a save. Warnings (missing alt text; a full document that skips the
 layout; a layout, or a complete email of an opt-out-able kind, without
@@ -144,9 +152,11 @@ wording) is rendered with the recipient's values, then placed in the layout
 (the organisation's or the **Standard** layout, which reproduces Yuyu's frame
 with the instance header and footer). Content that is a whole document
 (`<html>` or `<body>`) is sent as it is. The plain-text part is generated from
-the content. As a last layer the finished HTML is sanitised again and every
-private link must appear only as a whole `href` or visible text; otherwise the
-built-in email is sent. Checked templates are cached per process by a digest
+the content. Each required value, exactly as rendered, must appear in the
+rendered content (a link that is not a valid `http(s)` address renders as
+nothing), and the content in the rendered layout. As a last layer the
+finished HTML is sanitised again and every private link must appear only as
+a whole `href` or visible text; otherwise the built-in email is sent. Checked templates are cached per process by a digest
 of their source, so a large send checks each template once. Organisation values (`organisation`, `organisationUrl`,
 `platformName`, `accentColor`, `accentTextColor`) always win over a kind's
 values.
@@ -156,8 +166,13 @@ At delivery the outbox passes `OutboxMessage.organisationId` to each sender
 `lib/emailTemplates/store.ts`. That reads only the layout and the kind's row
 for that organisation (one indexed query; nothing without an organisation) and
 returns null, so the sender keeps its built-in HTML, when the organisation has
-neither, when a template no longer passes its checks, when a required value is
-empty, or on any error. It never throws and never logs template content or
+neither, when a template no longer passes its checks (for example one saved
+before the required-value rule above, 2026-12-26, that only tested its link),
+when a required value is empty or missing from the rendered email, or on any
+error. Settings → Email templates marks a saved template that no longer
+passes **Needs attention** (`needsAttention` from
+`listOrganisationEmailTemplates`, the same `prepareTemplate` decision
+delivery makes). It never throws and never logs template content or
 values. Attachments such as the `.ics` invite are unchanged.
 
 ## Drafts from AI assistants

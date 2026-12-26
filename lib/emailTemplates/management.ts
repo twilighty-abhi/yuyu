@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import { getInstanceBranding } from "@/lib/instanceBrandingSettings";
 import { EMAIL_LAYOUT_KIND, isEmailTemplateId, sampleValues, type EmailTemplateId } from "./catalog";
 import { isTemplateColor, type TemplateIssue } from "./engine";
-import { composeTemplatedEmail, type ComposedEmail } from "./render";
+import { composeTemplatedEmail, prepareTemplate, type ComposedEmail } from "./render";
 import { checkEmailTemplate, isFullEmailDocument } from "./sanitize";
 import { layoutContextFor, loadOrganisationEmailDesign } from "./store";
 
@@ -21,6 +21,12 @@ export type EmailTemplateSummary = {
   updatedBy: string | null;
   /** Sent as a whole document, without the layout. */
   fullDocument: boolean;
+  /**
+   * The saved template no longer passes its checks (for example one saved
+   * before a rule was tightened), so Yuyu's own email (or, for the layout,
+   * Yuyu's own design) is sent until it is fixed.
+   */
+  needsAttention: boolean;
 };
 
 export async function listOrganisationEmailTemplates(organisationId: string): Promise<EmailTemplateSummary[]> {
@@ -36,6 +42,8 @@ export async function listOrganisationEmailTemplates(organisationId: string): Pr
         updatedAt: row.updatedAt.toISOString(),
         updatedBy: row.updatedBy?.name?.trim() || row.updatedBy?.email || null,
         fullDocument: row.kind !== EMAIL_LAYOUT_KIND && isFullEmailDocument(row.html),
+        // The same decision delivery makes (render.ts), so the list matches what is sent.
+        needsAttention: prepareTemplate(row.kind, row.html) === null,
       }]
       : [],
   );

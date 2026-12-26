@@ -160,17 +160,17 @@ describe("agent email template guide: worked examples", () => {
     }
   });
 
-  it("shows the gap the guide warns about: a required value used only in a condition passes the check but is not in the email", () => {
-    const section = guide.slice(guide.indexOf("### A mistake the check does not catch"), guide.indexOf("## 12. Pre-flight checklist"));
-    const [example] = [...section.matchAll(EXAMPLE)].map((match) => examples.find((entry) => entry.html === match[5])!);
-    expect(example).toBeDefined();
-    expect(example!.expect).toBe("ok");
-    const check = checkEmailTemplate(example!.kind as EmailTemplateId, example!.html, example!.subject);
-    expect(check.issues).toEqual([]);
-    expect(example!.html).toContain("{{#if ticketUrl}}");
-    expect(example!.html).not.toMatch(/\{\{ticketUrl\}\}/);
-    const email = render(example!, null)!;
-    expect(email.html).not.toContain(String(sampleValues("registration-confirmed").ticketUrl));
+  it("shows the required-value rule: only tested, only in an {{else}} or only under another value is refused, and never sent", () => {
+    const ticketUrl = String(sampleValues("registration-confirmed").ticketUrl);
+    const mistakes = examples.filter((example) => example.kind === "registration-confirmed" && example.expect === "error" && example.message?.startsWith("This email must show {{ticketUrl}}"));
+    expect(mistakes).toHaveLength(3);
+    for (const example of mistakes) {
+      // Saved before the rule existed: delivery checks the stored source again and sends Yuyu's email.
+      expect(composeTemplatedEmail({ kind: "registration-confirmed", content: { html: example.html, subject: example.subject }, layout: null, context, values: sampleValues("registration-confirmed") }), example.html).toBeNull();
+    }
+    const ownCondition = examples.find((example) => example.kind === "registration-confirmed" && example.expect === "ok" && example.html.includes('{{#if ticketUrl}}<p><a href="{{ticketUrl}}">'));
+    expect(ownCondition).toBeDefined();
+    expect(render(ownCondition!, null)!.html).toContain(`href="${ticketUrl}"`);
   });
 
   it("renders every passing example with sample values, alone and inside the guide's layout", () => {

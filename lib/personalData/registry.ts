@@ -168,6 +168,15 @@ export const personalDataRegistry = {
   ApiClient: { personal: false, reason: "A machine identity owned by an organisation." },
   ApiClientScope: { personal: false, reason: "A scope granted to a machine client." },
   ApiCredential: { personal: false, reason: "A machine credential digest and its dates." },
+  ApiIdempotencyKey: {
+    personal: true,
+    about: "A machine API write's stored response, kept 24 hours so a retried request is answered without repeating it (docs/API.md#idempotency): a registration's id and status, never a name, email, answer or token.",
+    fields: ["responseBody"],
+    exportForUser: { excluded: "An integration's request log; the registration itself is in the registrations section." },
+    deleteForUser: { action: "none", reason: "Holds only a registration id and status, no name or email, and is deleted 24 hours after the request." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: { action: "expires", note: "Deleted 24 hours after the first request with the key (lib/retention.ts)." },
+  },
   OrganisationMcpSettings: { personal: false, reason: "An organisation's AI assistants (MCP) switch and allowed tool groups; who changed them is in the audit log." },
   McpUsageDay: { personal: false, reason: "Daily counts of MCP calls per organisation and tool; nothing about the assistant, the credential or what was read. Deleted after 90 days." },
   OrganisationInvite: {

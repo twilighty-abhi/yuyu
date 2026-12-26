@@ -1,0 +1,14 @@
+{
+  "title": "Repair café",
+  "description": "Bring something broken.\n\nVolunteers help you fix it.",
+  "startDateTime": "2030-05-04T10:00",
+  "endDateTime": "2030-05-04T13:00",
+  "timezone": "Europe/Berlin",
+  "location": "Community hall, Example Street 1",
+  "isOnline": false,
+  "mapLinkUrl": null,
+  "capacity": 40,
+  "privacyType": "PUBLIC",
+  "tags": ["repair", "community"],
+  "registrationClosesAt": "2030-05-03T18:00:00.000Z"
+}

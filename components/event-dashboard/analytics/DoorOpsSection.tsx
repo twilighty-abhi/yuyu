@@ -22,6 +22,7 @@ const SOURCE_ORDER: Array<{ key: DoorSource; tone: string }> = [
   { key: "mobile", tone: "bg-primary" },
   { key: "station", tone: "bg-success-solid" },
   { key: "offline", tone: "bg-brand-marigold" },
+  { key: "api", tone: "bg-ink-muted" },
 ];
 
 function plural(count: number, one: string, many = `${one}s`) {

@@ -385,6 +385,23 @@ try {
       .filter((name) => !apiActorConstraints.some((row) => row.conname === name && String(row.definition).includes("'api'")))
       .map((name) => `${name}:api`),
   );
+  // Machine API idempotency keys (20270209070000_api_idempotency_keys).
+  const [idempotencyTables, idempotencyConstraints, idempotencyIndexes] = await Promise.all([
+    prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'ApiIdempotencyKey'`,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype FROM pg_constraint
+      WHERE conname IN ('ApiIdempotencyKey_digest_length', 'ApiIdempotencyKey_response_shape', 'ApiIdempotencyKey_expiry_after_creation', 'ApiIdempotencyKey_apiClientId_fkey') AND convalidated
+    `,
+    prisma.$queryRaw`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('ApiIdempotencyKey_apiClientId_keyHash_key', 'ApiIdempotencyKey_expiresAt_idx')`,
+  ]);
+  const idempotencyConstraintNames = new Set(idempotencyConstraints.map((row) => row.conname));
+  const idempotencyIndexNames = new Set(idempotencyIndexes.map((row) => row.indexname));
+  missing.push(
+    ...(idempotencyTables.length > 0 ? [] : ["ApiIdempotencyKey"]),
+    ...["ApiIdempotencyKey_digest_length", "ApiIdempotencyKey_response_shape", "ApiIdempotencyKey_expiry_after_creation"].filter((name) => !idempotencyConstraintNames.has(name)),
+    ...(idempotencyConstraints.some((row) => row.conname === "ApiIdempotencyKey_apiClientId_fkey" && row.confdeltype === "c") ? [] : ["ApiIdempotencyKey_apiClientId_fkey:ON DELETE CASCADE"]),
+    ...["ApiIdempotencyKey_apiClientId_keyHash_key", "ApiIdempotencyKey_expiresAt_idx"].filter((name) => !idempotencyIndexNames.has(name)),
+  );
   // Follow an organisation (20270206180100_organisation_followers).
   const [followerTables, followerEventColumns, followerConstraints, followerIndexes] = await Promise.all([
     prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'OrganisationFollower'`,

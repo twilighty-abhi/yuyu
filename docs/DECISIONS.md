@@ -37,10 +37,10 @@ plan left room:
   counted call and the rate limit cannot be multiplied by batching. Requests
   count against the client's existing `apiRead` bucket, shared with `/api/v1`.
 - **The reserved migration prefix was not used.** The orchestrator reserved
-  `20270206020000`, but `feat/roadmap-2027` already holds migrations up to
-  `20270208030000`, and `scripts/check-migration-order.mjs` (run in CI against
-  the base branch) refuses a new migration that sorts before the newest one.
-  The migration is `20270208082000_mcp_server` instead.
+  `20270206020000`, but `feat/roadmap-2027` already held migrations up to
+  `20270208180000` when this merged, and `scripts/check-migration-order.mjs`
+  (run in CI against the base branch) refuses a new migration that sorts
+  before the newest one. The migration is `20270208190000_mcp_server` instead.
 - **Two tools beyond the plan's list.** `list_series` (to find a series id for
   `list_series_dates`) and `list_registration_fields` (to read answers by
   question key) wrap existing API reads under existing scopes; without them

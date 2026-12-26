@@ -74,7 +74,7 @@ describe("MCP tool catalogue", () => {
   });
 
   it("uses usage keys the McpUsageDay CHECK accepts", () => {
-    const sql = readFileSync(resolve(root, "prisma/migrations/20270208082000_mcp_server/migration.sql"), "utf8");
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270208190000_mcp_server/migration.sql"), "utf8");
     const pattern = /"tool" ~ '([^']+)'/.exec(sql)?.[1];
     expect(pattern).toBeTruthy();
     for (const key of [...MCP_TOOL_NAMES, MCP_RESOURCE_USAGE_KEY]) expect(new RegExp(pattern!).test(key), key).toBe(true);
@@ -165,7 +165,7 @@ describe("MCP usage days", () => {
 
 describe("MCP wiring", () => {
   it("adds two new tables only, cascading with the organisation", () => {
-    const sql = readFileSync(resolve(root, "prisma/migrations/20270208082000_mcp_server/migration.sql"), "utf8");
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270208190000_mcp_server/migration.sql"), "utf8");
     expect(sql).not.toMatch(/\bDROP\b/i);
     expect(sql).not.toMatch(/ALTER TABLE "(?!OrganisationMcpSettings"|McpUsageDay")/);
     expect(sql).not.toMatch(/^\s*(UPDATE|DELETE FROM|INSERT INTO)\b/m);

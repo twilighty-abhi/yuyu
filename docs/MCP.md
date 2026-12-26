@@ -247,14 +247,20 @@ this order (`checkAuthorizationRequest`):
 1. An unknown `client_id`, or a `redirect_uri` the client did not register,
    is shown on Yuyu's page and never sent anywhere (RFC 6749 section
    4.1.2.1). A parameter sent twice makes the request invalid.
-2. Every other problem goes back to the redirect URI with `error`, `state`
-   and `iss`: `response_type` other than `code`
+2. Signed-out people sign in and come back to the same request, before
+   anything is sent to the client's address. Dynamic registration is open,
+   so the page is never an open redirector for strangers (RFC 9700 section
+   4.11.2).
+3. Every other problem belongs back at the redirect URI with `error`,
+   `state` and `iss`: `response_type` other than `code`
    (`unsupported_response_type`); a missing `code_challenge`, any
    `code_challenge_method` other than `S256` or a malformed challenge
    (`invalid_request`); a foreign `resource` (`invalid_target`); a malformed
    `scope` (`invalid_scope`). Unknown scopes are dropped; no `scope` asks for
-   every scope.
-3. Signed-out people sign in and come back to the same request.
+   every scope. The signed-in member is redirected there only when the
+   client has completed a consent before; for a client that never has, the
+   error is shown on Yuyu's page with a **Return to** link the member may
+   follow (`authorizationErrorDisposition`).
 
 The page shows the assistant's name (marked as its own claim, with its
 declared home page), where the browser will go afterwards (the host, or the
@@ -316,8 +322,9 @@ error bodies with fixed descriptions, never a token or an exception's text.
   (`ymcr_…`) 30 days from their last use; a grant ends 180 days after consent
   however often it is refreshed, and the member connects again. All values
   are 32 random bytes; only SHA-256 digests are stored. A grant is bound to
-  the account's `sessionVersion`, so sign out everywhere, a password reset
-  and an email change end it.
+  the account's `sessionVersion`, so sign out everywhere, a password change
+  or reset, turning two-step verification on or off and an email change end
+  it.
 
 `POST /api/mcp/oauth/revoke` revokes the grant behind an access or refresh
 token of the authenticated client (audited `MCP_CONNECTOR_REVOKED`). Unknown
@@ -369,9 +376,11 @@ OAuth until this table lists them.
 - Removing a member, or a member leaving, revokes their grants in that
   organisation in the same transaction, so rejoining does not restore them
   (`assistantConnectionsRevoked` in the audit metadata). Sign out
-  everywhere, a password reset, an email change and account deletion revoke
-  all of a person's grants and unexchanged codes
-  (`revokeUserBoundCredentials`).
+  everywhere, a password change or reset, turning two-step verification on
+  or off, an email change and account deletion revoke all of a person's
+  grants and unexchanged codes (`revokeMcpGrantsForUser`, directly or from
+  `revokeUserBoundCredentials`). The lists also skip a grant whose
+  `sessionVersion` is no longer the account's.
 
 ### Clean-up
 

@@ -10,6 +10,7 @@ import { attemptSecondFactor, mfaLockedMessage } from "@/lib/mfaLockout";
 import type { ActionResult } from "./org";
 import { revokeAllSessionsForUser } from "@/lib/core/accountSecurity";
 import { revokeUserMobileSessions } from "@/lib/mobileAuth";
+import { revokeMcpGrantsForUser } from "@/lib/core/mcpConnections";
 
 const codeSchema = z.object({ code: z.string().trim().min(6).max(32) });
 
@@ -72,6 +73,7 @@ export async function confirmMfaEnrollment(input: unknown): Promise<ActionResult
     if (updated.count !== 1) return false;
     await tx.verificationToken.deleteMany({ where: { identifier: `mfa:${session.user.id}` } });
     await revokeUserMobileSessions(tx, session.user.id);
+    await revokeMcpGrantsForUser(tx, session.user.id);
     await tx.auditEvent.create({ data: { action: "MFA_ENABLED", actorUserId: session.user.id, targetType: "User", targetId: session.user.id } });
     return true;
   });
@@ -108,6 +110,7 @@ export async function disableMfa(input: unknown): Promise<ActionResult> {
     if (updated.count !== 1) return false;
     await tx.verificationToken.deleteMany({ where: { identifier: `mfa:${session.user.id}` } });
     await revokeUserMobileSessions(tx, session.user.id);
+    await revokeMcpGrantsForUser(tx, session.user.id);
     if (!validTotp) await tx.auditEvent.create({ data: { action: "MFA_RECOVERY_CODE_USED", actorUserId: session.user.id, targetType: "User", targetId: session.user.id, metadata: { context: "disable_mfa" } } });
     await tx.auditEvent.create({ data: { action: "MFA_DISABLED", actorUserId: session.user.id, targetType: "User", targetId: session.user.id } });
     return true;

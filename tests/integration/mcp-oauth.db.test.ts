@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import * as OTPAuth from "otpauth";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventStatus, MembershipRole, RsvpStatus } from "@prisma/client";
@@ -28,6 +28,10 @@ vi.mock("next/server", async (importOriginal) => ({
   },
 }));
 vi.mock("@/lib/auth", () => ({ auth: async () => null }));
+vi.mock("@/lib/actionRateLimit", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/actionRateLimit")>()),
+  isActionRateLimited: async () => false,
+}));
 vi.mock("@/lib/rateLimit", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/rateLimit")>()),
   checkRateLimitById: async () => true,
@@ -62,6 +66,7 @@ import {
   revokeOwnMcpConnection,
 } from "@/lib/core/mcpConnections";
 import { revokeAllSessionsForUser } from "@/lib/core/accountSecurity";
+import { confirmPasswordReset } from "@/app/actions/password-reset";
 import { purgeMcpOAuthData } from "@/lib/mcp/oauth/cleanup";
 import { loadConnectedApps } from "@/lib/personalData/exportLoaders";
 import { MCP_OAUTH_SCOPES } from "@/lib/mcp/oauth/scopes";
@@ -335,10 +340,14 @@ describe.sequential("MCP OAuth for hosted assistants", () => {
       const check = await checkAuthorizationRequest(params, ORIGIN);
       expect(check.kind).toBe("redirect");
       if (check.kind === "redirect") expect(new URL(check.redirectTo).searchParams.get("error")).toBe("invalid_request");
+      // A client that never completed a consent: the page shows the error instead of redirecting.
+      expect(check.kind === "redirect" && check.clientHasConsented).toBe(false);
     }
     const { params, codeVerifier } = await startFlow(client);
     const approved = await consent("owner", params, orgA);
     if (!approved.ok) throw new Error(approved.error);
+    const afterConsent = await checkAuthorizationRequest(base, ORIGIN);
+    expect(afterConsent.kind === "redirect" && afterConsent.clientHasConsented).toBe(true);
     const code = codeFrom(approved.redirectTo);
     const wrong = await tokenPost({ grant_type: "authorization_code", code, redirect_uri: REDIRECT, code_verifier: "x".repeat(64), client_id: client.client_id });
     expect(wrong.status).toBe(400);
@@ -577,6 +586,30 @@ describe.sequential("MCP OAuth for hosted assistants", () => {
     expect((await revoke("ymca_" + "c".repeat(43), revocable.client.client_id)).status).toBe(200);
     expect((await revoke(revocable.tokens.refresh_token!, revocable.client.client_id)).status).toBe(200);
     expect((await rawMcp(revocable.tokens.access_token)).status).toBe(401);
+  });
+
+  it("ends every assistant, and lists none, after a password reset", async () => {
+    const connected = await connectAs("member", orgA);
+    const grant = await grantFor(connected.tokens.access_token);
+    const email = `oauth-member-${suffix}@example.test`;
+    const resetToken = randomBytes(32).toString("hex");
+    await prisma.verificationToken.create({ data: { identifier: `reset:${email}`, token: createHash("sha256").update(resetToken).digest("hex"), expires: new Date(Date.now() + 60_000) } });
+    expect(await confirmPasswordReset({ email, token: resetToken, password: "reset-password-123" })).toEqual({ ok: true, data: { reset: true } });
+    expect((await rawMcp(connected.tokens.access_token)).status).toBe(401);
+    const revoked = await prisma.mcpOAuthGrant.findUniqueOrThrow({ where: { id: grant.id } });
+    expect(revoked.revokedAt).not.toBeNull();
+    expect(revoked.revokedReason).toBe("signout");
+    expect(await listOwnMcpConnections(users.member!)).toEqual([]);
+    expect((await listOrganisationMcpConnections(orgA)).some((row) => row.id === grant.id)).toBe(false);
+  });
+
+  it("does not list a grant whose sign-in version is no longer the account's", async () => {
+    const connected = await connectAs("member", orgA);
+    const grant = await grantFor(connected.tokens.access_token);
+    expect((await listOwnMcpConnections(users.member!)).some((row) => row.id === grant.id)).toBe(true);
+    await prisma.user.update({ where: { id: users.member! }, data: { sessionVersion: { increment: 1 } } });
+    expect((await listOwnMcpConnections(users.member!)).some((row) => row.id === grant.id)).toBe(false);
+    expect((await listOrganisationMcpConnections(orgA)).some((row) => row.id === grant.id)).toBe(false);
   });
 
   it("exports the person's own connections without digests, and cleans up unused registrations", async () => {

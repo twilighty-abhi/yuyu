@@ -17,8 +17,11 @@ import { normaliseMcpOAuthScopes, type McpOAuthScope } from "@/lib/mcp/oauth/sco
  * Grants also end with the access behind them: removing a member or a
  * member leaving revokes their grants in that organisation
  * (revokeMcpGrantsForMembership), and "sign out everywhere", a password
- * reset and account deletion revoke all of a person's grants
- * (revokeMcpGrantsForUser, from revokeUserBoundCredentials).
+ * reset or change, turning MFA on or off, an email change and account
+ * deletion revoke all of a person's grants (revokeMcpGrantsForUser, called
+ * directly or from revokeUserBoundCredentials). The lists also skip a grant
+ * whose sessionVersion is no longer the account's, since such a grant can no
+ * longer authenticate (lib/core/mcpOAuth.ts).
  */
 
 /** At most this many connections are listed on one page. */
@@ -46,12 +49,13 @@ export async function listOwnMcpConnections(userId: string, now = new Date()): P
     orderBy: { createdAt: "desc" },
     take: MCP_CONNECTIONS_LIST_LIMIT,
     select: {
-      id: true, scopes: true, createdAt: true, lastUsedAt: true,
+      id: true, scopes: true, createdAt: true, lastUsedAt: true, sessionVersion: true,
       client: { select: { clientName: true, clientUri: true } },
       organisation: { select: { name: true, slug: true } },
+      user: { select: { sessionVersion: true } },
     },
   });
-  return grants.map((grant) => ({
+  return grants.filter((grant) => grant.sessionVersion === grant.user.sessionVersion).map((grant) => ({
     id: grant.id,
     clientName: grant.client.clientName,
     clientUri: grant.client.clientUri,
@@ -82,12 +86,12 @@ export async function listOrganisationMcpConnections(organisationId: string, now
     orderBy: { createdAt: "desc" },
     take: MCP_CONNECTIONS_LIST_LIMIT,
     select: {
-      id: true, scopes: true, createdAt: true, lastUsedAt: true,
+      id: true, scopes: true, createdAt: true, lastUsedAt: true, sessionVersion: true,
       client: { select: { clientName: true } },
-      user: { select: { name: true, email: true } },
+      user: { select: { name: true, email: true, sessionVersion: true } },
     },
   });
-  return grants.map((grant) => ({
+  return grants.filter((grant) => grant.sessionVersion === grant.user.sessionVersion).map((grant) => ({
     id: grant.id,
     clientName: grant.client.clientName,
     member: { name: grant.user.name, email: grant.user.email },

@@ -1,5 +1,6 @@
 "use server";
 
+import { effectiveStarts, loadProgrammeSessions, queueStarredSessionsMovedPush } from "@/lib/push/notify";
 import {
   ContentVisibility,
   EventPageSectionType,
@@ -741,6 +742,8 @@ export async function saveSession(
     }))
   )
     return sessionFail("Session not found.");
+  // Starred sessions that move notify their guests' push devices (docs/PUSH_NOTIFICATIONS.md).
+  const startsBefore = parsed.data.id ? effectiveStarts(await loadProgrammeSessions(prisma, c.event.id)) : null;
   const { session: savedSession, releasedSlides } = await prisma.$transaction(async (tx) => {
     const session = parsed.data.id
       ? await tx.eventSession.update({ where: { id: parsed.data.id }, data })
@@ -772,6 +775,7 @@ export async function saveSession(
       ? await tx.eventResource.findMany({ where: { eventSessionId: session.id, speakerId: { in: removedSpeakers } }, select: { id: true, assetKey: true } })
       : [];
     if (orphanSlides.length) await tx.eventResource.deleteMany({ where: { id: { in: orphanSlides.map((slide) => slide.id) } } });
+    if (startsBefore) await queueStarredSessionsMovedPush(tx, c.event.id, startsBefore, await loadProgrammeSessions(tx, c.event.id));
     return { session, releasedSlides: orphanSlides.map((slide) => slide.assetKey) };
   });
   await releaseUploads(releasedSlides);

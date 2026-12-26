@@ -7,6 +7,7 @@ import type { ActionResult } from "@/app/actions/org";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { recordAuditEvent } from "@/lib/audit";
 import { prisma } from "@/lib/db";
+import { effectiveStarts, loadProgrammeSessions, queueStarredSessionsMovedPush } from "@/lib/push/notify";
 import { canAccessEvent } from "@/lib/eventAccess";
 
 /*
@@ -71,9 +72,16 @@ export async function setEventSessionDelayForUser(
   if (!parsed.success) return fail("Invalid programme delay.");
   const c = await eventWebsiteContextForUser(actorUserId, parsed.data, EventPermission.PUBLISH_AND_SCHEDULE);
   if (!c) return fail("You do not have permission to manage the programme.");
-  const result = await prisma.eventSession.updateMany({
-    where: { id: parsed.data.sessionId, eventId: c.event.id },
-    data: { delayMinutes: parsed.data.delayMinutes },
+  // A delay carries to later sessions of the track: every starred session
+  // whose start moves notifies its guests' push devices (docs/PUSH_NOTIFICATIONS.md).
+  const startsBefore = effectiveStarts(await loadProgrammeSessions(prisma, c.event.id));
+  const result = await prisma.$transaction(async (tx) => {
+    const updated = await tx.eventSession.updateMany({
+      where: { id: parsed.data.sessionId, eventId: c.event.id },
+      data: { delayMinutes: parsed.data.delayMinutes },
+    });
+    if (updated.count) await queueStarredSessionsMovedPush(tx, c.event.id, startsBefore, await loadProgrammeSessions(tx, c.event.id));
+    return updated;
   });
   if (!result.count) return fail("Session not found.");
   const session = await prisma.eventSession.findFirst({

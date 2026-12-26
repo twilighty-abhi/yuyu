@@ -67,6 +67,69 @@ owner, 2026-12-25). Choices made where the plan left room:
   the share kit go to one named speaker because an organiser pressed a
   button (roadmap rule 6), like the sponsor portal's. The ticket is an
   `rsvp-confirmation` worded for speakers (template kind `speaker-ticket`).
+## 2026-12-25: Sponsor report: counts only, the organiser shares it, the redirect answers only for links the page shows
+
+Roadmap item 6.2, part 4 (`feat/sponsor-report`; [Sponsor portal](SPONSOR_PORTAL.md#report)).
+The roadmap asks for "a sponsor report with section views, website clicks
+(through a counted `/out/sponsor/:id` redirect), booth scans and leads". It
+relies on the owner's earlier answer to open question 6 (sponsor leads are
+attendee-initiated only; recommended option accepted by the owner,
+2026-12-25): the report counts leads, never who shared. Choices made here:
+
+- **Organisers always see the report; the sponsor sees it only once shared.**
+  The report includes the event page's own traffic (Partners section views),
+  which an organisation may not want to give every sponsor. A per-sponsor
+  switch, **Show this report in the sponsor's portal** (off by default,
+  `MANAGE_SPONSORS`, audited), keeps rule 1: a sponsor's portal looks as
+  before until an organiser chooses. It is not limited to "after the event":
+  the organiser decides when, and the portal says the figures are "so far"
+  until the event ends.
+- **"Section views" are views of the Partners section, per event.** The page
+  has one Partners section listing every published sponsor, so counting it
+  per sponsor would only repeat the same number. A view is a page load where
+  at least 30% of the section (or half the screen, for a tall section) came
+  into view, sent once per load by a client beacon through the existing
+  `POST /api/visits` endpoint and page visit counters (Redis, flushed each
+  minute), because a busy event page must not write a database row per view.
+  Per-sponsor impressions (each card scrolled into view) were left out: more
+  requests for little more information.
+- **Every live sponsor link goes through the counted redirect.** The visitor
+  still lands on the same website; the redirect adds counts, not tracking.
+  This follows the precedent of page visits, which are counted for every
+  live event unless the super-admin turns counting off, and the same
+  switch, opt-outs (Do Not Track, Global Privacy Control), crawler filter and
+  organiser rule apply. An organiser's preview links straight to the website.
+  Links carry `rel="sponsored"`.
+- **The redirect answers only when the event page would show the link.** A
+  `302` needs a published sponsor with an `http(s)` website, a published
+  event with its website released, the Partners section not turned off (no
+  saved section row means shown, as on the page) and a viewer allowed to see
+  the page (invite-only events need an invited, signed-in
+  viewer). Anything else is the same empty `404`, so an id never reveals a
+  hidden sponsor, a draft event or an unreleased page, and the target is
+  always a website an organiser saved or approved (not an open redirect).
+  `out` becomes a reserved organisation slug; an organisation that already
+  holds it keeps its pages except `/out/sponsor/*`.
+- **Clicks and booth scans are written straight to PostgreSQL**
+  (`EventSponsorDailyStat`, one upsert per counted click or scan after the
+  response), unlike section views: they are rare by comparison, and a row
+  per sponsor and day keeps contention low. **The same browser counts once
+  per sponsor in 30 minutes**: a rate-limit key over a hash of the client
+  address, user agent and sponsor, which expires and is never stored with
+  the count. Venue guests share a network address, so the address alone
+  would undercount; the per-address ceiling (`sponsorCountIp`, 1,500 a
+  minute) only bounds inflation. Organisers opening a booth page are counted
+  like anyone else (once per 30 minutes).
+- **Days are UTC days**, as page visits are; the report says so.
+- **The migration name sorts after the latest migration**
+  (`20270209100000_sponsor_report`) rather than the reserved
+  `20270204080000` prefix, which would sort before migrations already on the
+  integration branch (roadmap rule 4).
+
+Revisit if sponsors need per-sponsor impressions, if an organisation needs
+the report emailed (it would be an organiser-pressed send under rule 6), or
+if counting moves to a consent-based model.
+
 ## 2026-12-25: Machine API writes: thin routes over the actor core, a required idempotency key, ids-only answers
 
 Roadmap item 7.1, writes ([API](API.md#writes)). The routes the core actor
@@ -723,6 +786,26 @@ the plan left room:
   would also sort before `20270205020000_speaker_call`, which creates the
   table).
 
+## 2026-12-25: Push notifications, part 1: per-device choices, the browsers' push services only, notices queued with the change they describe
+
+Roadmap item 5.4 ([Push notifications](PUSH_NOTIFICATIONS.md)), part 1 (web push and the queue). Decisions this work relies on:
+
+- **Guests without an account may turn push on from their ticket page** (owner decision: open question 7, recommended option accepted by the owner, 2026-12-25). The ticket link is the only credential, as for the ticket itself, and reaches that registration's devices only. A ticket that belongs to an account uses the account's devices instead (Account → Notifications), so one person never manages two sets of devices for one registration.
+- **"Preferences use the categories from 1.2, per channel" is per device.** Each device keeps its own list of categories it turned off (`PushSubscription.mutedCategories`), separate from email preferences, so a person can keep messages on the phone and off on the laptop. A single per-account push setting would not survive part 2's apps, which register per device anyway. Push adds one category, `organiser`, for the approval digest: it is not an email category, and organisers must be able to turn it off without turning off their own registrations' notices.
+- **Every push category can be turned off, `essential` included.** Push only repeats what email and Yuyu show; the essential email still arrives. An "essential" push nobody could silence would make people turn notifications off altogether.
+- **The automatic notices are not new automatic bulk sends** (roadmap rule 6 is about email). Nobody gets a push they did not turn on, per device and category, and each one answers a change to the person's own registration (approved, cancelled, moved), agenda (a starred session) or follow (with the organiser's own announcement). The only send to an audience, **Send push**, is an organiser's button, like broadcasts.
+- **Event cancelled or moved is detected from the saved edit, not from a broadcast.** A live (published), not-ended event set to Cancelled, or whose start, end, place or online switch changed, notifies everyone confirmed, waitlisted or waiting for approval. Taking an event offline (Hidden) is not a cancellation. The dedupe key is a hash of the new date and place, so saving the same values again sends nothing and moving it back and forth sends each new state once. Changes to a series are not pushed yet (part 1 covers one-off events; "you're in" covers series dates).
+- **"You're in" rides on the registration status email** (`enqueueRsvpStatusNotification`), the one place every approval and waitlist promotion already passes, in the same transaction. No approval path can miss it, and a declined registration gets no push.
+- **Only the browsers' push services are accepted.** The endpoint comes from the page and the worker POSTs to it, so an open endpoint would be a server-side request forgery primitive. An allow-list (Google FCM, Mozilla, Apple, Microsoft WNS) over HTTPS on the default port is checked at subscribe and before every send; there is no setting to widen it.
+- **No third-party push library.** Encryption (RFC 8291) and VAPID (RFC 8292) are about 150 lines on Node's crypto, tested against RFC 8291's published example and a decrypting receiver, so no new dependency handles the key material.
+- **Yuyu generates the VAPID key pair**; a super admin never pastes one. The private key is encrypted at rest and never shown. Replacing or removing it deletes every browser device, because a subscription only works with the key it was made with.
+- **A browser belongs to the account that subscribed last**, and signing out removes the account's device in that browser; "sign out everywhere" (a `sessionVersion` bump) stops every browser without deleting rows, so the devices list stays honest until they are removed or fail. This keeps a shared computer from showing one person's notices to the next.
+- **The approval digest runs hourly across replicas** through one `OperationalHeartbeat` row (`push-approval-digest`) claimed with a conditional update, and counts registrations that arrived since the previous run and still wait. Recipients are those who can approve on that event: owners and admins, members with `guests.manage` or `events.manage`, and co-organisers with **Manage registrations**. No new permission (roadmap rule 9).
+- **Send push uses `guests.email`**, the broadcast permission, rather than a new one: it reaches the same guests for the same reason, and a custom role that may email guests may message them. Its description in the catalogue now says so.
+- **Five messages in a row that finally fail delete a device**, not five failed attempts: a push service outage retries every message and must not wipe every device. Gone answers (404, 410, and 401/403 after a key change) delete at once.
+- **Ticket devices are deleted 7 days after their event ends**; account devices stay until removed, failing or gone. Sent and failed notifications are kept 7 days.
+- **The migration is named `20270209080000_push_notifications`**, not the reserved `20270203160000_…`, so it sorts after the migrations already merged into the roadmap branch (renamed from `20270208160000_…` when the session check-in, MCP and proposal decisions migrations landed first, and from `20270209070000_…` when the API idempotency keys migration took that timestamp) (roadmap rule 4, `scripts/check-migration-order.mjs`).
+- **Part 2 (`feat/push-mobile`)** adds FCM and APNs delivery, the instance settings for them and the mobile API's register and remove endpoints; the `mobileSessionId` column and the `android`/`ios` platforms exist now so part 2 needs no table change. Until then an app row cannot be created and the worker fails one if it finds it.
 ## 2026-12-25: Provider bounce webhooks: a signed reference header, each provider checked its own way
 
 Roadmap item 1.3, part 3 ([Bounce handling](EMAIL_BOUNCES.md#provider-webhooks)).

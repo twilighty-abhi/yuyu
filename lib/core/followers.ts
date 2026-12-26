@@ -2,6 +2,7 @@ import "server-only";
 
 import { EventStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { queueFollowerNewEventPush } from "@/lib/push/notify";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { z } from "@/lib/zod";
 import type { ActionResult } from "@/app/actions/org";
@@ -392,6 +393,8 @@ export async function announceEventToFollowersForUser(userId: string | null, inp
       // Nothing to send: the event keeps its one announcement for later followers.
       if (recipients.length === 0) return { ok: false, error: "This organisation has no followers to email yet." };
       await enqueueFollowerNewEvent(tx, organisation.id, recipients.map((to) => ({ to, eventId: event.id })));
+      // Followers with an account who turned push on hear too (docs/PUSH_NOTIFICATIONS.md); same press, same once-only rule.
+      await queueFollowerNewEventPush(tx, organisation.id, event.id, now);
       await tx.event.update({ where: { id: event.id }, data: { followersNotifiedAt: now, followersNotifiedCount: recipients.length } });
       return { ok: true, queued: recipients.length };
     },

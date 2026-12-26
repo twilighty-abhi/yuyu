@@ -7,7 +7,8 @@ import { MAX_SOURCES_PER_DAY, OTHER_SOURCE, parseSourceKey, sourceKey, type Traf
 /*
  * The scheduler side of page visit counting: once a minute (runOutboxScheduler)
  * the counters gathered since the last pass are added to EventPageDailyStat
- * and EventTrafficSource (event pages) and to EventGroupPageDailyStat and
+ * (including the Partners section views of the sponsor report) and
+ * EventTrafficSource (event pages) and to EventGroupPageDailyStat and
  * EventGroupTrafficSource (event group pages). Every replica may run it at
  * once: taking an event-day or group-day removes it from the store, so each
  * count is added exactly once. A failed write puts it back for the next pass.
@@ -52,16 +53,17 @@ async function writeEventPair(day: string, eventId: string, pair: PendingPair) {
   const { counts, visitors } = pair;
   await prisma.$transaction(async (tx) => {
     // WHERE EXISTS: an event deleted since the view simply loses its counts.
-    if (counts.views || counts.mobile || counts.short || visitors) {
+    if (counts.views || counts.mobile || counts.short || counts.sponsors || visitors) {
       await tx.$executeRaw`
-        INSERT INTO "EventPageDailyStat" ("eventId", "day", "views", "visitors", "mobileViews", "shortLinkVisits")
-        SELECT ${eventId}, CAST(${day} AS date), CAST(${counts.views} AS integer), CAST(${visitors} AS integer), CAST(${counts.mobile} AS integer), CAST(${counts.short} AS integer)
+        INSERT INTO "EventPageDailyStat" ("eventId", "day", "views", "visitors", "mobileViews", "shortLinkVisits", "sponsorSectionViews")
+        SELECT ${eventId}, CAST(${day} AS date), CAST(${counts.views} AS integer), CAST(${visitors} AS integer), CAST(${counts.mobile} AS integer), CAST(${counts.short} AS integer), CAST(${counts.sponsors} AS integer)
         WHERE EXISTS (SELECT 1 FROM "Event" WHERE "id" = ${eventId})
         ON CONFLICT ("eventId", "day") DO UPDATE SET
           "views" = "EventPageDailyStat"."views" + EXCLUDED."views",
           "visitors" = GREATEST("EventPageDailyStat"."visitors", EXCLUDED."visitors"),
           "mobileViews" = "EventPageDailyStat"."mobileViews" + EXCLUDED."mobileViews",
-          "shortLinkVisits" = "EventPageDailyStat"."shortLinkVisits" + EXCLUDED."shortLinkVisits"
+          "shortLinkVisits" = "EventPageDailyStat"."shortLinkVisits" + EXCLUDED."shortLinkVisits",
+          "sponsorSectionViews" = "EventPageDailyStat"."sponsorSectionViews" + EXCLUDED."sponsorSectionViews"
       `;
     }
     if (pair.sources.size === 0) return;

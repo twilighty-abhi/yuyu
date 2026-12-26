@@ -3,6 +3,7 @@ import "server-only";
 import { EmailSuppressionReason, OutboxStatus, WebhookDeliveryStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { sweepOrphanUploads } from "@/lib/uploadCleanup";
+import { purgePushData } from "@/lib/push/worker";
 import { REFRESH_TOKEN_TTL_MS } from "@/lib/mobile/tokens";
 import { mcpUsageCutoff } from "@/lib/mcp/usage";
 import { SEND_RECORD_KEEP_DAYS } from "@/lib/core/bounceMailboxReports";
@@ -95,6 +96,13 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     console.error("[retention] expired bounce records could not be removed");
     return 0;
   });
+  // Push notifications (docs/PUSH_NOTIFICATIONS.md): the 7-day log, rows that
+  // expired unsent, ticket-page devices a week after their event and account
+  // devices stale for 30 days after a session change (never fails the pass).
+  const push = await purgePushData(now).catch(() => {
+    console.error("[retention] push notification clean-up failed");
+    return { pushMessages: 0, ticketPushDevices: 0, stalePushDevices: 0 };
+  });
   // Uploads nothing uses, more than a day old (hourly; never fails the pass).
   const orphanUploads = await sweepOrphanUploads(now).catch(() => {
     console.error("[retention] the unused-upload sweep failed");
@@ -114,6 +122,7 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     walletPasses: walletPasses.count,
     bounceRecords,
     unconfirmedFollows: unconfirmedFollows.count,
+    ...push,
     apiIdempotencyKeys: apiIdempotencyKeys.count,
     mcpUsageDays: mcpUsageDays.count,
     orphanUploads,

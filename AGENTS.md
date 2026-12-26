@@ -234,7 +234,11 @@ field, constraint, or cascade from a component alone.
   flows with `takesCapacity`/`guestRegistration` (`lib/registrationKinds.ts`)
   wherever crew are left out, count the organiser's limit under the
   `EventSponsor` row lock, and never let the portal touch or reveal another
-  registration.
+  registration. The sponsor report (`lib/core/sponsorReport.ts`) is counts
+  only: `/out/sponsor/:id` redirects only where the live page shows the link
+  (one plain 404 otherwise), clicks and booth scans follow the page visit
+  rules through `lib/sponsorStats.ts`, and the sponsor sees the report only
+  once an organiser sets `EventSponsor.reportShared`.
 - The speaker portal (`lib/core/speakerPortal.ts`, `lib/core/speakerPortalPublic.ts`,
   `lib/core/speakerTickets.ts`, `docs/SPEAKER_PORTAL.md`) needs `MANAGE_SPEAKERS`
   on the organiser side. On the speaker side the `/speaker/:token` link

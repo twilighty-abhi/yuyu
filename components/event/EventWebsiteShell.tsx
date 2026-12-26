@@ -11,6 +11,8 @@ import type { FollowViewer } from "@/components/followers/FollowOrganisationButt
 import type { AddToCalendarLinks } from "@/lib/calendarLinks";
 import { SubscribeCalendarMenu } from "@/components/calendar/SubscribeCalendarMenu";
 import { SectionNav } from "./SectionNav";
+import { SponsorSectionBeacon } from "@/components/analytics/SponsorSectionBeacon";
+import { sponsorOutPath } from "@/lib/sponsorReport";
 
 type Props = {
   orgSlug: string;
@@ -50,6 +52,14 @@ type Props = {
   }>;
   speakers: Array<{ id: string; slug: string; name: string; photoUrl: string | null; websiteUrl: string | null; headline: string; organisation: string }>;
   sponsors: Array<{ id: string; name: string; logoUrl: string | null; description: string; websiteUrl: string | null; tier: string }>;
+  /**
+   * The event id when this is the live page and visits are counted (never an
+   * organiser's preview): sponsor links then go through the counted
+   * `/out/sponsor/{id}` redirect and the Partners section counts its views
+   * for the sponsor report (docs/SPONSOR_PORTAL.md, "Report"). Null links
+   * straight to each website.
+   */
+  countSponsorsForEventId?: string | null;
   venue: { location: string; mapLinkUrl: string | null } | null;
   faqs: Array<{ id: string; question: string; answerHtml: string }>;
   resources: Array<{ id: string; title: string; description: string; href: string }>;
@@ -340,6 +350,7 @@ export function EventWebsiteShell(p: Props) {
           {rendered.has("SPONSORS") ? (
             <section id="sponsors" aria-labelledby="sponsors-title" className="scroll-mt-6">
               <h2 id="sponsors-title" className="mb-4 text-h2 text-ink">Partners</h2>
+              {p.countSponsorsForEventId ? <SponsorSectionBeacon eventId={p.countSponsorsForEventId} sectionId="sponsors" /> : null}
               <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {p.sponsors.map((sponsor) => {
                   const body = (
@@ -359,11 +370,13 @@ export function EventWebsiteShell(p: Props) {
                       <span className="shrink-0 text-caption text-ink-muted">{TIER_LABELS[sponsor.tier] ?? sponsor.tier.replaceAll("_", " ")}</span>
                     </>
                   );
-                  const sponsorHref = safeHttpUrl(sponsor.websiteUrl);
+                  const websiteHref = safeHttpUrl(sponsor.websiteUrl);
+                  // The live page counts clicks through /out/sponsor/{id}, which redirects to the same website.
+                  const sponsorHref = websiteHref && p.countSponsorsForEventId ? sponsorOutPath(sponsor.id) : websiteHref;
                   return (
                     <li key={sponsor.id}>
                       {sponsorHref ? (
-                        <a href={sponsorHref} target="_blank" rel="noreferrer" className="flex items-center gap-3 rounded-lg border border-line bg-canvas p-3.5 transition-colors hover:bg-subtle">{body}</a>
+                        <a href={sponsorHref} target="_blank" rel="sponsored noreferrer" className="flex items-center gap-3 rounded-lg border border-line bg-canvas p-3.5 transition-colors hover:bg-subtle">{body}</a>
                       ) : (
                         <div className="flex items-center gap-3 rounded-lg border border-line bg-canvas p-3.5">{body}</div>
                       )}

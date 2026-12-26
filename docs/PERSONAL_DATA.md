@@ -254,7 +254,9 @@ settings, formats and questions: `SpeakerCall`, `SpeakerCallFormat`,
 `SpeakerCallField`), machine identities (`ApiClient`,
 `ApiClientScope`, `ApiCredential`), the AI assistants switch
 (`OrganisationMcpSettings`; MCP call counts are in `McpUsageDay`, a daily
-count table), link and id tables (`EventSessionSpeaker`,
+count table), email template drafts AI assistants saved
+(`OrganisationEmailTemplateDraft`: organisation content and the saving API
+client), link and id tables (`EventSessionSpeaker`,
 `EventAwardWinner`, `EventCrewJoinLink`), operational state (`DeliveryTurn`,
 `OperationalHeartbeat`, `InstanceSetting`, whose privacy contact is the
 operator's published address and whose Google Wallet service account address

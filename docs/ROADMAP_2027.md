@@ -515,8 +515,12 @@ templates they draft pass `checkEmailTemplate` and render well in mail clients.
 **Built (part A, `feat/mcp-server`):** the endpoint, the owner settings with
 tool groups, authentication part A (`mcp:use`), the read tools (plus
 `list_series` and `list_registration_fields`), both resources, rate limits and
-the security rules below ([MCP](MCP.md)). Parts B (write tools) and C (OAuth)
-are still planned.
+the security rules below ([MCP](MCP.md)). **Built (part B,
+`feat/mcp-write-tools`):** the write tools and email template tools below, in
+separate "changes data" groups, with idempotency keys, audit as the API
+client, `apiWrite` limits and `destructiveHint` annotations; drafts in
+`OrganisationEmailTemplateDraft`, reviewed and saved in the editor
+([MCP](MCP.md#tools-part-b-changes-data)). Part C (OAuth) is still planned.
 
 **Goal.** An organisation can connect AI assistants (Claude, ChatGPT, IDE
 agents) to Yuyu through the Model Context Protocol, scoped to that one

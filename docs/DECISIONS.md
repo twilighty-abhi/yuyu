@@ -4,6 +4,93 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: MCP server part B: write tools over the API writes, separate "changes data" groups, drafts that a person activates
+
+Roadmap item 8.2, second pull request (`feat/mcp-write-tools`; [MCP](MCP.md#tools-part-b-changes-data)).
+It relies on owner decisions: the machine API and MCP never return ticket,
+check-in, certificate or other bearer links (confirmed by the owner,
+2026-12-25); MCP is off by default per organisation and owner-controlled; and
+every roadmap open question takes the recommended option (accepted by the
+owner, 2026-12-25), none of which changes this item. Choices made where the
+plan left room or the code forced one:
+
+- **Each write tool is the API write, not a second implementation.** The
+  tools call the `lib/api/v1/writes.ts` functions the `/api/v1` routes call,
+  with the credential's client, so validation, tenancy (another
+  organisation's ids answer the generic `RESOURCE_NOT_FOUND`), the core's
+  rules (capacity, waitlist, approval, duplicates, `PASS_REQUIRED` on grouped
+  events, drafts only, the one publish transaction), audit with
+  `actorApiClientId`, webhooks, `notify` and its cap, and the ids-only
+  answers cannot drift between the two surfaces. Refusals pass on the API's
+  error body, including the core's UI-safe message and `fieldErrors`, which
+  an assistant needs to correct a request; exception text never reaches it.
+- **New "changes data" tool groups instead of adding writes to the read
+  groups.** `event_changes`, `registration_changes`, `check_in_changes` and
+  `email_templates`. An organisation that allowed `registrations` under part
+  A must not start allowing registrations to be changed when this release
+  ships; a new group needs the owner's tick and a fresh sign-in. The write
+  scopes alone would not be enough: the group is the organisation's switch,
+  the scope the client's.
+- **Writes only for an API client credential.** The context carries the API
+  client id; without one (part C's OAuth members, which never get write
+  scopes) the write tools are not listed. Validation and reads of email
+  templates do not need a client.
+- **The idempotency key is a required tool argument and shares the API's
+  store.** MCP has no request headers a host reliably lets a model set, so
+  `idempotencyKey` is an argument, with the API's format. The request is
+  fingerprinted as the API's method, path and body, so an MCP call and the
+  same `/api/v1` write with one key are one request rather than a
+  `IDEMPOTENCY_KEY_REUSED` surprise. `lib/api/v1/idempotency.ts` gained
+  `performIdempotentWrite`, which returns the outcome; the HTTP wrapper is
+  unchanged in behaviour. Replays are marked in the result's `_meta`.
+- **Limits like API writes, on top of the request's read count.** Each write
+  call counts against `apiWrite` before its key is claimed and against
+  `apiMutation` in the core, as an API write does. The MCP request has
+  already counted once against `apiRead` (part A's rule for every request);
+  a write therefore uses one read and one write of the client's budget,
+  which keeps the handler's single early check and costs at most one read.
+- **Annotations.** `destructiveHint` is false only for the two tools that
+  add something new (`create_registration`, `create_draft_event`); every
+  tool that alters a status, a check-in, an event or a draft is destructive.
+  `idempotentHint` is true for every write (the key makes a repeat a no-op);
+  `openWorldHint` is true only where `notify` can email a guest.
+- **Email template drafts are a new table, and only a person activates
+  them.** The roadmap said `save_email_template_draft` "saves, never
+  activates", but the existing model had no draft state: a saved row is in
+  use at once. `OrganisationEmailTemplateDraft` (one per organisation and
+  kind) holds drafts and delivery never reads it. Activation is the editor's
+  normal save after **Review draft** loads the draft, so a person always sees
+  the preview and checks before an assistant's design reaches anyone; the
+  save removes the draft only if it is still the version reviewed. There is
+  no one-click "activate" button on purpose.
+- **Email template scopes and the catalogue permission.** New scopes
+  `email_templates:read` (list, get, validate) and `email_templates:write`
+  (save a draft; listed with the write scopes), granted only by the owner.
+  The core (`saveEmailTemplateDraftForActor`) checks the scope for a client
+  and the catalogue permission `emailTemplates.manage` for a person, and the
+  editor's review, save and discard need that permission. No new catalogue
+  entry or event grant. The scopes have no `/api/v1` route yet.
+- **Validation is rate limited like the editor preview.** It sanitises up to
+  100 KB, so it also counts against `emailTemplatePreview` (120 a minute) per
+  client. A missing subject is checked as the kind's own subject, the
+  editor's starting point; a subject for the layout or a colour for a
+  content email is refused rather than silently dropped.
+- **The reserved migration prefix was not used.** The orchestrator reserved
+  `20270206040000`, but `feat/roadmap-2027` already holds migrations up to
+  `20270209100000`, and `scripts/check-migration-order.mjs` refuses a
+  migration that sorts before the newest one. The migration is
+  `20270210040000_email_template_drafts`.
+
+New personal data: none. `OrganisationEmailTemplateDraft` is organisation
+content (registered as not personal); registrations an assistant makes are
+ordinary `RSVP` rows. No email kind, catalogue permission or enum value is
+added. Revisit if hosts gain a standard way to send an idempotency key
+outside the arguments, or if part C ever lets a member's OAuth grant hold a
+write scope (it must then require the matching catalogue permission:
+`guests.manage` or `events.manage` for registrations and check-ins,
+`events.create` and `events.publish` for events, `emailTemplates.manage` for
+drafts).
+
 ## 2026-12-25: Machine API writes: thin routes over the actor core, a required idempotency key, ids-only answers
 
 Roadmap item 7.1, writes ([API](API.md#writes)). The routes the core actor

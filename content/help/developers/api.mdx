@@ -22,6 +22,7 @@ Organisation owners only. Admins, members and co-organisers can't see **API acce
 | `participants:answers:read` | List the event's registration questions, and with `registrations:read` add each person's answers. |
 | `checkins:read` | Follow check-ins as they happen: each check-in, undo and removed registration, since the last time you asked. |
 | `mcp:use` | Connect an AI assistant through MCP. It reads nothing by itself: see [AI assistants (MCP)](/help/developers/ai-assistants). |
+| `email_templates:read` | For [AI assistants](/help/developers/ai-assistants) only: read your email templates and drafts, and check a design against Yuyu's rules. |
 
 The last four scopes send people's personal details to the other system, and so does `participants:read` with names. Tick them only for an application that really needs them, and tell the people who register how you use their details, for example in your event description or privacy notice.
 
@@ -42,6 +43,7 @@ An event that belongs to an [event group](/help/events/event-groups) shows `even
 | `checkins:write` | Check a registration in, and undo a check-in. |
 | `events:write` | Create draft events and change drafts: title, description, dates, time zone, place, map link, online or not, capacity, privacy, tags and when registration closes. |
 | `events:publish` | Publish an event, which puts the event and its website live. |
+| `email_templates:write` | For [AI assistants](/help/developers/ai-assistants) only: save a draft of one of your email designs for an owner or admin to review. It never changes the emails Yuyu sends. |
 
 Changes follow the same rules as in Yuyu: a full event puts new people on the waitlist, an event that approves sign-ups leaves them pending, the same email can't register twice, and a cancelled place goes to the next person on the waitlist. Some things stay in Yuyu:
 

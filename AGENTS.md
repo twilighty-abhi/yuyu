@@ -299,7 +299,13 @@ field, constraint, or cascade from a component alone.
   same DTOs, never take an organisation argument, never return bearer links,
   and answer failures with a fixed message and an API code (never an
   exception's text). A new tool goes in `lib/mcp/tools.ts` with its group and
-  scope, and in `docs/MCP.md` and the help article.
+  scope, and in `docs/MCP.md` and the help article. Tools that change data
+  (`lib/mcp/writeTools.ts`) call the `lib/api/v1/writes.ts` functions for the
+  credential's API client only, sit in "changes data" groups apart from the
+  read groups, take a required `idempotencyKey` (the API's store) and count
+  against `apiWrite`. Email template drafts (`lib/core/emailTemplateDrafts.ts`)
+  are never read by delivery: only a member's save in the editor puts one in
+  use.
 - Operational changes must preserve `/api/health` as dependency-free liveness
   and protect `/api/health/db` and `/api/internal/outbox` with their respective
   bearer secrets and generic unauthorized responses.

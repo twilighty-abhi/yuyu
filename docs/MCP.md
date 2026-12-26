@@ -503,8 +503,9 @@ switching MCP off applies to the very next request.
 The scopes mirror what the member sees in the dashboard
 ([Permissions](PERMISSIONS.md)). Per-event co-organiser grants do not count:
 the tools read the whole organisation, never one event. Write scopes,
-`participants:read` and any scope added later are never granted through
-OAuth until this table lists them.
+`email_templates:read`, `participants:read` and any scope added later are
+never granted through OAuth until this table lists them, so the part B tools
+(changes and email templates) are for API client credentials only.
 
 ### Connected apps
 

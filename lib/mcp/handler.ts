@@ -5,7 +5,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { recordApiRouteFailure } from "@/lib/apiMonitor";
 import { checkRateLimitById } from "@/lib/rateLimit";
 import { authenticateApiCredential, touchApiCredential } from "@/lib/api/v1/credentials";
-import { machineApiClientRateLimitKey } from "@/lib/api/v1/handler";
+import { apiClientRateLimitKey } from "@/lib/api/v1/clientKey";
 import { loadMcpSettings, type McpSettings } from "@/lib/mcp/settings";
 import { recordMcpUsage } from "@/lib/mcp/usage";
 import { buildMcpServer, describeMcpError } from "@/lib/mcp/server";
@@ -144,7 +144,7 @@ async function prepareMcpRequest(request: Request): Promise<Response | PreparedR
   if (!credential.scopes.has("mcp:use")) return mcpHttpError("INSUFFICIENT_SCOPE", 403);
 
   // The same per-client bucket as /api/v1 reads, so MCP never adds to a client's budget.
-  if (!(await checkRateLimitById("apiRead", machineApiClientRateLimitKey(credential.apiClientId)))) {
+  if (!(await checkRateLimitById("apiRead", apiClientRateLimitKey(credential.apiClientId)))) {
     return mcpHttpError("RATE_LIMITED", 429, { retryAfter: 60 });
   }
 

@@ -11,8 +11,8 @@ import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { checkInDayToDbDate, eventCheckInDays, isCheckInDayDate, type CheckInDayDate } from "@/lib/checkInDays";
 import { promoteWaitlistedTx, undoneWalkInMovesWaitlist } from "@/lib/eventPlaces";
 
-/** Must match the `CheckInEvent_known_source` database constraint. */
-export type CheckInSource = "online" | "offline-sync" | "venue-station" | "mobile-scan" | "mobile-manual";
+/** Must match the `CheckInEvent_known_source` database constraint. "api" is a machine API client (lib/core/actor.ts). */
+export type CheckInSource = "online" | "offline-sync" | "venue-station" | "mobile-scan" | "mobile-manual" | "api";
 
 /** A webhook/live-update day, fixed at commit time so later setting changes can't alter it. */
 export type CommittedCheckInDay = { date: CheckInDayDate; number: number };
@@ -43,6 +43,8 @@ export class CheckInSettingsChangedError extends Error {
 type CheckInParams = {
   rsvpId: string;
   actorUserId: string | null;
+  /** A machine API client that made the check-in (source "api"); recorded on the CheckInEvent history row. */
+  actorApiClientId?: string | null;
   source: CheckInSource;
   checkedInAt: Date;
   force: boolean;
@@ -57,7 +59,9 @@ type CheckInParams = {
 type UndoParams = {
   rsvpId: string;
   actorUserId: string | null;
-  source: "online" | "venue-station" | "mobile-scan" | "mobile-manual";
+  /** As for CheckInParams. */
+  actorApiClientId?: string | null;
+  source: "online" | "venue-station" | "mobile-scan" | "mobile-manual" | "api";
   /** The day whose check-in to undo, for events with per-day check-in. */
   day?: CheckInDayDate | null;
 };
@@ -122,6 +126,7 @@ async function wholeEventCheckInTx(tx: Prisma.TransactionClient, params: CheckIn
       data: {
         rsvpId: params.rsvpId,
         actorUserId: params.actorUserId,
+        actorApiClientId: params.actorApiClientId ?? null,
         action: "CHECKED_IN",
         source: params.source,
         occurredAt: params.checkedInAt,
@@ -167,6 +172,7 @@ async function dayCheckInTx(tx: Prisma.TransactionClient, params: CheckInParams 
       data: {
         rsvpId: params.rsvpId,
         actorUserId: params.actorUserId,
+        actorApiClientId: params.actorApiClientId ?? null,
         action: "CHECKED_IN",
         source: params.source,
         occurredAt: params.checkedInAt,
@@ -226,6 +232,7 @@ async function wholeEventUndoTx(tx: Prisma.TransactionClient, params: UndoParams
     data: {
       rsvpId: params.rsvpId,
       actorUserId: params.actorUserId,
+      actorApiClientId: params.actorApiClientId ?? null,
       action: "CHECK_IN_UNDONE",
       source: params.source,
     },
@@ -248,6 +255,7 @@ async function dayUndoTx(tx: Prisma.TransactionClient, params: UndoParams & { da
     data: {
       rsvpId: params.rsvpId,
       actorUserId: params.actorUserId,
+      actorApiClientId: params.actorApiClientId ?? null,
       action: "CHECK_IN_UNDONE",
       source: params.source,
       day: checkInDayToDbDate(params.day),
@@ -267,7 +275,7 @@ async function dayUndoTx(tx: Prisma.TransactionClient, params: UndoParams & { da
  * cancellation does; in walk-in only events it is for the next person at the
  * door. Returns the snapshot for the cancellation webhook, or null.
  */
-async function removeUndoneWalkInTx(tx: Prisma.TransactionClient, rsvpId: string, actorUserId: string | null): Promise<{ removed: RsvpWebhookSnapshot; promotedIds: string[] } | null> {
+async function removeUndoneWalkInTx(tx: Prisma.TransactionClient, rsvpId: string, actorUserId: string | null, actorApiClientId: string | null): Promise<{ removed: RsvpWebhookSnapshot; promotedIds: string[] } | null> {
   const row = await tx.rSVP.findUnique({
     where: { id: rsvpId },
     select: { id: true, isWalkIn: true, registeredAtDoor: true, status: true, checkedInAt: true, eventId: true, eventInstanceId: true, userId: true, guestName: true, createdAt: true, event: { select: { organisationId: true, title: true, eventGroupId: true, entryMode: true } } },
@@ -285,6 +293,7 @@ async function removeUndoneWalkInTx(tx: Prisma.TransactionClient, rsvpId: string
     client: tx,
     action: "EVENT_WALK_IN_REMOVED",
     actorUserId,
+    actorApiClientId,
     organisationId: row.event?.organisationId ?? null,
     targetType: "RSVP",
     targetId: row.id,
@@ -316,7 +325,7 @@ export async function commitUndoCheckInProjectionTx(tx: Prisma.TransactionClient
   const mode = await lockCheckInMode(tx, params.rsvpId);
   if (!modeMatches(mode, day)) throw new CheckInSettingsChangedError();
   const undone = day === null ? await wholeEventUndoTx(tx, params) : await dayUndoTx(tx, { ...params, day });
-  const walkIn = undone ? await removeUndoneWalkInTx(tx, params.rsvpId, params.actorUserId) : null;
+  const walkIn = undone ? await removeUndoneWalkInTx(tx, params.rsvpId, params.actorUserId, params.actorApiClientId ?? null) : null;
   const removed = walkIn?.removed ?? null;
   const promotedIds = walkIn?.promotedIds ?? [];
   const committedDay: CommittedCheckInDay | null = day && mode ? { date: day, number: mode.days.get(day)! } : null;

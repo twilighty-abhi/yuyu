@@ -45,6 +45,29 @@ export const API_SCOPE_DESCRIPTIONS: Record<ApiScope, string> = {
   "mcp:use": "Connect an AI assistant through MCP. It can use only the tools your other scopes and the AI assistants settings allow.",
 };
 
+/*
+ * Machine API write scopes (roadmap 7.1, docs/API.md "Writes"). Core
+ * mutations already check them for API-client actors (lib/core/actor.ts),
+ * but they are deliberately not in API_SCOPES yet: the settings page cannot
+ * grant them and `apiScopeSchema` refuses them until the write routes ship,
+ * so no stored client holds one by accident. The write-routes PR moves each
+ * one into API_SCOPES together with its route.
+ */
+export const API_WRITE_SCOPES = [
+  /** Register someone for an event (the organiser-side reserveRsvp path). */
+  "registrations:write",
+  /** Cancel, approve, reject and promote registrations. */
+  "registrations:manage",
+  /** Check in and undo a check-in. */
+  "checkins:write",
+  /** Create and edit draft events. */
+  "events:write",
+  /** Publish an event. */
+  "events:publish",
+] as const;
+
+export type ApiWriteScope = (typeof API_WRITE_SCOPES)[number];
+
 /**
  * Scopes whose responses hold personal data: registrants' names, contact
  * details, answers and attendance, and also published speaker profiles and

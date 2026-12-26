@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useAuthSession } from "@/components/auth/useAuthSession";
 import { DotLockup } from "@/components/brand/DotLockup";
 import { DotMark } from "@/components/brand/DotMark";
-import { AUTHOR_NAME, AUTHOR_URL, GITHUB_URL } from "@/lib/openSource";
+import { AUTHOR_NAME, AUTHOR_URL, DEVELOPER_DOCS_URL, GITHUB_URL } from "@/lib/openSource";
 import type { HostingCredit } from "@/lib/hostingCredit";
 import { HostingCreditName, useHostingCredit } from "./HostingCredit";
 import { useInstanceBranding } from "./InstanceBranding";
@@ -82,6 +82,9 @@ export function SiteFooter() {
               <li>
                 {/* AGPL-3.0 section 13: every visitor is offered this instance's source code (SOURCE_CODE_URL). */}
                 <a href={sourceCodeUrl} target="_blank" rel="noopener noreferrer" className={linkClasses}>Source code</a>
+              </li>
+              <li>
+                <a href={DEVELOPER_DOCS_URL} target="_blank" rel="noopener noreferrer" className={linkClasses}>Developer docs</a>
               </li>
             </ul>
           </nav>

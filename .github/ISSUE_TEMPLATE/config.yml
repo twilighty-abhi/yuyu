@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/twilighty-abhi/yuyu/blob/main/CONTRIBUTING.md#security-issues
+    about: Don't open a public issue. Report it privately to the maintainers, as the contributing guide explains.
+  - name: Suggest an idea or ask a question
+    url: https://github.com/twilighty-abhi/yuyu/discussions
+    about: Start a thread in Discussions. Describe the problem your community has before the solution you have in mind.
+  - name: Using Yuyu
+    url: https://github.com/twilighty-abhi/yuyu/tree/main/content/help
+    about: The help centre explains how to run events with Yuyu. On a running instance, open /help.

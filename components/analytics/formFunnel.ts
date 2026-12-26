@@ -1,12 +1,16 @@
+import { wrapperKeyToRef } from "@/lib/formAnalytics/normalize";
+
 /*
  * The browser side of registration form counting (docs/FEATURES.md,
- * "Registration form"), as a pure state machine so it can be tested without
- * a browser. useFormFunnel.ts feeds it what happened and sends what it says.
+ * "Registration form"; docs/EVENT_GROUPS.md for an event group's form), as a
+ * pure state machine so it can be tested without a browser. useFormFunnel.ts
+ * feeds it what happened and sends what it says.
  *
- * State lives per event and UTC day in this tab's sessionStorage, so each
- * step is sent at most once per tab and day however often the dialog opens
- * or the page reloads. It holds only step flags and question references,
- * never an answer, and is gone when the tab closes.
+ * State lives per event (or event group) and UTC day in this tab's
+ * sessionStorage, so each step is sent at most once per tab and day however
+ * often the dialog opens or the page reloads. It holds only step flags and
+ * question keys, never an answer or a child's name or number, and is gone
+ * when the tab closes.
  */
 
 export type FunnelRefs = { l?: string; x?: string };
@@ -47,8 +51,40 @@ export type FunnelAction =
 /** Questions one "needed a fix" message may name (lib/formAnalytics/normalize.ts MAX_BLOCKED_REFS). */
 const MAX_BLOCKED = 20;
 
-export function funnelStorageKey(eventId: string, day: string) {
-  return `yy-form:${eventId}:${day}`;
+/** Whose form is counted: an event's (`e` in the message) or an event group's (`g`). */
+export type FunnelTargetKind = "event" | "group";
+
+/** The sessionStorage key of one target's state on one UTC day. Event keys keep their original shape. */
+export function funnelStorageKey(id: string, day: string, kind: FunnelTargetKind = "event") {
+  return kind === "group" ? `yy-form:g:${id}:${day}` : `yy-form:${id}:${day}`;
+}
+
+/**
+ * A `data-question-key` inside one child's part of an event group form, as
+ * the tracker stores and passes it. ":" is in no question key and no built-in
+ * wrapper, so a child's "__name" can never be read as the contact's. It
+ * carries no child number or name: every child's part shares it.
+ */
+const CHILD_PREFIX = "child:";
+
+export function childWrapperKey(wrapperKey: string) {
+  return `${CHILD_PREFIX}${wrapperKey}`;
+}
+
+/** A stored wrapper key split into the `data-question-key` value and whether it was in a child's part. */
+export function splitWrapperKey(stored: string): { key: string; child: boolean } {
+  return stored.startsWith(CHILD_PREFIX) ? { key: stored.slice(CHILD_PREFIX.length), child: true } : { key: stored, child: false };
+}
+
+/**
+ * A stored wrapper key as the reference sent: "q:<question key>" or
+ * "b:<built-in code>", and for anything in a child's part the one shared
+ * "b:children" unless it is one of the form's questions.
+ */
+export function funnelRef(stored: string | null | undefined, questionKeys: ReadonlySet<string>): string | null {
+  if (!stored) return null;
+  const { key, child } = splitWrapperKey(stored);
+  return wrapperKeyToRef(key, questionKeys, { child });
 }
 
 const compact = (refs: FunnelRefs): FunnelRefs => ({ ...(refs.l ? { l: refs.l } : {}), ...(refs.x ? { x: refs.x } : {}) });

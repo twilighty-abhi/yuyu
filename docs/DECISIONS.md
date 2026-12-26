@@ -4,6 +4,19 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-26: Migrations already on main are not new when main is merged into another branch
+
+Merging `main` into the roadmap branch brought
+`20270116000000_group_form_analytics`, which sorts before the roadmap's own
+2027-02 migrations. It is already on `main`, so it must not be renamed
+([Development](DEVELOPMENT.md)), and `main` fixes its order: a fresh database
+and an upgraded production database both apply it before the roadmap's
+migrations. `scripts/check-migration-order.mjs` therefore treats migrations
+that also exist at `origin/main` as released history when the pull request's
+base is another branch, and CI fetches `main` for that case. Migrations only
+on the branch are still checked against its newest one. Revisit if a second
+release branch appears beside `main`.
+
 ## 2026-12-25: Speaker portal: speakers are not accounts, tickets outside capacity, slides in parts, review by default
 
 Roadmap item 4.5 (`feat/speaker-portal`; [Speaker portal](SPEAKER_PORTAL.md)).
@@ -2530,6 +2543,24 @@ made while building it:
   members, invite links create members) stay next to their checks rather
   than becoming permissions.
 - An unknown role value fails closed: it holds no permission.
+
+## 2026-12-25: Event group forms are counted on the group, one count per booking request
+
+Grouped events register only through the group's form, so their own
+**Registration form** and **Where people stop** cards stayed empty. The group
+form is counted with the event form's rules (question keys and fixed codes
+only, no cookie, Do Not Track, owners and admins never counted, the same
+super-admin switch) into its own tables (`EventGroupFormDailyStat`,
+`EventGroupFormFieldDailyStat`) rather than spread over the group's events,
+for the same reason as group page visits: one booking can cover several
+events. **A booking request counts once**, however many people or events it
+holds, and **"already registered" is counted apart from new bookings**, so
+repeat requests never make the completion rate look higher than it is.
+Every child's part of the form shares one "Children" entry, so the number of
+children never becomes a separate question row. The tracking data is taken
+off before the booking is checked, so counting can never block or change a
+registration. Revisit if organisers ask for per-event form numbers; that
+would need a new counter, not a split of this one.
 
 ## 2026-12-24: Organisation email templates use a small purpose-built template language
 

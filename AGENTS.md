@@ -385,7 +385,9 @@ production; `staging` exists but is not touched unless asked.
   `TEST_DATABASE_URL`), build, the relevant e2e specs in production mode, and
   the stronger checks above where they apply.
 - Push the branch and open a pull request into `main`
-  (`gh pr create --base main`). Describe what changed and how it was tested.
+  (`gh pr create --base main`). Describe what changed and how it was tested,
+  and link the developer wiki pull request, or say why no wiki change is
+  needed (see "Developer wiki" below).
 - Merge only when the PR's CI and Quality gate are green, with a merge commit
   so the feature stays visible in history (`gh pr merge --merge`, never
   squash or rebase). When several PRs are open, merge one at a time and update
@@ -394,6 +396,68 @@ production; `staging` exists but is not touched unless asked.
 - When other sessions are working in parallel, use a separate worktree per
   branch (`git worktree add ../yuyu-<short-name> -b feat/<short-name>
   origin/main`) so branches don't switch under someone else's uncommitted work.
+
+## Developer wiki: update it with every change
+
+The developer wiki is a separate, **public** repository,
+`Kunj-Company/yuyu-dev-wiki` (VitePress; Cloudflare builds and deploys it from
+its `main` to https://yuyu-wiki.hi-480.workers.dev/, a fixed address that every instance links to as
+**Developer docs** through `DEVELOPER_DOCS_URL` in `lib/openSource.ts`),
+normally checked out beside this one at `../yuyu-dev-wiki`. It
+explains Yuyu to developers: architecture, one page per feature module with
+key files and invariants, the machine and mobile APIs and webhooks, the design
+system and a live component library, deployment and operations, and the
+testing and security references. It is not the user guide (`content/help/`),
+and it does not replace `docs/` here, which stays authoritative.
+
+Every agent that changes this repository also updates the wiki, so that it
+never falls behind the code. Treat the wiki update as part of the change, not
+a follow-up.
+
+- **What needs a wiki update:** anything a developer reading the wiki would
+  now get wrong: behaviour, routes, permissions, the data model and
+  migrations, configuration and environment variables, background jobs, Redis
+  keys, rate-limit buckets, audit actions, the machine or mobile API, webhooks,
+  UI components or design tokens, deployment, CI, testing, or security rules.
+  Refactors, test-only changes and dependency bumps with no visible effect
+  usually need none: check, then say "No wiki change needed" and why in the PR.
+- **Find the pages:** search the wiki for the files, symbols, routes and
+  settings you touched (`grep -rn "<name>" ../yuyu-dev-wiki/docs`). Also
+  update, where they apply: the Yuyu release digest in `docs/changelog.md`
+  (the "Unreleased" section, when the change adds a `CHANGELOG.md` entry
+  here), `docs/features/feature-list.md`, the roadmap board
+  (`docs/.vitepress/theme/roadmap.json`; remove a card once its feature
+  ships), and the component library snapshot (`npm run library:sync`) when
+  shared components, tokens or styles change.
+- **How:**
+  1. Work in a wiki worktree, never in the shared `../yuyu-dev-wiki` checkout:
+     `git -C ../yuyu-dev-wiki fetch origin && git -C ../yuyu-dev-wiki worktree
+     add ../yuyu-dev-wiki-<short-name> -b docs/<short-name> origin/main`, then
+     `npm ci` there.
+  2. Follow the wiki's own `AGENTS.md` and README ("Writing and updating
+     pages"). Check every statement against the code on your Yuyu branch.
+  3. Add a row to "Changes to this wiki" at the end of `docs/changelog.md`
+     naming the Yuyu pull request, and record any non-obvious choice in
+     `DECISIONS.md`. Do not move `SOURCE_COMMIT` for a single change; that is
+     only for a full re-verification of the wiki.
+  4. Run `npm run build` in the wiki worktree. It must pass (it fails on dead
+     internal links).
+  5. Commit with explicit paths, push, and open a pull request with
+     `gh pr create --repo Kunj-Company/yuyu-dev-wiki --base main` that links
+     the Yuyu pull request. Put the wiki pull request's link in the Yuyu pull
+     request's description.
+  6. Merge the wiki pull request (merge commit, never squash or rebase) only
+     after the Yuyu pull request is merged into `main`. If the Yuyu change
+     moved during review, bring the wiki pages in line with what was merged
+     first.
+- **The wiki is public, and production can lag behind `main`:** describe only
+  merged behaviour. Describe security fixes by behaviour and the files that
+  implement them, never as steps to exploit the old behaviour. Say nothing
+  about open security work, unpublished advisories or unfixed audit findings,
+  and never copy values from `.env`, real hostnames, or credentials.
+- If you cannot update the wiki (no access, or its build is broken by
+  something unrelated), say so in the Yuyu pull request and in your handoff.
+  Never skip it silently.
 
 ## Deployment-sensitive changes
 

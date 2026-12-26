@@ -2,12 +2,15 @@
 
 This directory is the source of truth for the current product, its operation, and future plans. The code and Prisma migrations take precedence if a document becomes stale.
 
+For a guided tour of the code, read the **developer docs** at [https://yuyu-wiki.hi-480.workers.dev/](https://yuyu-wiki.hi-480.workers.dev/) (built from the public `Kunj-Company/yuyu-dev-wiki` repository): architecture, one page per feature module, the machine and mobile APIs and webhooks, the design system, deployment and testing. They summarise these documents and link back here; where they disagree, this directory wins.
+
 ## Product and engineering
 
 | Document | Purpose |
 | --- | --- |
 | [Design system](DESIGN.md) | V1 visual design brief: tokens, the dot-sign brand (§2.3), typography, components, motion, page patterns, dark mode, and voice |
 | [Contributing](../CONTRIBUTING.md) | How to report bugs, suggest ideas, report a security issue privately, and prepare a pull request |
+| [Code of Conduct](../CODE_OF_CONDUCT.md) | Expected behaviour in Yuyu's issues, discussions, pull requests and wiki, how to report a problem privately, and how it is enforced (Contributor Covenant 2.1) |
 | [Features](FEATURES.md) | Current user-facing and administrative capabilities |
 | [Team registration](TEAMS.md) | Design contract for team events: settings, capacity units, team status, join links, the team page, looking for a team, and organiser team actions |
 | [Event crew](CREW.md) ([test conditions](CREW_TEST_CONDITIONS.md)) | Design contract for an event's organising team: crew tickets outside capacity, the crew join link, the public Crew section, and what the guest flows refuse |

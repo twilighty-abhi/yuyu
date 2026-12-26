@@ -22,6 +22,8 @@ import { eventsShortOfPlaces, shortOfPlacesMessage } from "@/lib/groupBookingPla
 import { OverlapWarning } from "@/components/group-passes/OverlapWarning";
 import { existingBookingMessage } from "./existingBookingMessage";
 import { groupVisitKey, readVisitSource } from "@/components/analytics/visitSource";
+import { useFormFunnel } from "@/components/analytics/useFormFunnel";
+import { childWrapperKey } from "@/components/analytics/formFunnel";
 
 export type GroupFormEvent = {
   id: string;
@@ -260,6 +262,9 @@ function parseAge(raw: string): number | null {
  * guardian consent once.
  * Registering other adults ("Me and others") is no longer offered. The
  * server re-checks everything; these checks only show messages early.
+ * With `funnelGroupId` (a counted visitor, never an owner, admin or preview),
+ * how the form is used is counted by question key only (docs/EVENT_GROUPS.md,
+ * "Registration form"); every child's part counts as one shared "Children".
  */
 export function GroupRegistrationForm(props: {
   orgSlug: string;
@@ -271,6 +276,8 @@ export function GroupRegistrationForm(props: {
   collectMinorDetails: boolean;
   minorAgeLimit: number;
   activitiesNeedMainEntry: boolean;
+  /** The group's id when this visit is counted, else null: nothing is sent. */
+  funnelGroupId?: string | null;
 }) {
   const { orgSlug, groupSlug, events, allowChildren, maxChildren, collectMinorDetails, minorAgeLimit, activitiesNeedMainEntry } = props;
   const router = useRouter();
@@ -290,6 +297,8 @@ export function GroupRegistrationForm(props: {
   );
   const childQuestions = useMemo(() => questionsForChildren(props.questions), [props.questions]);
   const answers = useRegistrationAnswers(questions);
+  const questionKeys = useMemo(() => props.questions.map((question) => question.key), [props.questions]);
+  const funnel = useFormFunnel(props.funnelGroupId ? { kind: "group", id: props.funnelGroupId } : null, questionKeys);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [chosen, setChosen] = useState<Set<string>>(new Set());
@@ -369,15 +378,18 @@ export function GroupRegistrationForm(props: {
       focused = true;
     }
     let childrenOk = true;
+    const childFlagged: string[] = [];
     for (const child of activeChildren) {
       const questionErrors = handles.current.get(child.key)?.validate() ?? {};
       const issues = perChild[child.key] ?? {};
-      const first = ([
+      const flagged = ([
         ["__name", issues.name],
         ["__age", issues.age],
         ...childQuestions.map((question): [string, unknown] => [question.key, questionErrors[question.key]]),
         ["__events", issues.events],
-      ] as Array<[string, unknown]>).find(([, problem]) => Boolean(problem))?.[0];
+      ] as Array<[string, unknown]>).filter(([, problem]) => Boolean(problem)).map(([key]) => key);
+      childFlagged.push(...flagged.map(childWrapperKey));
+      const first = flagged[0];
       if (first) {
         childrenOk = false;
         if (!focused) {
@@ -391,7 +403,24 @@ export function GroupRegistrationForm(props: {
       focused = true;
     }
     if (!focused && next.consent) focusQuestion(formRef.current, "__consent");
-    return !contactFirst && childrenOk && !next.consent && !next.places && !next.parentPhone;
+    const ok = !contactFirst && childrenOk && !next.consent && !next.places && !next.parentPhone;
+    if (!ok) {
+      // Which parts asked for a fix: their keys only, in form order; a child's as the shared "Children".
+      funnel.blocked([
+        next.name ? "__name" : null,
+        next.email ? "__email" : null,
+        ...questions.filter((question) => contactQuestionErrors[question.key]).map((question) => question.key),
+        next.minor ? "__minor" : null,
+        next.guardianName ? "__guardianName" : null,
+        next.guardianPhone ? "__guardianPhone" : null,
+        // Too few places left for the chosen events: the event choice is what needs changing.
+        next.events || next.places ? "__events" : null,
+        ...childFlagged,
+        next.parentPhone ? "__parentPhone" : null,
+        next.consent ? "__consent" : null,
+      ]);
+    }
+    return ok;
   }
 
   function submit() {
@@ -408,6 +437,8 @@ export function GroupRegistrationForm(props: {
         orgSlug,
         groupSlug,
         ...(visit ? { visit } : {}),
+        // Counted as a registration form use only; it changes nothing else (docs/EVENT_GROUPS.md, "Registration form").
+        ...(funnel.tracked() ? { funnel: true } : {}),
         contactName: name,
         contactEmail: email,
         bookingAnswers,
@@ -427,6 +458,8 @@ export function GroupRegistrationForm(props: {
         setError(res.error);
         return;
       }
+      // Done with the form, a new booking or "already registered" alike: the server counts which.
+      funnel.registered();
       if (res.data.kind === "existing") {
         setExisting({ linkSent: res.data.linkSent });
         return;
@@ -496,6 +529,7 @@ export function GroupRegistrationForm(props: {
       ref={formRef}
       noValidate
       className="flex flex-col gap-6"
+      {...funnel.rootProps}
       onSubmit={(event) => {
         event.preventDefault();
         submit();
@@ -566,7 +600,7 @@ export function GroupRegistrationForm(props: {
             const heading = `Child ${index + 1}`;
             const label = child.name.trim() || heading;
             return (
-              <section key={child.key} data-person={child.key} aria-label={heading} className="flex min-w-0 flex-col gap-4 rounded-lg border border-line p-4">
+              <section key={child.key} data-person={child.key} data-funnel-child="" aria-label={heading} className="flex min-w-0 flex-col gap-4 rounded-lg border border-line p-4">
                 <div className="flex items-center justify-between gap-2">
                   <h4 className="min-w-0 break-words text-label text-ink">{heading}</h4>
                   <Button

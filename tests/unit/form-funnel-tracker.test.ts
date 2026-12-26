@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { funnelStorageKey, funnelTransition, parseFunnelState, type FunnelAction, type FunnelMessage, type FunnelState } from "@/components/analytics/formFunnel";
-import { formEventBodySchema } from "@/lib/formAnalytics/normalize";
+import { childWrapperKey, funnelRef, funnelStorageKey, funnelTransition, parseFunnelState, splitWrapperKey, type FunnelAction, type FunnelMessage, type FunnelState } from "@/components/analytics/formFunnel";
+import { formEventBodySchema, groupFormEventBodySchema } from "@/lib/formAnalytics/normalize";
 
 /** Runs actions from an empty tab and returns every message sent and the final state. */
 function run(actions: FunnelAction[], start: FunnelState = {}) {
@@ -109,6 +109,76 @@ describe("the registration form tracker", () => {
         expect(formEventBodySchema.safeParse({ e: "ckabcdefghijklmnopqrst", ...message }).success).toBe(true);
       }
       for (const value of typed) expect(JSON.stringify(state)).not.toContain(value);
+    }
+  });
+});
+
+describe("the event group form tracker", () => {
+  const questionKeys = new Set(["dietary", "tshirt"]);
+
+  it("keeps a group's state apart from an event's with the same id", () => {
+    expect(funnelStorageKey("grp", "2027-01-10", "group")).toBe("yy-form:g:grp:2027-01-10");
+    expect(funnelStorageKey("grp", "2027-01-10", "group")).not.toBe(funnelStorageKey("grp", "2027-01-10"));
+    expect(funnelStorageKey("grp", "2027-01-10", "event")).toBe(funnelStorageKey("grp", "2027-01-10"));
+  });
+
+  it("reports the contact's own wrappers by their built-in codes", () => {
+    expect(funnelRef("__name", questionKeys)).toBe("b:name");
+    expect(funnelRef("__email", questionKeys)).toBe("b:email");
+    expect(funnelRef("__events", questionKeys)).toBe("b:events");
+    expect(funnelRef("__minor", questionKeys)).toBe("b:minor");
+    expect(funnelRef("__guardianPhone", questionKeys)).toBe("b:guardian");
+    expect(funnelRef("__parentPhone", questionKeys)).toBe("b:phone");
+    expect(funnelRef("dietary", questionKeys)).toBe("q:dietary");
+    expect(funnelRef("unknown", questionKeys)).toBeNull();
+    expect(funnelRef(undefined, questionKeys)).toBeNull();
+  });
+
+  it("reports everything in a child's part as the one shared children code, except the group's questions", () => {
+    for (const key of ["__name", "__age", "__events", "__anything"]) expect(funnelRef(childWrapperKey(key), questionKeys)).toBe("b:children");
+    expect(funnelRef(childWrapperKey("tshirt"), questionKeys)).toBe("q:tshirt");
+    expect(funnelRef(childWrapperKey("not-a-question"), questionKeys)).toBeNull();
+  });
+
+  it("never stores a child's wrapper as the contact's, and stores no child number or name", () => {
+    const child = childWrapperKey("__name");
+    expect(child).not.toBe("__name");
+    expect(splitWrapperKey(child)).toEqual({ key: "__name", child: true });
+    expect(splitWrapperKey("__name")).toEqual({ key: "__name", child: false });
+    // Question keys allow only letters, digits and underscores, so no question can look like a child's wrapper.
+    expect(/^[A-Za-z0-9_]+$/.test(child)).toBe(false);
+    const { state } = run([
+      { type: "touch", wrapperKey: "__name", furthest: true },
+      { type: "touch", wrapperKey: childWrapperKey("__name"), furthest: true },
+    ]);
+    expect(state.t).toEqual({ l: "child:__name", x: "child:__name" });
+    expect(JSON.stringify(state)).not.toMatch(/\d/);
+  });
+
+  it("names a child's problems once, as children, however many children had them", () => {
+    const refs = ["__name", childWrapperKey("__name"), childWrapperKey("__age"), childWrapperKey("__name"), childWrapperKey("tshirt"), "__consent"]
+      .map((key) => funnelRef(key, questionKeys))
+      .filter((ref): ref is string => Boolean(ref));
+    const { sent } = run([{ type: "blocked", refs }]);
+    expect(sent).toHaveLength(1);
+    const message = sent[0] as { k: string; v: string[] };
+    expect(message.v.filter((ref) => ref === "b:children")).toHaveLength(1);
+    expect(message.v.slice(0, 3)).toEqual(["b:name", "b:children", "q:tshirt"]);
+    expect(groupFormEventBodySchema.safeParse({ g: "ckabcdefghijklmnopqrst", ...message }).success).toBe(true);
+  });
+
+  it("sends steps that pass the group message shape", () => {
+    const { sent } = run([
+      { type: "open" },
+      { type: "start" },
+      { type: "touch", wrapperKey: childWrapperKey("__age"), furthest: true },
+      { type: "leave", refs: { l: funnelRef(childWrapperKey("__age"), questionKeys) ?? undefined, x: funnelRef(childWrapperKey("__age"), questionKeys) ?? undefined } },
+      { type: "registered" },
+    ]);
+    expect(sent).toEqual([{ k: "open" }, { k: "start" }, { k: "abandon", l: "b:children", x: "b:children" }, { k: "resume", p: { l: "b:children", x: "b:children" } }]);
+    for (const message of sent) {
+      expect(groupFormEventBodySchema.safeParse({ g: "ckabcdefghijklmnopqrst", ...message }).success).toBe(true);
+      expect(formEventBodySchema.safeParse({ g: "ckabcdefghijklmnopqrst", ...message }).success).toBe(false);
     }
   });
 });

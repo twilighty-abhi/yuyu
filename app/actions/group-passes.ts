@@ -25,6 +25,8 @@ import {
 import { groupPagePath } from "@/lib/passTokens";
 import { visitSourceSchema } from "@/lib/pageAnalytics/normalize";
 import { recordGroupRegistrationSource } from "@/lib/pageAnalytics/record";
+import type { FormOutcome } from "@/lib/formAnalytics/normalize";
+import { groupFormOutcome, recordGroupFormOutcome } from "@/lib/formAnalytics/record";
 
 /*
  * Public event-group actions (docs/EVENT_GROUPS.md). Booking and lost-pass
@@ -52,34 +54,63 @@ async function canPreview(userId: string | null, orgSlug: string): Promise<boole
 }
 
 export async function bookGroupPassesAction(rawInput: unknown): Promise<PassResult<BookingOutcome>> {
-  // Page visits (docs/EVENT_GROUPS.md): the optional `visit` is how this tab's
-  // visit to the group page began. It is taken off before the strict booking
-  // schema, and a malformed one is ignored, so it never changes the booking.
-  const { visit: rawVisit, ...input } = rawInput && typeof rawInput === "object" && !Array.isArray(rawInput) ? (rawInput as Record<string, unknown>) : { visit: undefined };
+  // Page visits and registration form use (docs/EVENT_GROUPS.md): the
+  // optional `visit` is how this tab's visit to the group page began, and
+  // `funnel: true` marks a request sent from the tracked group form. Both are
+  // taken off before anything else reads the request (the rate limits and the
+  // strict booking schema), and a malformed one is ignored, so counting never
+  // blocks or changes a booking.
+  const { visit: rawVisit, funnel: rawFunnel, ...input } = rawInput && typeof rawInput === "object" && !Array.isArray(rawInput) ? (rawInput as Record<string, unknown>) : { visit: undefined, funnel: undefined };
   const target = slugs.safeParse(input);
+  // Without a group address there is nothing to count against.
   if (!target.success) return { ok: false, error: "Invalid registration." };
+  const { orgSlug, groupSlug } = target.data;
+  // How a tracked request ended is counted after the answer is sent, once
+  // per request (lib/formAnalytics/record.ts). Best effort: the counting runs in after().
+  const countOutcome = async (how: FormOutcome | (() => FormOutcome), skip?: () => Promise<boolean>) => {
+    if (rawFunnel !== true) return;
+    try {
+      const requestHeaders = await headers();
+      after(() => recordGroupFormOutcome({ orgSlug, groupSlug }, how, requestHeaders, undefined, { skip }));
+    } catch {
+      // Counting never changes the answer.
+    }
+  };
+  // Owners and admins (who may also preview an unpublished group) are never counted.
+  const isOrganiser = async () => canPreview((await auth())?.user?.id ?? null, orgSlug);
   const email = typeof (input as { contactEmail?: unknown }).contactEmail === "string" ? (input as { contactEmail: string }).contactEmail : undefined;
   // The daily cap per address on guest sign-ups has its own message.
   // Each person in the booking (the parent and each child) counts against the registration limits.
   const limited = await isRegistrationRateLimited(email, requestedPeople(input));
-  if (limited) return { ok: false, error: limited === REGISTRATION_DAILY_LIMIT_MESSAGE ? limited : TOO_MANY };
-  if (await isGroupBookingRateLimited(Math.min(MAX_REGISTRATIONS_PER_BOOKING, requestedRegistrations(input)))) return { ok: false, error: TOO_MANY };
+  if (limited) {
+    // Counted only for a group already in the cache, and the organiser check
+    // runs only then, so a refused flood never reaches the database.
+    await countOutcome("refusedLimited", isOrganiser);
+    return { ok: false, error: limited === REGISTRATION_DAILY_LIMIT_MESSAGE ? limited : TOO_MANY };
+  }
+  if (await isGroupBookingRateLimited(Math.min(MAX_REGISTRATIONS_PER_BOOKING, requestedRegistrations(input)))) {
+    await countOutcome("refusedLimited", isOrganiser);
+    return { ok: false, error: TOO_MANY };
+  }
   const session = await auth();
   const userId = session?.user?.id ?? null;
+  const preview = await canPreview(userId, orgSlug);
   const result = await bookGroupPasses(input, {
     userId,
-    preview: await canPreview(userId, target.data.orgSlug),
+    preview,
     // Re-sending the manage link to an email that already has a booking uses
     // the same manage-link limits as lost-pass requests.
     allowManageLinkEmail: async (contactEmail) => !(await isPassManageLinkRateLimited(contactEmail)),
   });
-  if (result.ok) revalidatePath(groupPagePath(target.data.orgSlug, target.data.groupSlug));
+  if (result.ok) revalidatePath(groupPagePath(orgSlug, groupSlug));
+  // A new booking is "registered", "you already have a booking" is counted
+  // apart as "existing", and a refusal by its reason.
+  if (!preview) await countOutcome(() => groupFormOutcome(result));
   // Credit a booking that was actually created (not "you already have a
   // booking"), once per booking, after the answer is sent. Best effort.
   const visit = rawVisit === undefined ? null : visitSourceSchema.safeParse(rawVisit);
   if (result.ok && result.data.kind === "created" && visit?.success) {
     const requestHeaders = await headers();
-    const { orgSlug, groupSlug } = target.data;
     after(() => recordGroupRegistrationSource({ orgSlug, groupSlug }, visit.data, requestHeaders));
   }
   return result;

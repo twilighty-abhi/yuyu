@@ -10,6 +10,7 @@ import { recordAuditEvent } from "@/lib/audit";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { checkInDayToDbDate, eventCheckInDays, isCheckInDayDate, type CheckInDayDate } from "@/lib/checkInDays";
 import { promoteWaitlistedTx, undoneWalkInMovesWaitlist } from "@/lib/eventPlaces";
+import { CHECK_IN_SETTINGS_CHANGED } from "@/lib/transactionBusy";
 
 /** Must match the `CheckInEvent_known_source` database constraint. "api" is a machine API client (lib/core/actor.ts). */
 export type CheckInSource = "online" | "offline-sync" | "venue-station" | "mobile-scan" | "mobile-manual" | "api";
@@ -29,8 +30,7 @@ export type CheckInCommitResult =
    */
   | { state: "settings-changed" };
 
-/** UI-safe message for a check-in or undo that raced a change to the event's check-in settings. */
-export const CHECK_IN_SETTINGS_CHANGED = "Check-in settings changed. Try again.";
+export { CHECK_IN_SETTINGS_CHANGED };
 
 /** Thrown by an undo that raced a settings change; callers map it to CHECK_IN_SETTINGS_CHANGED. */
 export class CheckInSettingsChangedError extends Error {

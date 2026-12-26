@@ -63,6 +63,20 @@ step prepared. Choices the plan left open or that the code forced:
   refusal), and always the generic `404` for anything not found, so another
   organisation's id looks missing. The error envelope gains an optional
   `fieldErrors`; the OpenAPI version moves to 1.3.0.
+- **A race answers `503 BUSY` and does not use up the key.** A refusal
+  that means "nothing was saved, try again" (the capacity lock was busy,
+  the event's check-in settings changed mid-check-in, another change to the
+  registration landed first) is matched on the core's exported messages
+  (`RETRYABLE_REFUSAL_MESSAGES` in `lib/transactionBusy.ts`), never on a
+  word in the text. It answers `503 BUSY` with `Retry-After: 1`, which is
+  not stored, so a client that correctly retries with the same key runs
+  again instead of getting the failure back for 24 hours. Rate-limited
+  write answers carry `Retry-After` too: the seconds until the client's
+  daily email cap or per-minute core limit opens again.
+- **A sponsor staff pass cannot be cancelled through the API.** It is
+  removed from the sponsor's staff list, so the list and the registration
+  stay together; the organiser's cancel refuses it as the guest's own
+  cancel and the registration edit already did.
 - **API check-ins are labelled.** The door-operations card counts source
   `api` as **Machine API**, and its operator list shows a **Machine API**
   row instead of folding API check-ins into "Removed account".

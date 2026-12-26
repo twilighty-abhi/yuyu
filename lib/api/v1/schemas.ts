@@ -20,6 +20,7 @@ export const API_ERROR_CODES = [
   "TEAM_MEMBER",
   "DRAFT_ONLY",
   "CONFIRMATION_EMAIL_LIMIT",
+  "BUSY",
 ] as const;
 
 export const errorEnvelopeSchema = z.object({

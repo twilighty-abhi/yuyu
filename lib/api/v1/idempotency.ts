@@ -63,7 +63,7 @@ function replay(status: number, body: Prisma.JsonValue) {
 export async function runIdempotentWrite(
   params: { apiClientId: string; key: string; requestHash: Buffer; now?: Date },
   operation: () => Promise<WriteOutcome>,
-  responseHeaders: (outcome: WriteOutcome) => Record<string, string> = () => ({}),
+  responseHeaders: (outcome: WriteOutcome) => Record<string, string> | Promise<Record<string, string>> = () => ({}),
 ): Promise<Response> {
   const keyHash = new Uint8Array(idempotencyKeyDigest(params.key));
   let claimed: Claim | null = null;
@@ -115,7 +115,7 @@ export async function runIdempotentWrite(
   } else {
     await releaseClaim(claimId);
   }
-  return NextResponse.json(outcome.body, { status: outcome.status, headers: { "Cache-Control": "no-store", ...responseHeaders(outcome) } });
+  return NextResponse.json(outcome.body, { status: outcome.status, headers: { "Cache-Control": "no-store", ...(await responseHeaders(outcome)) } });
 }
 
 async function releaseClaim(id: string) {

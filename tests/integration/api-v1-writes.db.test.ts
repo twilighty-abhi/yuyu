@@ -26,6 +26,9 @@ import { prisma } from "@/lib/db";
 import { generateApiCredential } from "@/lib/api/v1/credentials";
 import { apiClientRateLimitKey } from "@/lib/api/v1/clientKey";
 import { idempotencyKeyDigest, writeRequestDigest } from "@/lib/api/v1/idempotencyKey";
+import { runIdempotentWrite } from "@/lib/api/v1/idempotency";
+import { classifyCoreFailure } from "@/lib/api/v1/writeResults";
+import { REGISTRATION_BUSY_MESSAGE } from "@/lib/transactionBusy";
 import { POST as createEventRoute } from "@/app/api/v1/events/route";
 import { PATCH as updateEventRoute } from "@/app/api/v1/events/[eventId]/route";
 import { POST as publishRoute } from "@/app/api/v1/events/[eventId]/publish/route";
@@ -224,6 +227,10 @@ describe.sequential("machine API writes", () => {
       const key = randomUUID();
       const refused = await register(event.id, { ...capped, notify: true }, { key });
       expect(refused).toMatchObject({ status: 429, json: { error: { code: "CONFIRMATION_EMAIL_LIMIT" } } });
+      // Retry when the daily cap's window ends: at most a day away.
+      const retryAfter = Number(refused.headers.get("Retry-After"));
+      expect(retryAfter).toBeGreaterThanOrEqual(1);
+      expect(retryAfter).toBeLessThanOrEqual(24 * 60 * 60);
       expect(await prisma.rSVP.count({ where: { eventId: event.id, guestEmail: capped.email } })).toBe(0);
       // A rate-limit answer is not stored: once the cap allows, the same key runs.
       limits.blockedEmail.clear();
@@ -338,6 +345,26 @@ describe.sequential("machine API writes", () => {
       expect((await register(event.id, stuckBody, { key: stuckKey })).status).toBe(201);
     });
 
+    it("releases the key after a busy refusal so the same key runs again", async () => {
+      const key = randomUUID();
+      const requestHash = writeRequestDigest("POST", "/api/v1/events/busy-example/registrations", { email: "busy@example.test" });
+      let runs = 0;
+      const busy = await runIdempotentWrite({ apiClientId: ids.clientA, key, requestHash }, async () => {
+        runs += 1;
+        return classifyCoreFailure({ ok: false, error: REGISTRATION_BUSY_MESSAGE }, "registration");
+      });
+      expect(busy.status).toBe(503);
+      expect(((await busy.json()) as Body).error.code).toBe("BUSY");
+      expect(await prisma.apiIdempotencyKey.count({ where: { apiClientId: ids.clientA, keyHash: new Uint8Array(idempotencyKeyDigest(key)) } })).toBe(0);
+      const retried = await runIdempotentWrite({ apiClientId: ids.clientA, key, requestHash }, async () => {
+        runs += 1;
+        return { status: 201, body: { data: { ok: true } } };
+      });
+      expect(retried.status).toBe(201);
+      expect(retried.headers.get("Idempotent-Replayed")).toBeNull();
+      expect(runs).toBe(2);
+    });
+
     it("checks the scope again before replaying", async () => {
       const event = await makeEvent(ids.orgA);
       const client = await apiClient("revoked", ids.orgA, ["registrations:write"]);
@@ -381,6 +408,16 @@ describe.sequential("machine API writes", () => {
         expect(after.status).toBe(RsvpStatus.CONFIRMED);
       }
       expect(await onRegistration(cancelRoute, "cancel", capped.id, first)).toMatchObject({ status: 404 });
+    });
+
+    it("refuses to cancel a sponsor staff pass, which the sponsor's staff list manages", async () => {
+      const event = await makeEvent(ids.orgA);
+      const sponsor = await prisma.eventSponsor.create({ data: { eventId: event.id, name: "Example Sponsor", staffPassLimit: 2 } });
+      const staffEmail = email("staff");
+      const pass = await prisma.rSVP.create({ data: { eventId: event.id, guestEmail: staffEmail, guestName: "Sam Staff", attendeeKey: `sponsor:${sponsor.id}:${staffEmail}`, status: RsvpStatus.CONFIRMED, sponsorId: sponsor.id } });
+      const refused = await onRegistration(cancelRoute, "cancel", event.id, pass.id);
+      expect(refused).toMatchObject({ status: 409, json: { error: { code: "CONFLICT" } } });
+      expect(await prisma.rSVP.count({ where: { id: pass.id } })).toBe(1);
     });
 
     it("needs registrations:manage, not registrations:write", async () => {

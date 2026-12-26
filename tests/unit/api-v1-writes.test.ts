@@ -8,7 +8,8 @@ import {
   parseIdempotencyKey,
   writeRequestDigest,
 } from "@/lib/api/v1/idempotencyKey";
-import { apiFieldErrors, classifyCoreFailure, descriptionToAboutHtml, WRITE_ERROR_STATUS } from "@/lib/api/v1/writeResults";
+import { apiFieldErrors, classifyCoreFailure, descriptionToAboutHtml, WRITE_ERROR_STATUS, writeRetryAfterSource } from "@/lib/api/v1/writeResults";
+import { CHECK_IN_SETTINGS_CHANGED, REGISTRATION_BUSY_MESSAGE, RSVP_CHANGED_CONCURRENTLY_MESSAGE } from "@/lib/transactionBusy";
 import { API_ERROR_CODES, checkInRequestSchema, eventCreateRequestSchema, eventUpdateRequestSchema, registrationCreateRequestSchema } from "@/lib/api/v1/schemas";
 import { machineApiLimiterFor } from "@/lib/api/v1/limiter";
 
@@ -99,13 +100,36 @@ describe("core refusals as API errors", () => {
     expect(classifyCoreFailure({ ok: false, error: "You do not have permission to manage attendees." }, "registrationChange").body).toMatchObject({ error: { code: "INSUFFICIENT_SCOPE" } });
     expect(classifyCoreFailure({ ok: false, error: "This email is already registered for this event." }, "registration").body).toMatchObject({ error: { code: "ALREADY_REGISTERED" } });
     expect(classifyCoreFailure({ ok: false, error: "T-shirt size is required." }, "registration").body).toMatchObject({ error: { code: "INVALID_REQUEST", message: "T-shirt size is required." } });
-    expect(classifyCoreFailure({ ok: false, error: "Registration is busy right now. Nothing was saved, so please try again in a moment." }, "registration").status).toBe(409);
     expect(classifyCoreFailure({ ok: false, error: "Start time must be now or in the future." }, "event").status).toBe(400);
     expect(classifyCoreFailure({ ok: false, error: "Only pending requests can be approved." }, "registrationChange")).toEqual({
       status: 409,
       body: { error: { code: "CONFLICT", message: "Only pending requests can be approved." } },
     });
     expect(classifyCoreFailure({ ok: false, error: "Could not update event." }, "event").status).toBe(500);
+  });
+
+  it("answers a race with a retryable 503 BUSY that is never stored with the key", () => {
+    const cases: Array<[string, "registration" | "registrationChange" | "checkIn"]> = [
+      [REGISTRATION_BUSY_MESSAGE, "registration"],
+      [REGISTRATION_BUSY_MESSAGE, "registrationChange"],
+      [CHECK_IN_SETTINGS_CHANGED, "checkIn"],
+      [RSVP_CHANGED_CONCURRENTLY_MESSAGE, "registrationChange"],
+    ];
+    for (const [error, kind] of cases) {
+      const outcome = classifyCoreFailure({ ok: false, error }, kind);
+      expect(outcome).toEqual({ status: 503, body: { error: { code: "BUSY", message: error } } });
+      expect(isStoredWriteStatus(outcome.status)).toBe(false);
+    }
+    // Only the known race messages: other text that mentions "busy" is not retryable.
+    expect(classifyCoreFailure({ ok: false, error: "The busy desk refused this." }, "registrationChange").status).toBe(409);
+  });
+
+  it("names the Retry-After source for every retryable outcome", () => {
+    expect(writeRetryAfterSource(classifyCoreFailure({ ok: false, error: REGISTRATION_BUSY_MESSAGE }, "registration"))).toBe("busy");
+    expect(writeRetryAfterSource(classifyCoreFailure({ ok: false, error: "Limit.", code: "CONFIRMATION_EMAIL_LIMIT" }, "registration"))).toBe("apiConfirmationEmail");
+    expect(writeRetryAfterSource(classifyCoreFailure({ ok: false, error: "Too many attendee updates. Try again shortly." }, "registrationChange"))).toBe("apiMutation");
+    expect(writeRetryAfterSource(classifyCoreFailure({ ok: false, error: "Only pending requests can be approved." }, "registrationChange"))).toBeNull();
+    expect(writeRetryAfterSource({ status: 201, body: { data: {} } })).toBeNull();
   });
 
   it("names fields as the API does and never mentions the organisation", () => {

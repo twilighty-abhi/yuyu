@@ -553,7 +553,7 @@ export function ApiDeveloperReference({ apiBaseUrl, limits }: { apiBaseUrl: stri
   }
 }`} />
               <p className="text-body-ui text-ink-secondary">Error codes: `INVALID_REQUEST`, `INVALID_CREDENTIAL`, `INSUFFICIENT_SCOPE`, `RESOURCE_NOT_FOUND`, `RATE_LIMITED`, and `INTERNAL_ERROR`. A rate-limited response includes `Retry-After`. Reads count against a limit of {limits.readsPerMinute} requests a minute per client. The check-in feed is the exception to null cursors: its nextCursor is always set.</p>
-              <p className="text-body-ui text-ink-secondary">Changes add `CONFLICT` (with the reason in `message`), `ALREADY_REGISTERED`, `PASS_REQUIRED`, `NEEDS_FORCE`, `HAS_CHILDREN`, `TEAM_MEMBER`, `DRAFT_ONLY`, `CONFIRMATION_EMAIL_LIMIT`, `IDEMPOTENCY_KEY_REUSED` and `IDEMPOTENCY_KEY_IN_USE`; an invalid body lists `fieldErrors` by field.</p>
+              <p className="text-body-ui text-ink-secondary">Changes add `CONFLICT` (with the reason in `message`), `ALREADY_REGISTERED`, `PASS_REQUIRED`, `NEEDS_FORCE`, `HAS_CHILDREN`, `TEAM_MEMBER`, `DRAFT_ONLY`, `CONFIRMATION_EMAIL_LIMIT`, `IDEMPOTENCY_KEY_REUSED`, `IDEMPOTENCY_KEY_IN_USE` and `BUSY` (503: a race saved nothing; retry with the same key after `Retry-After`); an invalid body lists `fieldErrors` by field.</p>
             </div>
           </AccordionItem>
         </Accordion>

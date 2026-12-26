@@ -616,7 +616,7 @@ export async function registrationRateLimit(ip: string, email: string | null | u
 }
 
 /** Seconds until a bucket's current window ends (at most the window; the window itself when unknown). */
-async function rateLimitResetSeconds(bucket: Bucket, id: string): Promise<number> {
+export async function rateLimitResetSeconds(bucket: Bucket, id: string): Promise<number> {
   const windowSeconds = Math.ceil(limits[bucket].windowMs / 1000);
   const redis = getRedisClient();
   if (redis && !UNAVAILABLE_STATES.has(redis.status)) {

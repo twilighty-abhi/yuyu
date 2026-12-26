@@ -25,7 +25,9 @@ import {
   registrationDecisionRequestSchema,
   registrationWriteResponseSchema,
 } from "@/lib/api/v1/schemas";
-import { classifyCoreFailure, descriptionToAboutHtml, writeError, type CoreFailure, type WriteKind } from "@/lib/api/v1/writeResults";
+import { BUSY_RETRY_AFTER_SECONDS, classifyCoreFailure, descriptionToAboutHtml, writeError, writeRetryAfterSource, type CoreFailure, type WriteKind } from "@/lib/api/v1/writeResults";
+import { apiClientRateLimitKey } from "@/lib/api/v1/clientKey";
+import { rateLimitResetSeconds } from "@/lib/rateLimit";
 import { apiClientActor } from "@/lib/core/actor";
 import { addManualRsvpForActor, cancelRegistrationForActor } from "@/lib/core/rsvpAdmin";
 import { approveRsvpForActor, promoteFromWaitlistForActor, rejectRsvpForActor } from "@/lib/core/rsvpLifecycle";
@@ -80,8 +82,21 @@ export async function handleMachineApiWrite(request: Request, scope: ApiWriteSco
     return runIdempotentWrite(
       { apiClientId: context.apiClientId, key, requestHash: writeRequestDigest(request.method, url.pathname, body) },
       () => run({ context, body }),
+      (outcome) => writeRetryAfterHeaders(context.apiClientId, outcome),
     );
   });
+}
+
+/**
+ * `Retry-After` for a retryable write outcome: a `503 BUSY` after a second,
+ * a 429 when the client's bucket (the daily email cap or the per-minute core
+ * limit) opens again. Never stored with the key: a replay is not retryable.
+ */
+async function writeRetryAfterHeaders(apiClientId: string, outcome: WriteOutcome): Promise<Record<string, string>> {
+  const source = writeRetryAfterSource(outcome);
+  if (!source) return {};
+  const seconds = source === "busy" ? BUSY_RETRY_AFTER_SECONDS : await rateLimitResetSeconds(source, apiClientRateLimitKey(apiClientId));
+  return { "Retry-After": String(Math.max(1, seconds)) };
 }
 
 function ok(data: unknown, status = 200): WriteOutcome {

@@ -1,5 +1,6 @@
 import { apiErrorBody, type ApiErrorCode } from "@/lib/api/v1/errors";
 import type { WriteOutcome } from "@/lib/api/v1/idempotencyKey";
+import { RETRYABLE_REFUSAL_MESSAGES } from "@/lib/transactionBusy";
 
 /*
  * Pure helpers for the machine API writes (lib/api/v1/writes.ts): turning a
@@ -25,7 +26,12 @@ export const WRITE_ERROR_STATUS: Record<ApiErrorCode, number> = {
   TEAM_MEMBER: 409,
   DRAFT_ONLY: 409,
   CONFIRMATION_EMAIL_LIMIT: 429,
+  // Retryable: a 5xx is never stored, so the same key runs again.
+  BUSY: 503,
 };
+
+/** Seconds a client should wait before retrying a `503 BUSY`. */
+export const BUSY_RETRY_AFTER_SECONDS = 1;
 
 /** Core codes passed through unchanged; any other core code is classified from the message. */
 const PASS_THROUGH: ReadonlySet<string> = new Set<ApiErrorCode>([
@@ -89,6 +95,10 @@ export function classifyCoreFailure(result: CoreFailure, kind: WriteKind): Write
     // The default text for a scope refusal and an email cap is the API's own.
     return writeError(code, code === "INSUFFICIENT_SCOPE" ? {} : { message });
   }
+  // A race (busy capacity lock, check-in settings changed, registration
+  // changed by someone else): nothing was saved and the same request may
+  // succeed, so it must not be stored as the key's final answer.
+  if (RETRYABLE_REFUSAL_MESSAGES.has(message)) return writeError("BUSY", { message });
   if (result.needsForce) return writeError("NEEDS_FORCE", { message });
   if (/not found\.?$|no longer exists/i.test(message)) return writeError("RESOURCE_NOT_FOUND");
   if (/^Too many/i.test(message)) return writeError("RATE_LIMITED");
@@ -100,8 +110,20 @@ export function classifyCoreFailure(result: CoreFailure, kind: WriteKind): Write
   if (INVALID_INPUT_MESSAGES.some((pattern) => pattern.test(message))) return writeError("INVALID_REQUEST", { message });
   // A registration's answers are checked against the event's questions in
   // the core; what is left for a new registration is about the request.
-  if (kind === "registration" && !/busy/i.test(message)) return writeError("INVALID_REQUEST", { message });
+  if (kind === "registration") return writeError("INVALID_REQUEST", { message });
   return writeError("CONFLICT", { message });
+}
+
+/**
+ * Which `Retry-After` a write outcome needs: `busy` for a `503 BUSY`, the
+ * per-client bucket whose window decides a 429 (the daily email cap or the
+ * core mutation limit), or null for an outcome that is not retryable.
+ */
+export function writeRetryAfterSource(outcome: WriteOutcome): "busy" | "apiConfirmationEmail" | "apiMutation" | null {
+  if (outcome.status === 503) return "busy";
+  if (outcome.status !== 429) return null;
+  const code = (outcome.body as { error?: { code?: unknown } } | null)?.error?.code;
+  return code === "CONFIRMATION_EMAIL_LIMIT" ? "apiConfirmationEmail" : "apiMutation";
 }
 
 function escapeHtml(value: string) {

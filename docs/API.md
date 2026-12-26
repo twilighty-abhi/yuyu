@@ -235,7 +235,7 @@ Errors have one shape:
 }
 ```
 
-Defined codes are `INVALID_REQUEST`, `INVALID_CREDENTIAL`, `INSUFFICIENT_SCOPE`, `RESOURCE_NOT_FOUND`, `RATE_LIMITED`, and `INTERNAL_ERROR`, and for writes those under [Write errors](#write-errors). Rate-limited responses include `Retry-After`. API responses use `Cache-Control: no-store`.
+Defined codes are `INVALID_REQUEST`, `INVALID_CREDENTIAL`, `INSUFFICIENT_SCOPE`, `RESOURCE_NOT_FOUND`, `RATE_LIMITED`, and `INTERNAL_ERROR`, and for writes those under [Write errors](#write-errors). Rate-limited responses include `Retry-After`, as do `503 BUSY` write responses. API responses use `Cache-Control: no-store`.
 
 ## Tenant and security rules
 
@@ -287,7 +287,7 @@ Every write needs an `Idempotency-Key` header: 1 to 255 visible ASCII characters
 - The same key with the same method, path and body (key order and spacing do not matter) answers with the stored status and body, with `Idempotent-Replayed: true`, and changes nothing. The route's scope and rate limit are still checked first.
 - The same key with a different request is refused with `422 IDEMPOTENCY_KEY_REUSED`.
 - While the first request is still running, a retry gets `409 IDEMPOTENCY_KEY_IN_USE` with `Retry-After: 1`. A first request that has not finished after five minutes is treated as abandoned and a retry runs.
-- Successes and refusals (`2xx` to `4xx`) are stored; `429` and server errors are not, so a retry runs again once allowed. A missing or malformed key, an unreadable body and a query string are refused before a key is claimed.
+- Successes and refusals (`2xx` to `4xx`) are stored; `429`, `503 BUSY` and server errors are not, so a retry with the same key runs again once allowed. A missing or malformed key, an unreadable body and a query string are refused before a key is claimed.
 - Keys are per client: two clients may use the same value. Only a SHA-256 digest of the key and of the request is stored, with the response, which holds ids and statuses only. Expired keys are removed by the hourly retention pass (`lib/retention.ts`).
 
 ### Write errors
@@ -306,4 +306,5 @@ Writes use the same error envelope, with an optional `fieldErrors` object (field
 | 409 | `DRAFT_ONLY` | The event is not a draft |
 | 409 | `IDEMPOTENCY_KEY_IN_USE` | A request with this key is still running |
 | 422 | `IDEMPOTENCY_KEY_REUSED` | The key was used for a different request |
-| 429 | `CONFIRMATION_EMAIL_LIMIT` | The client's email cap is reached; nothing changed |
+| 429 | `CONFIRMATION_EMAIL_LIMIT` | The client's email cap is reached; nothing changed. `Retry-After` gives the seconds until the cap's window ends |
+| 503 | `BUSY` | The change raced another one (the event's places were busy, its check-in settings changed, or someone else changed the registration first). Nothing was saved and the key is not used up: retry the same request with the same key after `Retry-After` (1 second) |

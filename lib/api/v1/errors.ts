@@ -20,6 +20,7 @@ const messages: Record<ApiErrorCode, string> = {
   TEAM_MEMBER: "This registration belongs to a team. Manage the whole team in Yuyu.",
   DRAFT_ONLY: "API clients create and edit draft events only. Publish with the publish call.",
   CONFIRMATION_EMAIL_LIMIT: "This API client has sent as many registration emails as it may today. Retry without notify, or tomorrow.",
+  BUSY: "Yuyu is busy with another change to the same records. Nothing was saved. Retry with the same Idempotency-Key shortly.",
 };
 
 export type ApiErrorOptions = {

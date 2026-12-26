@@ -39,6 +39,8 @@ Invalid, expired, revoked, and disabled credentials all receive the same generic
 | `checkins:write` | Check registrations in and undo check-ins |
 | `events:write` | Create draft events and edit drafts |
 | `events:publish` | Publish an event |
+| `email_templates:read` | MCP only: read the organisation's email templates and drafts and check a template (`list_email_template_kinds`, `get_email_template`, `validate_email_template`). No `/api/v1` route yet |
+| `email_templates:write` | MCP only: save an email template draft for review (`save_email_template_draft`); never changes the emails Yuyu sends. No `/api/v1` route yet |
 
 `participants:attendance:read` does not grant roster access by itself; it adds attendance to `participants:read` or `registrations:read`. Participant access does not include email, user IDs, registration answers, invitation data, feedback linkage, or ticket/check-in/certificate tokens.
 
@@ -312,6 +314,6 @@ Writes use the same error envelope, with an optional `fieldErrors` object (field
 
 ## AI assistants (MCP)
 
-A credential whose client has `mcp:use` can connect AI assistants to the organisation's MCP server at `POST /api/mcp`. The MCP tools are thin wrappers over the reads on this page, with the same scopes, DTOs, cursors and tenant rules, and share the client's per-minute read limit. The organisation's owner turns MCP on and chooses the allowed tool groups under **Settings → AI assistants (MCP)**. `get_registration_counts` (counts by status, `registrations:read`) has no REST route yet. See [MCP](MCP.md).
+A credential whose client has `mcp:use` can connect AI assistants to the organisation's MCP server at `POST /api/mcp`. The MCP read tools are thin wrappers over the reads on this page, with the same scopes, DTOs, cursors and tenant rules, and share the client's per-minute read limit. The tools that change data run the [writes](#writes) on this page for the client, with the same scopes, rules, audit and answers; they take an `idempotencyKey` argument that shares this page's idempotency store (an MCP call and the same API write with one key are one request when their values match after validation; MCP trims text arguments before fingerprinting, this API fingerprints the raw body) and count against the client's write limit. The organisation's owner turns MCP on and chooses the allowed tool groups under **Settings → AI assistants (MCP)**. `get_registration_counts` (counts by status, `registrations:read`) has no REST route yet. See [MCP](MCP.md).
 
 Hosted assistants can also connect without an API client: a member signs in through OAuth and the assistant acts as them, with the same scope names counting only while the member's role allows the same data ([MCP](MCP.md#oauth-for-hosted-assistants-part-c)). Those access tokens work only at `/api/mcp`, never on `/api/v1`.

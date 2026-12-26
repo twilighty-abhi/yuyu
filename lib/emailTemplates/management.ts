@@ -51,6 +51,36 @@ export async function getOrganisationEmailTemplate(organisationId: string, id: E
   return row ? { ...row, updatedAt: row.updatedAt.toISOString() } : null;
 }
 
+/** A draft an AI assistant saved (lib/core/emailTemplateDrafts.ts), for the editor to offer for review. */
+export type EmailTemplateDraftForEditor = {
+  id: string;
+  html: string;
+  subject: string | null;
+  accentColor: string | null;
+  savedAt: string;
+  /** The API client that saved it, as the owner named it; null once the client is deleted. */
+  savedBy: string | null;
+};
+
+export async function getOrganisationEmailTemplateDraft(organisationId: string, id: EmailTemplateId): Promise<EmailTemplateDraftForEditor | null> {
+  const row = await prisma.organisationEmailTemplateDraft.findUnique({
+    where: { organisationId_kind: { organisationId, kind: id } },
+    select: { id: true, html: true, subject: true, accentColor: true, updatedAt: true, savedByApiClient: { select: { name: true } } },
+  });
+  if (!row) return null;
+  return { id: row.id, html: row.html, subject: row.subject, accentColor: row.accentColor, savedAt: row.updatedAt.toISOString(), savedBy: row.savedByApiClient?.name ?? null };
+}
+
+/** The kinds with a draft waiting for review, and when each was saved. */
+export async function listOrganisationEmailTemplateDrafts(organisationId: string): Promise<Array<{ id: EmailTemplateId; savedAt: string }>> {
+  const rows = await prisma.organisationEmailTemplateDraft.findMany({
+    where: { organisationId },
+    select: { kind: true, updatedAt: true },
+    orderBy: { kind: "asc" },
+  });
+  return rows.flatMap((row) => (isEmailTemplateId(row.kind) ? [{ id: row.kind, savedAt: row.updatedAt.toISOString() }] : []));
+}
+
 export type EmailTemplatePreview = {
   issues: TemplateIssue[];
   ok: boolean;

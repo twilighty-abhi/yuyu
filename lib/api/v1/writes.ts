@@ -57,6 +57,13 @@ const IDEMPOTENCY_KEY_REQUIRED = "Send an Idempotency-Key header (1 to 255 visib
 type WriteRun = (input: { context: ApiAuthContext; body: unknown }) => Promise<WriteOutcome>;
 
 /**
+ * Who a write runs for: an authenticated API client, from an `/api/v1`
+ * request or an MCP tool call (lib/mcp/writeTools.ts). The organisation
+ * comes from the credential alone.
+ */
+export type ApiWriteContext = Pick<ApiAuthContext, "apiClientId" | "organisationId" | "scopes">;
+
+/**
  * The shared shape of every write route. Missing or malformed keys, bodies
  * that are not a JSON object and query strings are refused before a key is
  * claimed, and never stored.
@@ -88,15 +95,21 @@ export async function handleMachineApiWrite(request: Request, scope: ApiWriteSco
 }
 
 /**
- * `Retry-After` for a retryable write outcome: a `503 BUSY` after a second,
- * a 429 when the client's bucket (the daily email cap or the per-minute core
- * limit) opens again. Never stored with the key: a replay is not retryable.
+ * Seconds before a retryable write outcome may succeed: a `503 BUSY` after a
+ * second, a 429 when the client's bucket (the daily email cap or the
+ * per-minute core limit) opens again; null when it is not retryable. Never
+ * stored with the key: a replay is not retryable.
  */
-async function writeRetryAfterHeaders(apiClientId: string, outcome: WriteOutcome): Promise<Record<string, string>> {
+export async function writeRetryAfterSeconds(apiClientId: string, outcome: WriteOutcome): Promise<number | null> {
   const source = writeRetryAfterSource(outcome);
-  if (!source) return {};
+  if (!source) return null;
   const seconds = source === "busy" ? BUSY_RETRY_AFTER_SECONDS : await rateLimitResetSeconds(source, apiClientRateLimitKey(apiClientId));
-  return { "Retry-After": String(Math.max(1, seconds)) };
+  return Math.max(1, seconds);
+}
+
+async function writeRetryAfterHeaders(apiClientId: string, outcome: WriteOutcome): Promise<Record<string, string>> {
+  const seconds = await writeRetryAfterSeconds(apiClientId, outcome);
+  return seconds === null ? {} : { "Retry-After": String(seconds) };
 }
 
 function ok(data: unknown, status = 200): WriteOutcome {
@@ -133,7 +146,7 @@ async function registrationStatus(organisationId: string, eventId: string, regis
 /* ---------- Registrations ---------- */
 
 /** POST /events/:eventId/registrations (registrations:write). */
-export async function createApiRegistration(context: ApiAuthContext, eventId: string, rawBody: unknown): Promise<WriteOutcome> {
+export async function createApiRegistration(context: ApiWriteContext, eventId: string, rawBody: unknown): Promise<WriteOutcome> {
   const body = registrationCreateRequestSchema.safeParse(rawBody);
   if (!body.success) return invalidBody(body.error);
   const [slug, event] = await Promise.all([organisationSlug(context.organisationId), ownEvent(context.organisationId, eventId)]);
@@ -165,7 +178,7 @@ function groupedRefusal(): WriteOutcome {
 }
 
 /** POST /events/:eventId/registrations/:registrationId/{approve,reject,promote} (registrations:manage). */
-export async function decideApiRegistration(context: ApiAuthContext, decision: RegistrationDecision, eventId: string, registrationId: string, rawBody: unknown): Promise<WriteOutcome> {
+export async function decideApiRegistration(context: ApiWriteContext, decision: RegistrationDecision, eventId: string, registrationId: string, rawBody: unknown): Promise<WriteOutcome> {
   const body = registrationDecisionRequestSchema.safeParse(rawBody);
   if (!body.success) return invalidBody(body.error);
   const [slug, event] = await Promise.all([organisationSlug(context.organisationId), ownEvent(context.organisationId, eventId)]);
@@ -184,7 +197,7 @@ export async function decideApiRegistration(context: ApiAuthContext, decision: R
 }
 
 /** POST /events/:eventId/registrations/:registrationId/cancel (registrations:manage). */
-export async function cancelApiRegistration(context: ApiAuthContext, eventId: string, registrationId: string, rawBody: unknown): Promise<WriteOutcome> {
+export async function cancelApiRegistration(context: ApiWriteContext, eventId: string, registrationId: string, rawBody: unknown): Promise<WriteOutcome> {
   const body = registrationCancelRequestSchema.safeParse(rawBody);
   if (!body.success) return invalidBody(body.error);
   const [slug, event] = await Promise.all([organisationSlug(context.organisationId), ownEvent(context.organisationId, eventId)]);
@@ -203,7 +216,7 @@ export async function cancelApiRegistration(context: ApiAuthContext, eventId: st
 /* ---------- Check-in ---------- */
 
 /** POST /events/:eventId/registrations/:registrationId/check-in (checkins:write). */
-export async function checkInApiRegistration(context: ApiAuthContext, eventId: string, registrationId: string, rawBody: unknown): Promise<WriteOutcome> {
+export async function checkInApiRegistration(context: ApiWriteContext, eventId: string, registrationId: string, rawBody: unknown): Promise<WriteOutcome> {
   const body = checkInRequestSchema.safeParse(rawBody);
   if (!body.success) return invalidBody(body.error);
   const [slug, event] = await Promise.all([organisationSlug(context.organisationId), ownEvent(context.organisationId, eventId)]);
@@ -229,7 +242,7 @@ export async function checkInApiRegistration(context: ApiAuthContext, eventId: s
 }
 
 /** POST /events/:eventId/registrations/:registrationId/undo-check-in (checkins:write). */
-export async function undoApiCheckIn(context: ApiAuthContext, eventId: string, registrationId: string, rawBody: unknown): Promise<WriteOutcome> {
+export async function undoApiCheckIn(context: ApiWriteContext, eventId: string, registrationId: string, rawBody: unknown): Promise<WriteOutcome> {
   const body = checkInUndoRequestSchema.safeParse(rawBody);
   if (!body.success) return invalidBody(body.error);
   const [slug, event] = await Promise.all([organisationSlug(context.organisationId), ownEvent(context.organisationId, eventId)]);
@@ -259,7 +272,7 @@ async function undoneDay(eventId: string, requested: string | null | undefined):
 /* ---------- Events ---------- */
 
 /** POST /events (events:write): a draft with the API's limited fields. */
-export async function createApiEvent(context: ApiAuthContext, rawBody: unknown): Promise<WriteOutcome> {
+export async function createApiEvent(context: ApiWriteContext, rawBody: unknown): Promise<WriteOutcome> {
   const body = eventCreateRequestSchema.safeParse(rawBody);
   if (!body.success) return invalidBody(body.error);
   const slug = await organisationSlug(context.organisationId);
@@ -295,7 +308,7 @@ export async function createApiEvent(context: ApiAuthContext, rawBody: unknown):
  * tagline) are left untouched by the core. The core re-checks, under the
  * Event row lock, that the event is still a draft.
  */
-export async function updateApiEvent(context: ApiAuthContext, eventId: string, rawBody: unknown): Promise<WriteOutcome> {
+export async function updateApiEvent(context: ApiWriteContext, eventId: string, rawBody: unknown): Promise<WriteOutcome> {
   const body = eventUpdateRequestSchema.safeParse(rawBody);
   if (!body.success) return invalidBody(body.error);
   const [slug, current] = await Promise.all([
@@ -343,7 +356,7 @@ export async function updateApiEvent(context: ApiAuthContext, eventId: string, r
 }
 
 /** POST /events/:eventId/publish (events:publish): Event.status and EventPage.isPublished together, in the core. */
-export async function publishApiEvent(context: ApiAuthContext, eventId: string, rawBody: unknown): Promise<WriteOutcome> {
+export async function publishApiEvent(context: ApiWriteContext, eventId: string, rawBody: unknown): Promise<WriteOutcome> {
   const body = eventPublishRequestSchema.safeParse(rawBody);
   if (!body.success) return invalidBody(body.error);
   const [slug, event] = await Promise.all([organisationSlug(context.organisationId), ownEvent(context.organisationId, eventId)]);

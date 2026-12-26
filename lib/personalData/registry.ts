@@ -182,6 +182,7 @@ export const personalDataRegistry = {
   },
   OrganisationMcpSettings: { personal: false, reason: "An organisation's AI assistants (MCP) switch and allowed tool groups; who changed them is in the audit log." },
   McpUsageDay: { personal: false, reason: "Daily counts of MCP calls per organisation and tool; nothing about the assistant, the credential or what was read. Deleted after 90 days." },
+  OrganisationEmailTemplateDraft: { personal: false, reason: "An email template an AI assistant saved for review: organisation content (template text with value tags, never a recipient's values) and the API client that saved it, a machine identity." },
   McpOAuthClient: {
     personal: false,
     reason: "An AI assistant's OAuth registration: the name, home page and redirect addresses the assistant declared about itself, and a client secret digest. Not about a person; contacts and logos are never stored. Who connected it is on McpOAuthGrant. Unused registrations are deleted (lib/mcp/oauth/cleanup.ts).",

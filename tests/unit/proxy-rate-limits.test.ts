@@ -88,6 +88,15 @@ describe("proxy rate limits", () => {
     expect(mocks.checkRateLimit).not.toHaveBeenCalled();
   });
 
+  it("answers the global limit in each API's own error shape, JSON-RPC for the MCP endpoint", async () => {
+    mocks.checkRateLimit.mockResolvedValue(false);
+    const mcp = await proxy(api("/api/mcp", "POST"));
+    expect(mcp.status).toBe(429);
+    expect(mcp.headers.get("retry-after")).toBe("60");
+    await expect(mcp.json()).resolves.toEqual({ jsonrpc: "2.0", id: null, error: { code: -32029, message: "Too many requests. Try again later.", data: { code: "RATE_LIMITED" } } });
+    await expect((await proxy(api("/api/v1/events"))).json()).resolves.toEqual({ error: { code: "RATE_LIMITED", message: "Too many requests. Try again later." } });
+  });
+
   it("keeps page limits counting when Redis is down, unlike the other buckets", async () => {
     await proxy(api("/acme/launch"));
     expect(mocks.checkRateLimit).toHaveBeenCalledWith(expect.anything(), "page", { memoryWhenUnavailable: true });

@@ -172,6 +172,13 @@ export const ORG_PERMISSION_CATALOGUE = {
     grantable: false,
     notGrantableReason: "Owner only.",
   },
+  "mcp.manage": {
+    label: "Manage AI assistants (MCP)",
+    description: "Turn MCP access for AI assistants on or off and choose which tool groups they may use.",
+    group: "integrations",
+    grantable: false,
+    notGrantableReason: "Owner only: it lets AI assistants read the organisation's data.",
+  },
   "emailTemplates.manage": {
     label: "Design emails",
     description: "Edit, preview, test and reset the organisation's email templates.",
@@ -210,7 +217,7 @@ const ADMIN_PERMISSIONS: readonly OrgPermission[] = [
   "integrations.manage",
 ];
 
-const OWNER_ONLY_PERMISSIONS: readonly OrgPermission[] = ["org.delete", "org.retention", "org.transferOwnership", "members.roles", "api.manage"];
+const OWNER_ONLY_PERMISSIONS: readonly OrgPermission[] = ["org.delete", "org.retention", "org.transferOwnership", "members.roles", "api.manage", "mcp.manage"];
 
 /**
  * What each built-in role may do. These reproduce the long-standing rules
@@ -362,6 +369,7 @@ export const ORG_SETTINGS_PERMISSIONS: readonly OrgPermission[] = [
   "webhooks.manage",
   "emailTemplates.manage",
   "api.manage",
+  "mcp.manage",
   "members.roles",
   "events.collaborators",
 ];

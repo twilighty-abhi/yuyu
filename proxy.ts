@@ -18,6 +18,14 @@ function tooMany(apiV1 = false, mobile = false) {
   );
 }
 
+/** The MCP endpoint's refusals are JSON-RPC errors (docs/MCP.md, lib/mcp/handler.ts). */
+function tooManyMcp() {
+  return NextResponse.json(
+    { jsonrpc: "2.0", id: null, error: { code: -32029, message: "Too many requests. Try again later.", data: { code: "RATE_LIMITED" } } },
+    { status: 429, headers: { "Retry-After": "60", "Cache-Control": "no-store" } },
+  );
+}
+
 function tooManyText() {
   return new NextResponse("Too many requests. Try again later.", {
     status: 429,
@@ -128,6 +136,8 @@ function isNoStorePage(pathname: string): boolean {
     || /^\/email\/preferences\/[^/]+\/?$/.test(pathname)
     // Follow confirmation links (docs/FOLLOWERS.md) carry their token in the path.
     || /^\/follow\/confirm\/[^/]+\/?$/.test(pathname)
+    // Guests' data request links (/my-data/{token}, docs/ACCOUNT_DELETION.md) carry their token in the path.
+    || /^\/my-data\/[^/]+\/?$/.test(pathname)
     // Sponsor booth pages (docs/SPONSOR_PORTAL.md, "Leads") show the signed-in guest's own details.
     || /^\/sponsor\/booth\/[^/]+\/?$/.test(pathname)
     // Door registration links (?k=<key>) open a registration form.
@@ -323,6 +333,7 @@ export async function proxy(request: NextRequest) {
     // refusing it; the route keeps its own wide per-address bucket.
     const globalOptions: RateLimitOptions = /^\/api\/email\/unsubscribe\/?$/.test(pathname) ? { memoryWhenUnavailable: true } : {};
     if (!(await withinLimit(request, identity, "global", "globalVerified", globalOptions))) {
+      if (pathname === "/api/mcp") return tooManyMcp();
       return tooMany(pathname.startsWith("/api/v1"), pathname.startsWith("/api/mobile/"));
     }
   }

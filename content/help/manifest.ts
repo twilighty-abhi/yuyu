@@ -62,6 +62,7 @@ export const helpSections = [
       { slug: "attending/finding-events", title: "Finding events", summary: "Discover, search, organisation pages and short links." },
       { slug: "attending/registering", title: "Registering for an event", summary: "Sign up as a guest or with an account, and what happens with approvals and waitlists." },
       { slug: "attending/your-ticket", title: "Your ticket", summary: "Open, download and use your QR ticket, add it to your calendar or phone wallet, or cancel." },
+      { slug: "attending/your-registrations-without-an-account", title: "Your registrations without an account", summary: "Get a link to the registrations made with your email address, cancel upcoming ones and remove your details from past ones." },
       { slug: "attending/your-agenda", title: "Your agenda: starring sessions", summary: "Star the sessions you want to catch, see them with live times and clashes, and keep them in your calendar." },
       { slug: "attending/sharing-with-sponsors", title: "Sharing your details with sponsors", summary: "Choose to share your name or email with a sponsor at its stand or from your ticket, and withdraw at any time." },
       { slug: "attending/calendar", title: "Adding events to your calendar", summary: "Add an event to Google, Apple or Outlook calendars, or subscribe to your registrations, an organisation or a programme." },
@@ -173,6 +174,7 @@ export const helpSections = [
       { slug: "check-in/walk-ins", title: "Walk-ins at the door", summary: "Let pass holders in without registering, and keep places for the door." },
       { slug: "check-in/on-the-spot-registration", title: "On-the-spot registration", summary: "Add walk-ins at the desk, or let them register at the door with a QR code." },
       { slug: "check-in/check-in-lists", title: "Custom check-in lists", summary: "Track swag, meals and workshops alongside entry." },
+      { slug: "check-in/session-check-in", title: "Session check-in", summary: "See who came to each session, and scan a room's door into whatever is running there." },
       { slug: "check-in/badges", title: "Printing badges", summary: "Design name badges, share one design with every desk, and print one after each check-in." },
       { slug: "check-in/bulk-badges", title: "Printing badges in bulk", summary: "Print many badges at once on badge stock or A4 and Letter sheets, and reprint by print run." },
     ],
@@ -205,12 +207,13 @@ export const helpSections = [
   {
     id: "developers",
     title: "Connecting other tools",
-    description: "For organisation owners and admins: the machine API, outgoing webhooks and Google Sheets or Notion sync.",
+    description: "For organisation owners and admins: the machine API, AI assistants, outgoing webhooks and Google Sheets or Notion sync.",
     access: "org-admin",
     articles: [
       { slug: "developers/api", title: "The machine API", summary: "Read events, participant rosters, registrations, answers, check-ins, series, the published programme, teams and feedback totals from your own systems." },
       { slug: "developers/webhooks", title: "Webhooks", summary: "Get notified in other tools when guests register, check in and more." },
       { slug: "developers/integrations", title: "Google Sheets and Notion sync", summary: "Keep a spreadsheet or Notion database of an event's registrations up to date, and connect Notion with sign-in or a token." },
+      { slug: "developers/ai-assistants", title: "AI assistants (MCP)", summary: "Let Claude, ChatGPT or an AI coding tool read your events, registrations and check-ins through the Model Context Protocol." },
     ],
   },
   {
@@ -221,7 +224,7 @@ export const helpSections = [
     articles: [
       { slug: "instance/super-admin-access", title: "The super-admin area", summary: "Who can open it and the extra verification step." },
       { slug: "instance/insights", title: "Overview and insights", summary: "Growth, activity, storage and support views across the instance." },
-      { slug: "instance/settings", title: "Instance settings", summary: "Sign-ups, branding and home page, email delivery, Google sign-in, wallet passes, the Notion app, push notifications, alerts, backup posture and the hosting credit." },
+      { slug: "instance/settings", title: "Instance settings", summary: "Sign-ups, branding and home page, email delivery, Google sign-in, Google Sheets sync, wallet passes, the Notion app, push notifications, alerts, backup posture and the hosting credit." },
       { slug: "instance/email-delivery", title: "Email delivery", summary: "How the outbox sends email, how bounces are handled (including a bounce mailbox), and what to do when it fails." },
       { slug: "instance/email-provider-webhooks", title: "Bounce reports from email providers", summary: "Let SES, Postmark, SendGrid, Mailgun or Brevo report bounces and spam complaints as they happen." },
       { slug: "instance/wallet-passes", title: "Wallet passes", summary: "Let guests add confirmed tickets to Apple Wallet and Google Wallet, and keep those passes up to date." },

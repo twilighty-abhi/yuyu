@@ -8,7 +8,8 @@ import { cachedDateTimeFormat } from "@/lib/format/intlCache";
  * scheduled" email with its Keep my account link, the link that confirms a
  * new email address, the notice to the old address after a change, and the
  * notice to organisers that a crew member left because they deleted their
- * account. All essential mail (lib/email/categories.ts): no unsubscribe link.
+ * account, and the one-hour link a guest without an account asks for at
+ * /my-data. All essential mail (lib/email/categories.ts): no unsubscribe link.
  *
  * Builders are pure so tests can read the wording; senders never log a link.
  */
@@ -91,6 +92,22 @@ export function buildCrewRemovedNoticeEmail(params: { eventTitle: string; role: 
   return { subject, text, html: layout("A crew member left", lines, { label: "Open the crew list", url: params.crewUrl }) };
 }
 
+/**
+ * The link a guest asked for at /my-data (docs/ACCOUNT_DELETION.md#guests-without-an-account).
+ * Anyone can type any address on that form, so the email says what the link
+ * does and that ignoring it changes nothing.
+ */
+export function buildGuestDataLinkEmail(params: { linkUrl: string; expiresAt: Date }, accountName = peekInstanceBranding().name): BuiltEmail {
+  const subject = `Your registrations on ${accountName}`;
+  const lines = [
+    `Someone asked to see the event registrations made with this email address on ${accountName} without an account. Open the link below to see them.`,
+    "From that page you can cancel registrations for events that haven't happened yet, and remove your name, email address and answers from registrations for events that have ended.",
+  ];
+  const smallPrint = `This link works for one hour, until ${formatDeletionDate(params.expiresAt)}. Anyone with it can change these registrations, so don't forward it. If you didn't ask for this, ignore this email: nothing changes.`;
+  const text = `${subject}\n\n${lines.join("\n\n")}\n\nSee your registrations:\n${params.linkUrl}\n\n${smallPrint}\n\n${emailSenderName()}`;
+  return { subject, text, html: layout("Your registrations", lines, { label: "See your registrations", url: params.linkUrl }, smallPrint) };
+}
+
 async function send(to: string, built: BuiltEmail, messageId: string | undefined, mockLabel: string) {
   const { transporter, from } = await getEmailTransport();
   if (!transporter) {
@@ -116,4 +133,8 @@ export function sendEmailChangedNoticeEmail(params: { to: string; maskedNewEmail
 
 export function sendCrewRemovedNoticeEmail(params: { to: string; eventTitle: string; role: string; crewUrl: string; messageId?: string }) {
   return send(params.to, buildCrewRemovedNoticeEmail(params), params.messageId, "crew removal notice");
+}
+
+export function sendGuestDataLinkEmail(params: { to: string; linkUrl: string; expiresAt: Date; messageId?: string }) {
+  return send(params.to, buildGuestDataLinkEmail(params), params.messageId, "guest data link");
 }

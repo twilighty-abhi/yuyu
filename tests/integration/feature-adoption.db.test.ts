@@ -69,7 +69,24 @@ describe("loadFeatureAdoption", () => {
     const data = await loadFeatureAdoption();
     const keys = data.features.map((row) => row.key);
     expect(new Set(keys).size).toBe(keys.length);
-    expect(keys).toEqual(expect.arrayContaining([...EVENT_FEATURES.map((row) => row.key), "series", "eventGroups", "webhooks", "api", "apiWiderReads", "walletPasses", "walletLiveUpdates", "apiPeopleReads", "retention", "customRoles", "coOrganiserPresets"]));
+    expect(keys).toEqual(expect.arrayContaining([...EVENT_FEATURES.map((row) => row.key), "series", "eventGroups", "webhooks", "api", "apiWiderReads", "walletPasses", "walletLiveUpdates", "apiPeopleReads", "retention", "customRoles", "coOrganiserPresets", "mcp"]));
+  });
+
+  it("counts organisations with AI assistants (MCP) on and their recent calls", async () => {
+    const before = await loadFeatureAdoption();
+    const on = await organisation();
+    const off = await organisation();
+    await prisma.organisationMcpSettings.create({ data: { organisationId: on, enabled: true, toolGroups: ["events"] } });
+    await prisma.organisationMcpSettings.create({ data: { organisationId: off, enabled: false, toolGroups: ["events"] } });
+    const today = new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`);
+    await prisma.mcpUsageDay.createMany({ data: [
+      { organisationId: on, day: today, tool: "list_events", calls: 4 },
+      { organisationId: on, day: new Date(today.getTime() - 200 * 24 * 60 * 60_000), tool: "list_events", calls: 9 },
+    ] });
+    const after = await loadFeatureAdoption();
+    expect(feature(after, "mcp").organisations - feature(before, "mcp").organisations).toBe(1);
+    expect(feature(after, "mcp").recent! - feature(before, "mcp").recent!).toBe(4);
+    expect(feature(after, "mcp").recentLabel).toBe("calls");
   });
 
   it("counts organisations with active custom roles and with co-organiser presets", async () => {

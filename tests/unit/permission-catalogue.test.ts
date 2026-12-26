@@ -61,6 +61,7 @@ const MATRIX: Record<OrgPermission, { roles: string; grantable: boolean }> = {
   "members.roles": { roles: "O", grantable: false },
   "webhooks.manage": { roles: "OA", grantable: true },
   "api.manage": { roles: "O", grantable: false },
+  "mcp.manage": { roles: "O", grantable: false },
   "emailTemplates.manage": { roles: "OA", grantable: true },
   "integrations.manage": { roles: "OA", grantable: false },
 };
@@ -123,7 +124,7 @@ describe("organisation permission catalogue", () => {
       // Anything an admin cannot do is owner-only, and owner-only is never grantable.
       if (!BUILT_IN_ROLE_PERMISSIONS.ADMIN.has(permission)) expect(definition.grantable, permission).toBe(false);
     }
-    for (const permission of ["org.delete", "org.retention", "org.transferOwnership", "api.manage", "members.roles"] as const) {
+    for (const permission of ["org.delete", "org.retention", "org.transferOwnership", "api.manage", "mcp.manage", "members.roles"] as const) {
       expect(isGrantableOrgPermission(permission)).toBe(false);
     }
   });

@@ -79,6 +79,12 @@ ship without its registry entry and a row in this table.
 | `programme:read` | `EventSpeaker` public fields of published speakers | drafts, hidden speakers |
 | `teams:read` | `Team.name` with status and size | members, leader, join and management links |
 
+AI assistants connected through MCP ([MCP](MCP.md)) are machine API clients:
+their credential needs `mcp:use` and, for each tool, the same scope as the
+REST read it wraps, and the tools return the same DTOs. The rows above
+therefore cover MCP too; the organisation's owner must also turn MCP on and
+allow the tool's group.
+
 Organisation webhooks ([Webhooks](WEBHOOKS.md)) send a registrant's display
 name with ids and times, never contact details, answers or tokens. They are
 not listed as a channel here yet; adding a `webhook` channel is a follow-up.
@@ -151,7 +157,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `Session` | excluded (secret) | cascade | – | expires |
 | `MobileSession` | excluded (credentials) | cascade | – | expires |
 | `MobileRefreshTokenHistory` | excluded (digests) | cascade (via `MobileSession`) | – | expires |
-| `VerificationToken` | excluded (secrets) | delete (`mfa:`, `email-verification:`, `email-change:`, `keep-account:`, `reset:` identifiers; the `mfa-replay` and `email-provider-token:` rows are keyed digests tied to no person) | – | expires |
+| `VerificationToken` | excluded (secrets) | delete (`mfa:`, `email-verification:`, `email-change:`, `keep-account:`, `reset:`, `guest-data:` identifiers; the `mfa-replay` and `email-provider-token:` rows are keyed digests tied to no person) | – | expires |
 | `OrganisationInvite` | excluded | cascade (created); set null (used) | – | expires |
 | `Membership` | `memberships` (with the active custom role name) | cascade | – | while a member |
 | `PassBooking` | `passBookings` | anonymise | contact, account link, consent | group removal: consent; policy: anonymised |
@@ -247,7 +253,9 @@ a role is on `Membership`),
 judging criteria and awards, `EventNowScreen`, `EventDoorRegistration`, the call for speakers'
 settings, formats and questions: `SpeakerCall`, `SpeakerCallFormat`,
 `SpeakerCallField`), machine identities (`ApiClient`,
-`ApiClientScope`, `ApiCredential`), link and id tables (`EventSessionSpeaker`,
+`ApiClientScope`, `ApiCredential`), the AI assistants switch
+(`OrganisationMcpSettings`; MCP call counts are in `McpUsageDay`, a daily
+count table), link and id tables (`EventSessionSpeaker`,
 `EventAwardWinner`, `EventCrewJoinLink`), operational state (`DeliveryTurn`,
 `OperationalHeartbeat`, `InstanceSetting`, whose privacy contact is the
 operator's published address and whose Google Wallet service account address

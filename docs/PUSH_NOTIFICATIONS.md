@@ -42,7 +42,7 @@ removed, never a key.
 
 ## Data
 
-Migration `20270208160000_push_notifications`.
+Migration `20270209070000_push_notifications`.
 
 ### `PushSubscription`
 

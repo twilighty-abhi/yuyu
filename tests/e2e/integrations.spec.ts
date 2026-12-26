@@ -4,10 +4,11 @@ import { EventPrivacyType, EventStatus, MembershipRole, PrismaClient, Registrati
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 /**
- * Settings → Integrations in the browser (docs/INTEGRATIONS.md). Google
- * Sheets shows "Not available on this server" and Notion offers its connect
- * page (checked up to the point where Notion would be contacted); the spec
- * seeds a Google Sheets connection row directly (its credentials are
+ * Settings → Integrations in the browser (docs/INTEGRATIONS.md). Google Sheets
+ * sync is off on this server (its instance switch defaults to off; see
+ * google-sheets-sync.spec.ts), so it shows "Not available on this server", and
+ * Notion offers its connect page (checked up to the point where Notion would
+ * be contacted); the spec seeds a Google Sheets connection row directly (its credentials are
  * a placeholder the page never decrypts) and drives the rest of the screen:
  * adding a sync behind the outside-retention acknowledgement, Resync,
  * stopping it and disconnecting. A member never reaches the page.
@@ -121,7 +122,7 @@ test("an admin adds a sync behind the acknowledgement, resyncs, stops it and dis
   await expect(row).toHaveCount(1);
   await expect(row).toContainText(eventTitle);
   await expect(row).toContainText("2 columns: Name, Dietary needs");
-  // No adapter on this server: the sync waits, nothing is lost.
+  // Google Sheets sync is off on this server: the sync waits, nothing is lost.
   await expect(row).toContainText("Waiting");
   const sync = await prisma.integrationSync.findFirstOrThrow({ where: { organisationId } });
   expect(sync.columns).toEqual(["name", `answer:${(await prisma.eventRegistrationField.findFirstOrThrow({ where: { form: { event: { organisationId } } } })).id}`]);
@@ -141,7 +142,7 @@ test("an admin adds a sync behind the acknowledgement, resyncs, stops it and dis
   await connection.getByRole("button", { name: "Disconnect" }).click();
   const confirm = page.getByRole("alertdialog", { name: "Disconnect this account?" });
   await confirm.getByRole("button", { name: "Disconnect" }).click();
-  // The provider could not confirm revocation (no adapter here): the toast says to remove access there too.
+  // The placeholder credentials cannot be revoked: the toast says to remove access there too.
   await expect(page.getByText(/didn't confirm the revocation/)).toBeVisible();
   await expect(page.getByText("No connected accounts yet")).toBeVisible();
   await expect.poll(() => prisma.integrationConnection.count({ where: { id: connectionId } })).toBe(0);

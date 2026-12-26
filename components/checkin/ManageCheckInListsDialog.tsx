@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Archive, ArrowDown, ArrowUp, ListChecks, Plus, RotateCcw } from "lucide-react";
-import { createCheckInList, reorderCheckInLists, updateCheckInList } from "@/app/actions/checkin-lists";
+import { createCheckInList, reorderCheckInLists, setCheckInListStation, updateCheckInList } from "@/app/actions/checkin-lists";
 import { Button, IconButton } from "@/components/ui/button";
 import { Switch, SwitchRow } from "@/components/ui/choice";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTrigger } from "@/components/ui/dialog";
@@ -13,20 +13,24 @@ import { CHECK_IN_LIST_NAME_MAX } from "@/lib/checkInLists";
 import { formatCheckInDate } from "@/lib/checkInDays";
 
 /** `eventDay`: per-day events only, the day the list belongs to (`YYYY-MM-DD`). */
-export type ManagedCheckInList = { id: string; name: string; archived: boolean; requiresEntryCheckIn: boolean; eventDay?: string | null };
+export type ManagedCheckInList = { id: string; name: string; archived: boolean; requiresEntryCheckIn: boolean; eventDay?: string | null; stationEnabled?: boolean };
 
 /*
  * Create, rename, reorder, archive and restore an event's custom check-in
  * lists. Shown only to organisation admins and `EDIT_DETAILS` co-organisers;
  * every action re-checks that on the server (lib/core/checkinLists.ts).
+ * Session lists (docs/SESSION_CHECK_IN.md) follow the programme and are not
+ * listed here; callers pass organisers' own lists only.
  */
-export function ManageCheckInListsDialog({ organisationSlug, eventId, lists, triggerLabel = "Manage lists", perDayAvailable = false }: {
+export function ManageCheckInListsDialog({ organisationSlug, eventId, lists, triggerLabel = "Manage lists", perDayAvailable = false, canManageStation = false }: {
   organisationSlug: string;
   eventId: string;
   lists: ManagedCheckInList[];
   triggerLabel?: string;
   /** The event has per-day check-in (docs/DAILY_CHECK_IN.md): offer one list for each day. */
   perDayAvailable?: boolean;
+  /** Organisation `events.manage`: may allow a list at the PIN door station. */
+  canManageStation?: boolean;
 }) {
   const router = useRouter();
   const { showToast } = useToast();
@@ -119,6 +123,7 @@ export function ManageCheckInListsDialog({ organisationSlug, eventId, lists, tri
                 const draft = drafts[list.id] ?? list.name;
                 const renameId = `rename-${list.id}`;
                 const entryId = `entry-${list.id}`;
+                const stationId = `station-${list.id}`;
                 return (
                   <li key={list.id} className="flex flex-col gap-3 rounded-lg border border-line bg-canvas p-3">
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -154,6 +159,17 @@ export function ManageCheckInListsDialog({ organisationSlug, eventId, lists, tri
                         />
                         <label htmlFor={entryId} className="text-sm text-ink">Only after entry check-in</label>
                       </div>
+                      {canManageStation ? (
+                        <div className="flex items-center gap-2.5">
+                          <Switch
+                            id={stationId}
+                            checked={Boolean(list.stationEnabled)}
+                            onCheckedChange={(checked) => run(() => setCheckInListStation({ ...target, listId: list.id, stationEnabled: checked }), checked ? `${list.name} is open at the door station.` : `${list.name} is no longer open at the door station.`)}
+                            disabled={pending}
+                          />
+                          <label htmlFor={stationId} className="text-sm text-ink">At the door station</label>
+                        </div>
+                      ) : null}
                       {list.eventDay ? <span className="text-caption text-ink-muted">{formatCheckInDate(list.eventDay)} only</span> : null}
                       <Button size="sm" variant="quiet" startIcon={<Archive />} onClick={() => run(() => updateCheckInList({ ...target, listId: list.id, archived: true }), `Archived ${list.name}.`)} disabled={pending}>
                         Archive

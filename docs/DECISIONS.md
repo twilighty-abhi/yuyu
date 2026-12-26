@@ -4,6 +4,68 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Sponsor report: counts only, the organiser shares it, the redirect answers only for links the page shows
+
+Roadmap item 6.2, part 4 (`feat/sponsor-report`; [Sponsor portal](SPONSOR_PORTAL.md#report)).
+The roadmap asks for "a sponsor report with section views, website clicks
+(through a counted `/out/sponsor/:id` redirect), booth scans and leads". It
+relies on the owner's earlier answer to open question 6 (sponsor leads are
+attendee-initiated only; recommended option accepted by the owner,
+2026-12-25): the report counts leads, never who shared. Choices made here:
+
+- **Organisers always see the report; the sponsor sees it only once shared.**
+  The report includes the event page's own traffic (Partners section views),
+  which an organisation may not want to give every sponsor. A per-sponsor
+  switch, **Show this report in the sponsor's portal** (off by default,
+  `MANAGE_SPONSORS`, audited), keeps rule 1: a sponsor's portal looks as
+  before until an organiser chooses. It is not limited to "after the event":
+  the organiser decides when, and the portal says the figures are "so far"
+  until the event ends.
+- **"Section views" are views of the Partners section, per event.** The page
+  has one Partners section listing every published sponsor, so counting it
+  per sponsor would only repeat the same number. A view is a page load where
+  at least 30% of the section (or half the screen, for a tall section) came
+  into view, sent once per load by a client beacon through the existing
+  `POST /api/visits` endpoint and page visit counters (Redis, flushed each
+  minute), because a busy event page must not write a database row per view.
+  Per-sponsor impressions (each card scrolled into view) were left out: more
+  requests for little more information.
+- **Every live sponsor link goes through the counted redirect.** The visitor
+  still lands on the same website; the redirect adds counts, not tracking.
+  This follows the precedent of page visits, which are counted for every
+  live event unless the super-admin turns counting off, and the same
+  switch, opt-outs (Do Not Track, Global Privacy Control), crawler filter and
+  organiser rule apply. An organiser's preview links straight to the website.
+  Links carry `rel="sponsored"`.
+- **The redirect answers only when the event page would show the link.** A
+  `302` needs a published sponsor with an `http(s)` website, a published
+  event with its website released, the Partners section on and a viewer
+  allowed to see the page (invite-only events need an invited, signed-in
+  viewer). Anything else is the same empty `404`, so an id never reveals a
+  hidden sponsor, a draft event or an unreleased page, and the target is
+  always a website an organiser saved or approved (not an open redirect).
+  `out` becomes a reserved organisation slug; an organisation that already
+  holds it keeps its pages except `/out/sponsor/*`.
+- **Clicks and booth scans are written straight to PostgreSQL**
+  (`EventSponsorDailyStat`, one upsert per counted click or scan after the
+  response), unlike section views: they are rare by comparison, and a row
+  per sponsor and day keeps contention low. **The same browser counts once
+  per sponsor in 30 minutes**: a rate-limit key over a hash of the client
+  address, user agent and sponsor, which expires and is never stored with
+  the count. Venue guests share a network address, so the address alone
+  would undercount; the per-address ceiling (`sponsorCountIp`, 1,500 a
+  minute) only bounds inflation. Organisers opening a booth page are counted
+  like anyone else (once per 30 minutes).
+- **Days are UTC days**, as page visits are; the report says so.
+- **The migration name sorts after the latest migration**
+  (`20270208070000_sponsor_report`) rather than the reserved
+  `20270204080000` prefix, which would sort before migrations already on the
+  integration branch (roadmap rule 4).
+
+Revisit if sponsors need per-sponsor impressions, if an organisation needs
+the report emailed (it would be an organiser-pressed send under rule 6), or
+if counting moves to a consent-based model.
+
 ## 2026-12-25: Sponsor leads: attendee-initiated only, a reprintable booth code, account tickets share only signed in, fields not values
 
 Roadmap item 6.2, part 3 (`feat/sponsor-leads`; [Sponsor portal](SPONSOR_PORTAL.md#leads)).

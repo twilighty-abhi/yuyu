@@ -8,8 +8,11 @@ checklist of deliverables, and emailing a sponsor's share kit. Part 2
 (`feat/sponsor-staff`): [staff passes](#staff-passes), booth staff a sponsor
 names who get confirmed tickets outside capacity. Part 3
 (`feat/sponsor-leads`): [leads](#leads), guests who choose to share their
-name or email with a sponsor, from its booth QR or their own ticket. The
-sponsor report is a later part (`feat/sponsor-report`).
+name or email with a sponsor, from its booth QR or their own ticket. Part 4
+(`feat/sponsor-report`): the [report](#report), counts of section views,
+website clicks (through the counted `/out/sponsor/:id` redirect), booth scans,
+leads and share link visits, which organisers can show in the sponsor's
+portal.
 The portal never takes money: it tracks deliverables, never payments or
 invoices.
 
@@ -39,6 +42,9 @@ an empty checklist, nothing is emailed, and no public route answers.
 | `EventSponsor.staffPassLimit` | How many [staff passes](#staff-passes) the sponsor may name: 0 (the default, none) to 100 (CHECK `EventSponsor_staff_pass_limit_range`) |
 | `RSVP.sponsorId` | Marks a registration as one of the sponsor's staff passes (`ON DELETE CASCADE`, indexed). CHECK `RSVP_sponsor_staff_shape`: a one-off event registration that is `CONFIRMED`, not crew, not in a team, not a pass, walk-in or child, with the key `sponsor:<sponsorId>:<email>` (or `removed:<id>` once anonymised); CHECK `RSVP_sponsor_key`: only such a registration uses a `sponsor:` key |
 | `EventSponsor.boothCode` | The sponsor's [booth code](#leads): 128 random bits in base64url (22 characters, CHECK `EventSponsor_booth_code_shape`, unique). Null, the default, means lead capture is off |
+| `EventSponsor.reportShared` | Show the [report](#report) in the sponsor's portal. False, the default, keeps it with the organisers |
+| `EventSponsorDailyStat` | The [report](#report)'s counts per sponsor and UTC day (primary key `(sponsorId, day)`): `websiteClicks` and `boothScans` (CHECK `EventSponsorDailyStat_counts_non_negative`). Cascades with the sponsor |
+| `EventPageDailyStat.sponsorSectionViews` | Page loads per event and UTC day where the Partners section came into view (CHECK `EventPageDailyStat_sponsor_section_views_non_negative`), next to the [page visit](FEATURES.md) counts |
 | `SponsorLead` | One guest's choice to share with one sponsor (unique `(sponsorId, rsvpId)`): `sharesName`, `sharesEmail` (CHECK `SponsorLead_shares_something`: at least one), `consentAt` and `consentVersion` (the wording version they saw). Holds which fields, never their values. Cascades with the sponsor and with the registration |
 | `EventSponsorDeliverableSubmission` | One sponsor's progress on one item (unique `(deliverableId, sponsorId)`): `status` `SUBMITTED`, `ACCEPTED` or `CHANGES_REQUESTED`, the sponsor's `note`, an optional private file (`fileKey`, `fileName`, `fileType`, `fileSize`, all or none, at most 5 MB, CHECK), who sent it and when, and the organiser's review |
 
@@ -63,7 +69,9 @@ holding the person's name and email: they follow the registration rules of
 the registry (anonymised with the event's guests by a retention policy;
 `sponsorId` itself is not personal). They are guest registrations without an
 account, so the personal export and account deletion reach them only as
-other guest registrations.
+other guest registrations. The report's counts (`EventSponsorDailyStat`,
+`EventPageDailyStat.sponsorSectionViews`) are not personal: daily numbers
+per sponsor or event, with nothing about a visitor.
 
 ## Portal links
 
@@ -142,6 +150,7 @@ admins and custom roles), matches records through that event, and is audited:
 | Email the share kit to every contact | `SPONSOR_SHARE_KIT_EMAILED` (`recipients`) |
 | Set a sponsor's staff pass limit; remove a staff pass | `SPONSOR_STAFF_LIMIT_SET` (`limit`), `SPONSOR_STAFF_REMOVED` (`byOrganiser`, `checkedIn`) |
 | Turn lead capture on or off; replace the booth code | `SPONSOR_LEAD_CAPTURE_SET` (`enabled`), `SPONSOR_BOOTH_CODE_REPLACED` |
+| Show or hide the report in the sponsor's portal | `SPONSOR_REPORT_SHARING_SET` (`shared`) |
 
 Approval is a compare-and-set from `PENDING`, so two organisers approving at
 once apply it once. Approving copies the description and website, and the
@@ -299,6 +308,63 @@ ticket, and sponsors never scan anyone.
 
 No email is sent for leads, and no webhook or integration carries them.
 
+## Report
+
+Part 4 of the portal. How guests found a sponsor, in counts only.
+
+- **What it counts** (`lib/core/sponsorReport.ts`):
+  - **Partners section views**: page loads of the live event page where the
+    Partners section came into view (at least 30% of the section, or half the
+    screen for a tall one), sent once per page load by `SponsorSectionBeacon`
+    as `POST /api/visits` with `{ e, k: "sponsors" }` and added through the
+    page visit counters to `EventPageDailyStat.sponsorSectionViews`. The
+    section is shared by every sponsor listed there, so each report shows the
+    event's figure.
+  - **Website clicks**: visits through the counted redirect
+    `/out/sponsor/:id`. On the live event page every sponsor link with a
+    website points there (`rel="sponsored noreferrer"`); an organiser's
+    preview links straight to the website.
+  - **Booth scans**: opens of the booth page `/sponsor/booth/:code` (a code
+    that is live: lead capture on and the event live).
+  - **Leads**: how many guests shared, and how many shared a name and an
+    email ([leads](#leads)); never who.
+  - **Share link**: visits to the event page through the sponsor's
+    [share kit](FEATURES.md#share-kits) link and registrations made in those
+    visits, read from the page visit sources.
+  - Each day (UTC) with section views, clicks or scans, newest first, at
+    most 60 listed (the totals cover every day).
+- **Counting rules.** Clicks and scans follow the page visit rules: nothing
+  is counted for Global Privacy Control or Do Not Track, crawlers, or while
+  Super admin → Settings → **Count page visits** is off; nothing about the
+  visitor is stored. The same browser (client address and user agent, hashed
+  into a rate-limit key that expires) counts once per sponsor in 30 minutes
+  (`sponsorCountRepeat`), and one address at most 1,500 a minute
+  (`sponsorCountIp`, venue-sized). Clicks by people who can edit the page are
+  not counted. Counts are added after the response (`after()`), best effort:
+  a failure never changes where the visitor goes. Section views follow the
+  page visit beacon's limits.
+- **The redirect.** `/out/sponsor/:id` answers a `302` to the sponsor's
+  website exactly when the event page would show that link to the visitor:
+  a cuid-shaped id (checked before any lookup), a published sponsor with an
+  `http(s)` website, a published event with its website released, the
+  Partners section on, and the viewer allowed to see the page (an invite-only
+  event needs an invited, signed-in viewer). Everything else is one empty
+  `404`, so it never reveals a hidden sponsor, a draft event or an unreleased
+  page. Both answers are `no-store` and `X-Robots-Tag: noindex, nofollow`;
+  `robots.txt` disallows `/out/`, and `out` is a reserved organisation slug.
+  The redirect only ever sends visitors to a website an organiser saved or
+  approved, so it is not an open redirect.
+- **Organisers** see each sponsor's report in Event page → Sponsors (a
+  summary line, **Show report** for the figures and the by-day table).
+  **Show this report in the sponsor's portal** (off by default) shares it;
+  audited as `SPONSOR_REPORT_SHARING_SET` (`shared`).
+- **Sponsors** see **Your report** in the portal only while it is shared:
+  "so far" until the event ends, then final. The portal stays open for 90
+  days after the event, so that is how long a sponsor can read it.
+
+No email is sent for the report, and no webhook, integration, mobile or
+machine API route carries it.
+
 ## Email
 
 | Outbox kind | Template kind | Sent | Re-checked at delivery |
@@ -327,7 +393,7 @@ category: `rsvp-confirmation` stays `essential`.
 `MANAGE_SPONSORS` is web-only, like `JUDGE`: the mobile API leaves it out of
 `GET /me` collaborations and does not list an event to a collaborator whose
 only mobile-relevant grants are web-only (`hasMobileGrant`). The mobile
-contract is unchanged, and leads are web-only. The machine API has no sponsor routes. A staff pass
+contract is unchanged, and leads and the report are web-only. The machine API has no sponsor routes. A staff pass
 appears in the mobile guest list and check-in like any confirmed ticket;
 the mobile API cancels and edits registrations through the same
 `lib/core/*` functions, so it refuses a staff pass too.

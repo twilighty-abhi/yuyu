@@ -226,7 +226,11 @@ field, constraint, or cascade from a component alone.
   flows with `takesCapacity`/`guestRegistration` (`lib/registrationKinds.ts`)
   wherever crew are left out, count the organiser's limit under the
   `EventSponsor` row lock, and never let the portal touch or reveal another
-  registration.
+  registration. The sponsor report (`lib/core/sponsorReport.ts`) is counts
+  only: `/out/sponsor/:id` redirects only where the live page shows the link
+  (one plain 404 otherwise), clicks and booth scans follow the page visit
+  rules through `lib/sponsorStats.ts`, and the sponsor sees the report only
+  once an organiser sets `EventSponsor.reportShared`.
 - Raw SQL that writes or compares timestamps uses `lib/sqlTimestamp.ts` so
   the database TimeZone cannot shift it. Build `Intl.DateTimeFormat`/number
   formatters through `lib/format/intlCache.ts`, never per row: large-event

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Yuyu Mobile API
-  version: "1.8.0"
+  version: "1.9.0"
   summary: User-authenticated REST API for the Yuyu mobile apps (Android and iOS).
   description: |
     Machine-readable contract for `/api/mobile/v1`. The prose guide is
@@ -66,6 +66,16 @@ info:
     and `DELETE` on `.../agenda/{sessionId}` star and unstar a published
     session of that registration's event (`PublicEvent.schedule` session
     ids). New paths only, so earlier clients keep working unchanged.
+
+    1.9.0 adds check-in lists and room mode at the signed-in desk
+    (docs/SESSION_CHECK_IN.md): `GET .../check-in/lists` lists the open
+    check-in lists (the organiser's own, then session lists) and the rooms
+    with tracked sessions; `POST .../check-in/lists/{listId}` checks a guest in
+    to one list, with `.../undo`, `.../lookup` and `.../guests` beside it;
+    `POST .../check-in/rooms/{trackId}` checks a guest in to the session the
+    server finds open in that room now. A new error code, `NO_SESSION`
+    (409), says nothing is open in the room. New paths and one new code only,
+    so earlier clients keep working unchanged.
 
     Every response is JSON with `Cache-Control: no-store`. Success:
     `{ "ok": true, "data": ... }`. Failure: `ErrorEnvelope`.
@@ -1007,6 +1017,145 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
 
+  /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/lists:
+    get:
+      tags: [Check-in]
+      summary: Open check-in lists and rooms (1.9.0)
+      description: |
+        The organiser's own open lists in their order, then open session lists
+        of published sessions by live start, each with collected / eligible
+        counts; and the rooms (programme tracks) with tracked sessions, each
+        with the session open there when the response was made and the next
+        one. Requires `checkIn`. Archived lists are left out.
+      parameters: [{ $ref: "#/components/parameters/orgSlug" }, { $ref: "#/components/parameters/eventId" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/CheckInListsResponse" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/lists/{listId}:
+    post:
+      tags: [Check-in]
+      summary: Check a guest in to a list (1.9.0)
+      description: |
+        Same rules as the web list desk: confirmed guests pass, the waitlist
+        needs `force` (`NEEDS_FORCE` first), pending and declined guests are
+        refused, a list that requires entry check-in refuses guests not yet
+        checked in at entry (`CONFLICT`), and an archived list is read-only
+        (`CONFLICT`). A guest already in the list is answered with
+        `alreadyCheckedIn: true` and the earlier time. Never changes entry
+        check-in or the live ticket. Uses the caller's check-in rate limit.
+      parameters: [{ $ref: "#/components/parameters/orgSlug" }, { $ref: "#/components/parameters/eventId" }, { $ref: "#/components/parameters/listId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              description: Exactly one of `rawInput` and `rsvpId`.
+              properties:
+                rawInput: { type: string, maxLength: 2048, description: "QR payload, ticket URL, typed code or event-group pass code." }
+                rsvpId: { type: string, maxLength: 128, description: A guest picked from this list's lookup or guests. }
+                force: { type: boolean, default: false }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ListCheckInResultResponse" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { description: "`NEEDS_FORCE`, `NOT_REGISTERED` or `CONFLICT` (not eligible, archived list).", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/lists/{listId}/undo:
+    post:
+      tags: [Check-in]
+      summary: Undo a guest's check-in to a list (1.9.0)
+      parameters: [{ $ref: "#/components/parameters/orgSlug" }, { $ref: "#/components/parameters/eventId" }, { $ref: "#/components/parameters/listId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [rsvpId]
+              properties:
+                rsvpId: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        "200": { $ref: "#/components/responses/NullData" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { description: "`CONFLICT`: the guest is not in the list, or the list is archived.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/lists/{listId}/lookup:
+    get:
+      tags: [Check-in]
+      summary: Search guests for a list (max 12; 1.9.0)
+      parameters:
+        - { $ref: "#/components/parameters/orgSlug" }
+        - { $ref: "#/components/parameters/eventId" }
+        - { $ref: "#/components/parameters/listId" }
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 2, maxLength: 200 } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ListLookupResponse" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/lists/{listId}/guests:
+    get:
+      tags: [Check-in]
+      summary: Guests for a list, 100 a page (1.9.0)
+      description: Confirmed guests plus anyone already in the list, in registration order. `counts` comes with the first page only.
+      parameters:
+        - { $ref: "#/components/parameters/orgSlug" }
+        - { $ref: "#/components/parameters/eventId" }
+        - { $ref: "#/components/parameters/listId" }
+        - { name: filter, in: query, schema: { type: string, enum: [all, collected, notCollected], default: all } }
+        - { name: q, in: query, schema: { type: string, maxLength: 100 }, description: "Name or email, wildcards literal." }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 160 }, description: "`nextCursor` from the previous page, unchanged." }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ListRosterResponse" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/rooms/{trackId}:
+    post:
+      tags: [Check-in]
+      summary: Room mode, check a guest in to the session open in a room now (1.9.0)
+      description: |
+        The server picks the session for every request from its own clock
+        and the live programme: a session takes scans from 15 minutes before
+        its live start to its live end (delays included); where two overlap,
+        the one that starts later wins. `NO_SESSION` (409) when nothing is
+        open in the room, with the next session's title in the message. The
+        result names the chosen `session`; undo with
+        `.../check-in/lists/{listId}/undo` and the result's `listId`.
+      parameters: [{ $ref: "#/components/parameters/orgSlug" }, { $ref: "#/components/parameters/eventId" }, { $ref: "#/components/parameters/trackId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              description: Exactly one of `rawInput` and `rsvpId`.
+              properties:
+                rawInput: { type: string, maxLength: 2048 }
+                rsvpId: { type: string, maxLength: 128 }
+                force: { type: boolean, default: false }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ListCheckInResultResponse" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { description: "`NO_SESSION`, `NEEDS_FORCE`, `NOT_REGISTERED` or `CONFLICT` (not eligible).", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        default: { $ref: "#/components/responses/Error" }
+
   /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/broadcasts/meta:
     get:
       tags: [Emails]
@@ -1301,6 +1450,8 @@ components:
     teamId: { name: teamId, in: path, required: true, schema: { type: string } }
     submissionId: { name: submissionId, in: path, required: true, schema: { type: string } }
     sessionId: { name: sessionId, in: path, required: true, schema: { type: string } }
+    listId: { name: listId, in: path, required: true, schema: { type: string } }
+    trackId: { name: trackId, in: path, required: true, schema: { type: string }, description: A room (programme track) from `CheckInLists.rooms`. }
 
   responses:
     Error:
@@ -1346,7 +1497,7 @@ components:
           additionalProperties: false
           required: [code, message]
           properties:
-            code: { type: string, enum: [INVALID_REQUEST, UNAUTHENTICATED, MFA_REQUIRED, EMAIL_VERIFICATION_REQUIRED, FORBIDDEN, NOT_FOUND, CONFLICT, NEEDS_FORCE, RATE_LIMITED, TEAM_REQUIRED, PASS_REQUIRED, TEAM_MEMBER, TEAM_INCOMPLETE, CAPACITY_FULL, JUDGING_CLOSED, INCOMPLETE_SCORES, NOT_VISIBLE, NOT_REGISTERED, INTERNAL_ERROR] }
+            code: { type: string, enum: [INVALID_REQUEST, UNAUTHENTICATED, MFA_REQUIRED, EMAIL_VERIFICATION_REQUIRED, FORBIDDEN, NOT_FOUND, CONFLICT, NEEDS_FORCE, RATE_LIMITED, TEAM_REQUIRED, PASS_REQUIRED, TEAM_MEMBER, TEAM_INCOMPLETE, CAPACITY_FULL, JUDGING_CLOSED, INCOMPLETE_SCORES, NOT_VISIBLE, NOT_REGISTERED, NO_SESSION, INTERNAL_ERROR] }
             message: { type: string, description: UI-safe text. }
             fieldErrors: { type: object, additionalProperties: { type: array, items: { type: string } } }
 
@@ -1942,6 +2093,150 @@ components:
       properties:
         rows: { type: array, items: { $ref: "#/components/schemas/Guest" } }
 
+    CheckInListSession:
+      type: object
+      additionalProperties: false
+      description: "1.9.0: a session list's programme session, at live times (delays included)."
+      required: [id, trackId, trackName, startDateTime, endDateTime]
+      properties:
+        id: { type: string }
+        trackId: { type: string, description: The room (programme track). }
+        trackName: { type: string }
+        startDateTime: { $ref: "#/components/schemas/DateTime" }
+        endDateTime: { $ref: "#/components/schemas/DateTime" }
+
+    CheckInList:
+      type: object
+      additionalProperties: false
+      description: "1.9.0: an open check-in list, the organiser's own (`session: null`) or a session list."
+      required: [id, name, requiresEntryCheckIn, eventDay, collected, eligible, session]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        requiresEntryCheckIn: { type: boolean, description: Guests must be checked in at entry first (on the list's day for per-day events). }
+        eventDay: { type: [string, "null"], pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Per-day check-in: the day this list belongs to, or null for any day." }
+        collected: { type: integer, description: Guests checked in to the list. }
+        eligible: { type: integer, description: "Confirmed guests, or those already checked in at entry when the list requires it." }
+        session:
+          oneOf:
+            - { $ref: "#/components/schemas/CheckInListSession" }
+            - { type: "null" }
+
+    RoomSession:
+      type: object
+      additionalProperties: false
+      description: "1.9.0: a session as room mode sees it. Scans go to it from `opensAt` (15 minutes before its live start) to its live end."
+      required: [listId, sessionId, title, startDateTime, endDateTime, opensAt]
+      properties:
+        listId: { type: string }
+        sessionId: { type: string }
+        title: { type: string }
+        startDateTime: { $ref: "#/components/schemas/DateTime" }
+        endDateTime: { $ref: "#/components/schemas/DateTime" }
+        opensAt: { $ref: "#/components/schemas/DateTime" }
+
+    CheckInRoom:
+      type: object
+      additionalProperties: false
+      required: [id, name, current, next]
+      properties:
+        id: { type: string, description: "The track id; use it with `.../check-in/rooms/{trackId}`." }
+        name: { type: string }
+        current:
+          description: The session open in this room when the response was made, or null.
+          oneOf:
+            - { $ref: "#/components/schemas/RoomSession" }
+            - { type: "null" }
+        next:
+          description: The next session to open in this room, or null.
+          oneOf:
+            - { $ref: "#/components/schemas/RoomSession" }
+            - { type: "null" }
+
+    CheckInLists:
+      type: object
+      additionalProperties: false
+      required: [generatedAt, lists, rooms]
+      properties:
+        generatedAt: { $ref: "#/components/schemas/DateTime" }
+        lists: { type: array, items: { $ref: "#/components/schemas/CheckInList" } }
+        rooms: { type: array, items: { $ref: "#/components/schemas/CheckInRoom" } }
+
+    ListCheckInResult:
+      type: object
+      additionalProperties: false
+      required: [listId, listName, rsvpId, displayName, email, status, alreadyCheckedIn, checkedInAt, entryCheckedInAt, message]
+      properties:
+        listId: { type: string }
+        listName: { type: string }
+        rsvpId: { type: string }
+        displayName: { type: string }
+        email: { type: [string, "null"] }
+        status: { $ref: "#/components/schemas/RsvpStatus" }
+        alreadyCheckedIn: { type: boolean }
+        checkedInAt: { $ref: "#/components/schemas/DateTime", description: "When the guest was checked in to the list (the earlier time when `alreadyCheckedIn`)." }
+        entryCheckedInAt: { $ref: "#/components/schemas/NullableDateTime", description: "Entry check-in, unchanged by list check-ins; for per-day events, entry on the list's day (or today)." }
+        message: { type: string, description: "\"Checked in to Swag\" or \"Already checked in to Swag at 10:42\", in the event's time zone." }
+        session:
+          type: object
+          additionalProperties: false
+          description: Room mode only, the session the server chose.
+          required: [id, title]
+          properties:
+            id: { type: string }
+            title: { type: string }
+
+    ListGuest:
+      type: object
+      additionalProperties: false
+      required: [rsvpId, displayName, email, status, entryCheckedInAt, listCheckedInAt]
+      properties:
+        rsvpId: { type: string }
+        displayName: { type: string }
+        email: { type: [string, "null"] }
+        status: { $ref: "#/components/schemas/RsvpStatus" }
+        entryCheckedInAt: { $ref: "#/components/schemas/NullableDateTime" }
+        listCheckedInAt: { $ref: "#/components/schemas/NullableDateTime" }
+
+    ListLookup:
+      type: object
+      additionalProperties: false
+      required: [rows]
+      properties:
+        rows: { type: array, items: { $ref: "#/components/schemas/ListGuest" } }
+
+    ListRosterGuest:
+      type: object
+      additionalProperties: false
+      required: [rsvpId, displayName, email, status, entryCheckedInAt, listCheckedInAt, eligible]
+      properties:
+        rsvpId: { type: string }
+        displayName: { type: string }
+        email: { type: [string, "null"] }
+        status: { $ref: "#/components/schemas/RsvpStatus" }
+        entryCheckedInAt: { $ref: "#/components/schemas/NullableDateTime" }
+        listCheckedInAt: { $ref: "#/components/schemas/NullableDateTime" }
+        eligible: { type: boolean, description: "Counted in the list's `eligible` number." }
+
+    ListRoster:
+      type: object
+      additionalProperties: false
+      required: [guests, nextCursor, counts]
+      properties:
+        guests: { type: array, items: { $ref: "#/components/schemas/ListRosterGuest" } }
+        nextCursor: { type: [string, "null"] }
+        counts:
+          description: Filter counts under the current search; first page only (null with a cursor).
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [all, collected, notCollected]
+              properties:
+                all: { type: integer }
+                collected: { type: integer }
+                notCollected: { type: integer }
+            - { type: "null" }
+
     CheckInStats:
       type: object
       additionalProperties: false
@@ -2307,6 +2602,10 @@ components:
     LookupResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/Lookup" } } }
     CheckInStatsResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/CheckInStats" } } }
     RosterResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/Roster" } } }
+    CheckInListsResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/CheckInLists" } } }
+    ListCheckInResultResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/ListCheckInResult" } } }
+    ListLookupResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/ListLookup" } } }
+    ListRosterResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/ListRoster" } } }
     SyncResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/SyncResult" } } }
     BroadcastsMetaResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/BroadcastsMeta" } } }
     BroadcastCountResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { type: object, additionalProperties: false, required: [count], properties: { count: { type: integer } } } } }

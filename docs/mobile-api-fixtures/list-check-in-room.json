@@ -1,0 +1,16 @@
+{
+  "ok": true,
+  "data": {
+    "listId": "cllist00000000000000000004",
+    "listName": "Building with sensors",
+    "rsvpId": "clrsvp000000000000000031",
+    "displayName": "Robin Example",
+    "email": "robin@example.test",
+    "status": "CONFIRMED",
+    "alreadyCheckedIn": false,
+    "checkedInAt": "2031-03-06T09:53:10.000Z",
+    "entryCheckedInAt": "2031-03-06T08:41:00.000Z",
+    "message": "Checked in to Building with sensors",
+    "session": { "id": "clsess00000000000000000002", "title": "Building with sensors" }
+  }
+}

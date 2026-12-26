@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "error": {
+    "code": "NO_SESSION",
+    "message": "Nothing is open in Main Hall right now. Next: Closing panel."
+  }
+}

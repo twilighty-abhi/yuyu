@@ -70,6 +70,9 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "lists", label: "Custom check-in lists", group: "On the day", where: { checkInLists: { some: { sessionId: null } } } },
   // Session check-in (docs/SESSION_CHECK_IN.md): tracking turned on for the event (off by default).
   { key: "sessionCheckIn", label: "Session check-in", group: "On the day", where: { sessionCheckIn: true } },
+  // Check-in lists and room mode in the Yuyu app (mobile contract 1.9.0): a list check-in made from the app,
+  // counted from the immutable list history so an undo or a later web re-check-in doesn't remove it.
+  { key: "listsInApp", label: "Check-in lists in the Yuyu app", group: "On the day", where: { checkInLists: { some: { history: { some: { action: "CHECKED_IN", source: { in: ["mobile-scan", "mobile-manual"] } } } } } } },
   { key: "daily", label: "Check-in each day", group: "On the day", where: { dailyCheckIn: true } },
   // On-the-spot registration outside a group (docs/FEATURES.md): walk-ins turned on, and a door registration QR made.
   { key: "standaloneWalkIns", label: "Walk-ins outside a group", group: "On the day", where: { eventGroupId: null, entryMode: { not: "REGISTRATION_ONLY" } } },

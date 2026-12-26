@@ -5,6 +5,8 @@ import { EventStatus, RegistrationMode, RsvpStatus } from "@prisma/client";
 // Never let an ambient Redis leak into this suite: the per-client limit counts in memory.
 process.env.REDIS_URL = "";
 vi.mock("next/server", async (importOriginal) => ({ ...(await importOriginal<typeof import("next/server")>()), after: vi.fn() }));
+// The routes share their files with the write handlers, which reach the core mutations and Auth.js.
+vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
 // The feed's settling time, shortened by the one test that waits for it in real time.
 const settle = vi.hoisted(() => ({ seconds: 60 }));
 vi.mock("@/lib/api/v1/checkInFeed", async (importOriginal) => {

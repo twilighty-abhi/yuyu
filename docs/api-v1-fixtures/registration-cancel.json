@@ -1,0 +1,7 @@
+{
+  "data": {
+    "id": "example-registration-id",
+    "cancelled": true,
+    "childrenCancelled": 1
+  }
+}

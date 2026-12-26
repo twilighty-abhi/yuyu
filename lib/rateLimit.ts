@@ -413,6 +413,16 @@ function keyFor(bucket: Bucket, id: string) {
  * normalised, IPv6 grouped by /64, or a shared "unknown"/"invalid" identity
  * (lib/clientIp.ts). A client cannot choose it.
  */
+/**
+ * The per-client machine API limits, for the API access page (docs/API.md):
+ * reads and writes a minute, and registration emails a day with `notify`.
+ */
+export const MACHINE_API_LIMITS = {
+  readsPerMinute: limits.apiRead.max,
+  writesPerMinute: limits.apiWrite.max,
+  confirmationEmailsPerDay: limits.apiConfirmationEmail.max,
+} as const;
+
 export function getClientIp(request: NextRequest): string {
   return resolveClientIp(request.headers);
 }
@@ -641,7 +651,7 @@ export async function registrationRateLimit(ip: string, email: string | null | u
 }
 
 /** Seconds until a bucket's current window ends (at most the window; the window itself when unknown). */
-async function rateLimitResetSeconds(bucket: Bucket, id: string): Promise<number> {
+export async function rateLimitResetSeconds(bucket: Bucket, id: string): Promise<number> {
   const windowSeconds = Math.ceil(limits[bucket].windowMs / 1000);
   const redis = getRedisClient();
   if (redis && !UNAVAILABLE_STATES.has(redis.status)) {

@@ -524,6 +524,7 @@ model ApiClient {
   credentials  ApiCredential[]
   auditEvents  AuditEvent[]     @relation("AuditActorApiClient")
   checkIns     CheckInEvent[]   @relation("CheckInActorApiClient")
+  idempotencyKeys ApiIdempotencyKey[]
 
   @@index([organisationId, status])
 }
@@ -554,6 +555,28 @@ model ApiCredential {
   apiClient ApiClient @relation(fields: [apiClientId], references: [id], onDelete: Cascade)
 
   @@index([apiClientId, revokedAt])
+  @@index([expiresAt])
+}
+
+/// One `Idempotency-Key` a machine API client sent with a write (docs/API.md#idempotency).
+/// The key and the request are stored only as SHA-256 digests; the response is
+/// the strict write DTO (ids, statuses, event fields), never a token or a
+/// person's details. Null response columns mean the first request is still
+/// running. Rows expire 24 hours after the first request (lib/retention.ts).
+model ApiIdempotencyKey {
+  id             String    @id @default(cuid())
+  apiClientId    String
+  keyHash        Bytes
+  requestHash    Bytes
+  responseStatus Int?
+  responseBody   Json?
+  createdAt      DateTime  @default(now())
+  completedAt    DateTime?
+  expiresAt      DateTime
+
+  apiClient ApiClient @relation(fields: [apiClientId], references: [id], onDelete: Cascade)
+
+  @@unique([apiClientId, keyHash])
   @@index([expiresAt])
 }
 
@@ -1325,9 +1348,10 @@ model EventSpeaker {
   visibility   ContentVisibility @default(DRAFT)
   sortOrder    Int               @default(0)
 
-  event    Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  sessions EventSessionSpeaker[]
-  proposal SpeakerProposal?
+  event     Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  sessions  EventSessionSpeaker[]
+  /// Confirmed proposals this programme entry came from (one submitter's talks share it).
+  proposals SpeakerProposal[]
 
   @@unique([eventId, slug])
   @@index([eventId, sortOrder])
@@ -3321,8 +3345,10 @@ enum SpeakerCallStatus {
   CLOSED
 }
 
-/// A proposal's life. Part 1 uses SUBMITTED and WITHDRAWN; the decision
-/// values are set by organisers in later parts (roadmap 4.4).
+/// A proposal's life, as the speaker has been told it. Speakers send
+/// (SUBMITTED) and withdraw (WITHDRAWN); **Send decisions** sets ACCEPTED,
+/// WAITLISTED or REJECTED; an accepted speaker CONFIRMED or DECLINED
+/// (roadmap 4.4, part 3). DRAFT is unused.
 enum SpeakerProposalStatus {
   DRAFT
   SUBMITTED
@@ -3332,6 +3358,15 @@ enum SpeakerProposalStatus {
   REJECTED
   CONFIRMED
   DECLINED
+}
+
+/// An organiser's decision on a proposal that has not been emailed yet
+/// (roadmap 4.4, part 3). **Send decisions** turns it into the proposal's
+/// status and emails the speaker; until then the speaker sees no change.
+enum ProposalDecision {
+  ACCEPTED
+  WAITLISTED
+  REJECTED
 }
 
 /// The audience level a speaker gives for a proposal.
@@ -3428,31 +3463,43 @@ model SpeakerCallField {
 /// token is stored only as a SHA-256 digest. Never log, audit or webhook the
 /// token, the email or the text.
 model SpeakerProposal {
-  id              String                @id @default(cuid())
-  callId          String
+  id                String                @id @default(cuid())
+  callId            String
   /// NoAction: formats in use are archived, never deleted (lib/core/speakerCalls.ts).
-  formatId        String?
+  formatId          String?
   /// 1 to 150 characters.
-  title           String
+  title             String
   /// Public-facing summary, up to 1500 characters (plain text).
-  abstract        String                @default("")
+  abstract          String                @default("")
   /// Notes for reviewers only, up to 5000 characters (plain text).
-  details         String                @default("")
-  level           ProposalLevel?
-  status          SpeakerProposalStatus @default(SUBMITTED)
-  submitterName   String
+  details           String                @default("")
+  level             ProposalLevel?
+  status            SpeakerProposalStatus @default(SUBMITTED)
+  submitterName     String
   /// Lower-cased. The receipt and, later, decisions go here.
-  submitterEmail  String
-  userId          String?
+  submitterEmail    String
+  userId            String?
   /// Hex SHA-256 of the `/proposal/{token}` link (email proposals only).
-  manageTokenHash String?               @unique
-  /// What the proposal became once accepted (roadmap 4.4, part 3).
-  eventSpeakerId  String?               @unique
-  eventSessionId  String?               @unique
-  submittedAt     DateTime?
-  withdrawnAt     DateTime?
-  createdAt       DateTime              @default(now())
-  updatedAt       DateTime              @updatedAt
+  manageTokenHash   String?               @unique
+  /// What the proposal became once accepted (roadmap 4.4, part 3). Not
+  /// unique: one submitter's confirmed proposals in a call share one
+  /// programme speaker.
+  eventSpeakerId    String?
+  eventSessionId    String?               @unique
+  /// The organisers' decision, not yet emailed (part 3). Speakers never see
+  /// it: `status` changes only when **Send decisions** emails it.
+  decision          ProposalDecision?
+  /// When the current decision status was emailed (Send decisions).
+  decisionSentAt    DateTime?
+  /// When the speaker confirmed or declined an acceptance.
+  respondedAt       DateTime?
+  /// Hex SHA-256 of the `/proposal/{token}` link in the acceptance email, for
+  /// proposals sent without signing in. Never log, audit or webhook it.
+  responseTokenHash String?               @unique
+  submittedAt       DateTime?
+  withdrawnAt       DateTime?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
 
   call         SpeakerCall        @relation(fields: [callId], references: [id], onDelete: Cascade)
   format       SpeakerCallFormat? @relation(fields: [formatId], references: [id], onDelete: NoAction)
@@ -3468,6 +3515,7 @@ model SpeakerProposal {
   @@index([submitterEmail])
   @@index([userId])
   @@index([formatId])
+  @@index([eventSpeakerId])
 }
 
 /// A co-speaker the submitter names on a proposal (up to 4).

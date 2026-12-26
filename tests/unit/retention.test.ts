@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   emailSendRecord: vi.fn(),
   emailFeedbackReceipt: vi.fn(),
   follower: vi.fn(),
+  apiIdempotencyKey: vi.fn(),
   mcpUsageDay: vi.fn(),
   sweep: vi.fn(),
   pushPurge: vi.fn(),
@@ -45,6 +46,7 @@ vi.mock("@/lib/db", () => ({ prisma: {
   emailSendRecord: { deleteMany: mocks.emailSendRecord },
   emailFeedbackReceipt: { deleteMany: mocks.emailFeedbackReceipt },
   organisationFollower: { deleteMany: mocks.follower },
+  apiIdempotencyKey: { deleteMany: mocks.apiIdempotencyKey },
   mcpUsageDay: { deleteMany: mocks.mcpUsageDay },
 } }));
 
@@ -56,7 +58,7 @@ describe("operational retention", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.OUTBOX_RETENTION_DAYS = "30";
-    for (const mock of [mocks.verification, mocks.session, mocks.orgInvite, mocks.collaboratorInvite, mocks.undo, mocks.outbox, mocks.mobileSession, mocks.mobileRefreshTokenHistory, mocks.webhookDelivery, mocks.walletPass, mocks.emailSoftBounce, mocks.emailSuppression, mocks.emailDeliveryDay, mocks.emailSendRecord, mocks.emailFeedbackReceipt, mocks.follower, mocks.mcpUsageDay]) {
+    for (const mock of [mocks.verification, mocks.session, mocks.orgInvite, mocks.collaboratorInvite, mocks.undo, mocks.outbox, mocks.mobileSession, mocks.mobileRefreshTokenHistory, mocks.webhookDelivery, mocks.walletPass, mocks.emailSoftBounce, mocks.emailSuppression, mocks.emailDeliveryDay, mocks.emailSendRecord, mocks.emailFeedbackReceipt, mocks.follower, mocks.apiIdempotencyKey, mocks.mcpUsageDay]) {
       mock.mockResolvedValue({ count: 1 });
     }
     mocks.transaction.mockImplementation((operations: Array<Promise<unknown>>) => Promise.all(operations));
@@ -88,6 +90,7 @@ describe("operational retention", () => {
       pushMessages: 3,
       ticketPushDevices: 1,
       stalePushDevices: 2,
+      apiIdempotencyKeys: 1,
       mcpUsageDays: 1,
       orphanUploads: 2,
     });
@@ -116,6 +119,8 @@ describe("operational retention", () => {
     expect(mocks.walletPass).toHaveBeenCalledWith({ where: { endsAt: { lt: new Date("2030-01-30T00:00:00.000Z") } } });
     // Follow requests nobody confirmed go once their link expires; confirmed follows are never touched.
     expect(mocks.follower).toHaveBeenCalledWith({ where: { confirmedAt: null, confirmExpiresAt: { lt: now } } });
+    // Machine API idempotency keys go once they expire (24 hours after the first request).
+    expect(mocks.apiIdempotencyKey).toHaveBeenCalledWith({ where: { expiresAt: { lt: now } } });
     // Daily MCP call counts are kept 90 days (docs/MCP.md).
     expect(mocks.mcpUsageDay).toHaveBeenCalledWith({ where: { day: { lt: new Date("2029-12-01T00:00:00.000Z") } } });
   });

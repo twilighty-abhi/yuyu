@@ -5,7 +5,7 @@ import { prisma } from "@/lib/db";
 import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
 import { DAY_MS } from "@/lib/superAdminInsights";
 import { listedEventAudienceWhere } from "@/lib/eventVisibility";
-import type { ApiScope } from "@/lib/api/v1/scopes";
+import { API_WRITE_SCOPES, type ApiScope } from "@/lib/api/v1/scopes";
 
 /*
  * Super admin → Adoption: which Yuyu features organisations use. Read-only
@@ -55,6 +55,8 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "speakerCall", label: "Call for speakers", group: "Organising", where: { speakerCall: { is: { status: { not: "DRAFT" } } } } },
   // Proposal review (docs/SPEAKER_CALL.md): at least one review written on the call's proposals.
   { key: "proposalReview", label: "Proposal review", group: "Organising", where: { speakerCall: { is: { proposals: { some: { reviews: { some: {} } } } } } } },
+  // Proposal decisions (docs/SPEAKER_CALL.md): an organiser sent at least one decision with Send decisions.
+  { key: "proposalDecisions", label: "Proposal decisions", group: "Organising", where: { speakerCall: { is: { proposals: { some: { decisionSentAt: { not: null } } } } } } },
   // Sponsor portal (docs/SPONSOR_PORTAL.md): a sponsor contact was invited to the portal.
   { key: "sponsorPortal", label: "Sponsor portal", group: "Organising", where: { sponsors: { some: { contacts: { some: { invitedAt: { not: null } } } } } } },
   // Sponsor staff passes (docs/SPONSOR_PORTAL.md, "Staff passes"): a sponsor named someone for a staff pass.
@@ -254,6 +256,13 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     prisma.collaboratorPreset.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.collaboratorPreset.count({ where: recentItem }),
   ]);
+  // Machine API writes (docs/API.md#writes): organisations with a client that may change data; "recent"
+  // counts changes API clients made (audit rows with an API client as actor). Counts only.
+  const [apiWriteOrgs, apiWriteChanges] = await Promise.all([
+    prisma.apiClient.groupBy({ by: ["organisationId"], where: { scopes: { some: { scope: { in: [...API_WRITE_SCOPES] } } } } }).then((rows) => rows.length),
+    prisma.auditEvent.count({ where: { actorApiClientId: { not: null }, createdAt: { gte: recentSince } } }),
+  ]);
+  organisationRows.push({ key: "apiWrites", label: "API: registrations, check-ins or events changed", group: "Organisation", organisations: apiWriteOrgs, recent: apiWriteChanges, recentLabel: "changes made" });
   organisationRows.push(
     { key: "customRoles", label: "Custom roles", group: "Organisation", organisations: customRoleOrgs, recent: customRoleRecent },
     { key: "coOrganiserPresets", label: "Co-organiser presets", group: "Organisation", organisations: presetOrgs, recent: presetRecent },

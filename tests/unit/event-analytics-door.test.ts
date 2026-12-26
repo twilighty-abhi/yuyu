@@ -64,9 +64,10 @@ describe("door sources", () => {
         { source: "mobile-manual", count: 2 },
         { source: "venue-station", count: 7 },
         { source: "offline-sync", count: 4 },
+        { source: "api", count: 2 },
         { source: null, count: 1 },
       ]),
-    ).toEqual({ desk: 6, mobile: 5, station: 7, offline: 4 });
+    ).toEqual({ desk: 6, mobile: 5, station: 7, offline: 4, api: 2 });
   });
 });
 
@@ -77,11 +78,13 @@ describe("operator rows", () => {
       { actorUserId: "u2", station: false, name: "  ", checkIns: 9, undos: 1 },
       { actorUserId: null, station: true, name: null, checkIns: 12, undos: 2 },
       { actorUserId: null, station: false, name: null, checkIns: 1, undos: 0 },
+      { actorUserId: null, station: false, api: true, name: null, checkIns: 4, undos: 1 },
     ]);
     expect(result.rows).toEqual([
       { kind: "person", label: "Unnamed account", checkIns: 9, undos: 1 },
       { kind: "person", label: "Asha", checkIns: 3, undos: 0 },
       { kind: "station", label: "Door station", checkIns: 12, undos: 2 },
+      { kind: "api", label: "Machine API", checkIns: 4, undos: 1 },
       { kind: "removed", label: "Removed account", checkIns: 1, undos: 0 },
     ]);
     expect(result.others).toBeNull();

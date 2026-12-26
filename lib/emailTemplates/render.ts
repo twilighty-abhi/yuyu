@@ -9,6 +9,7 @@ import {
   parseTemplate,
   readableTextOn,
   renderTemplate,
+  renderTemplateValue,
   templateHeaderText,
   templateHttpUrl,
   type TemplateNode,
@@ -83,6 +84,11 @@ function ensureDocument(html: string, subject: string): string {
   return `<!DOCTYPE html>\n<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${safeSubject}</title></head><body style="margin: 0; padding: 20px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">${trimmed}</body></html>`;
 }
 
+/** True when a rendered value is non-empty and appears in the rendered HTML. */
+function writtenIn(html: string, written: string): boolean {
+  return written.trim().length > 0 && html.includes(written);
+}
+
 /**
  * Build the email from templates. Null when a template fails its checks or
  * renders to nothing: the caller then sends the built-in email.
@@ -115,6 +121,10 @@ export function composeTemplatedEmail(input: ComposeInput): ComposedEmail | null
 
   const contentHtml = renderTemplate(content.nodes, values, types, "html");
   if (!contentHtml.replace(/<[^<>]*>/g, "").trim()) return null;
+  // The template check already requires each required value to be shown; this
+  // confirms it on the rendered email too (a link that is not a valid address
+  // renders as nothing), so the email never goes out without it.
+  if (!kind.required.every((name) => writtenIn(contentHtml, renderTemplateValue(values[name], types[name], "html")))) return null;
 
   let html: string;
   if (content.fullDocument) {
@@ -137,6 +147,7 @@ export function composeTemplatedEmail(input: ComposeInput): ComposedEmail | null
       variableTypes(EMAIL_LAYOUT_KIND),
       "html",
     );
+    if (!writtenIn(layoutHtml, renderTemplateValue(contentHtml, "html", "html"))) return null;
     html = ensureDocument(layoutHtml, subject);
   }
   // Last line of defence: sanitise the output again and make sure every private

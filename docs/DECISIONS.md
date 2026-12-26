@@ -4,26 +4,162 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
-## 2026-12-25: Push notifications, part 1: per-device choices, the browsers' push services only, notices queued with the change they describe
+## 2026-12-25: Sponsor leads: attendee-initiated only, a reprintable booth code, account tickets share only signed in, fields not values
 
-Roadmap item 5.4 ([Push notifications](PUSH_NOTIFICATIONS.md)), part 1 (web push and the queue). Decisions this work relies on:
+Roadmap item 6.2, part 3 (`feat/sponsor-leads`; [Sponsor portal](SPONSOR_PORTAL.md#leads)).
+Open question 6 was answered by the owner with the recommended option
+("recommended option accepted by the owner", 2026-12-25): leads are
+**attendee-initiated only**; the separate opt-in badge QR that sponsor staff
+scan is not built. The ticket QR is never used for leads, as the roadmap
+says, because it is the guest's bearer ticket. Choices made here:
 
-- **Guests without an account may turn push on from their ticket page** (owner decision: open question 7, recommended option accepted by the owner, 2026-12-25). The ticket link is the only credential, as for the ticket itself, and reaches that registration's devices only. A ticket that belongs to an account uses the account's devices instead (Account → Notifications), so one person never manages two sets of devices for one registration.
-- **"Preferences use the categories from 1.2, per channel" is per device.** Each device keeps its own list of categories it turned off (`PushSubscription.mutedCategories`), separate from email preferences, so a person can keep messages on the phone and off on the laptop. A single per-account push setting would not survive part 2's apps, which register per device anyway. Push adds one category, `organiser`, for the approval digest: it is not an email category, and organisers must be able to turn it off without turning off their own registrations' notices.
-- **Every push category can be turned off, `essential` included.** Push only repeats what email and Yuyu show; the essential email still arrives. An "essential" push nobody could silence would make people turn notifications off altogether.
-- **The automatic notices are not new automatic bulk sends** (roadmap rule 6 is about email). Nobody gets a push they did not turn on, per device and category, and each one answers a change to the person's own registration (approved, cancelled, moved), agenda (a starred session) or follow (with the organiser's own announcement). The only send to an audience, **Send push**, is an organiser's button, like broadcasts.
-- **Event cancelled or moved is detected from the saved edit, not from a broadcast.** A live (published), not-ended event set to Cancelled, or whose start, end, place or online switch changed, notifies everyone confirmed, waitlisted or waiting for approval. Taking an event offline (Hidden) is not a cancellation. The dedupe key is a hash of the new date and place, so saving the same values again sends nothing and moving it back and forth sends each new state once. Changes to a series are not pushed yet (part 1 covers one-off events; "you're in" covers series dates).
-- **"You're in" rides on the registration status email** (`enqueueRsvpStatusNotification`), the one place every approval and waitlist promotion already passes, in the same transaction. No approval path can miss it, and a declined registration gets no push.
-- **Only the browsers' push services are accepted.** The endpoint comes from the page and the worker POSTs to it, so an open endpoint would be a server-side request forgery primitive. An allow-list (Google FCM, Mozilla, Apple, Microsoft WNS) over HTTPS on the default port is checked at subscribe and before every send; there is no setting to widen it.
-- **No third-party push library.** Encryption (RFC 8291) and VAPID (RFC 8292) are about 150 lines on Node's crypto, tested against RFC 8291's published example and a decrypting receiver, so no new dependency handles the key material.
-- **Yuyu generates the VAPID key pair**; a super admin never pastes one. The private key is encrypted at rest and never shown. Replacing or removing it deletes every browser device, because a subscription only works with the key it was made with.
-- **A browser belongs to the account that subscribed last**, and signing out removes the account's device in that browser; "sign out everywhere" (a `sessionVersion` bump) stops every browser without deleting rows, so the devices list stays honest until they are removed or fail. This keeps a shared computer from showing one person's notices to the next.
-- **The approval digest runs hourly across replicas** through one `OperationalHeartbeat` row (`push-approval-digest`) claimed with a conditional update, and counts registrations that arrived since the previous run and still wait. Recipients are those who can approve on that event: owners and admins, members with `guests.manage` or `events.manage`, and co-organisers with **Manage registrations**. No new permission (roadmap rule 9).
-- **Send push uses `guests.email`**, the broadcast permission, rather than a new one: it reaches the same guests for the same reason, and a custom role that may email guests may message them. Its description in the catalogue now says so.
-- **Five messages in a row that finally fail delete a device**, not five failed attempts: a push service outage retries every message and must not wipe every device. Gone answers (404, 410, and 401/403 after a key change) delete at once.
-- **Ticket devices are deleted 7 days after their event ends**; account devices stay until removed, failing or gone. Sent and failed notifications are kept 7 days.
-- **The migration is named `20270208160000_push_notifications`**, not the reserved `20270203160000_…`, so it sorts after the migrations already merged into the roadmap branch (roadmap rule 4, `scripts/check-migration-order.mjs`).
-- **Part 2 (`feat/push-mobile`)** adds FCM and APNs delivery, the instance settings for them and the mobile API's register and remove endpoints; the `mobileSessionId` column and the `android`/`ios` platforms exist now so part 2 needs no table change. Until then an app row cannot be created and the worker fails one if it finds it.
+- **Off by default, per sponsor.** An organiser with `MANAGE_SPONSORS` turns
+  lead capture on for each sponsor; nothing changes for anyone until then
+  (roadmap rule 1). No new grant: deciding which sponsors may receive guests'
+  details is the same trust as managing the sponsor.
+- **The booth code is stored as it is, not as a digest.** Roadmap rule 7
+  asks for digests "where the link only needs checking"; a booth code must be
+  shown again so organisers and the sponsor can reprint the sign, like the
+  ticket QR. It is 128 random bits, never logged, audited, put in a webhook
+  or shown in an error, and **Replace booth code** retires a leaked one. It
+  grants only the ability for an already registered guest to offer their own
+  details to that sponsor, so a copy in a database dump reaches nobody's data.
+- **The booth page lives under `/sponsor/booth/`**, inside the already
+  reserved `sponsor` slug, so no organisation slug is newly shadowed.
+- **Guests without an account share from their ticket page**, which lists
+  the event's published sponsors that take details, or on the booth page
+  through a ticket saved in the same browser when they registered. Asking a
+  guest to type their email at the booth was rejected: it would either
+  reveal who is registered or need an email round trip at the stand.
+- **An account's ticket shares only with that account signed in**, as
+  cancelling does: sharing hands the person's details to a third party, and
+  ticket links get forwarded. Withdrawing needs only the ticket, because it
+  can only take data back. A ticket-link holder sees the address masked.
+- **Who can share**: a confirmed one-off registration, not a child's (minors'
+  details are never offered to sponsors), not an event-group pass (one
+  booking's contact email covers several people, so it may not be the
+  holder's own) and not the sponsor's own staff pass. Staff of one sponsor may
+  share with another.
+- **A lead records which fields, not their values**, with the consent time
+  and wording version. The sponsor sees the registration's current name and
+  email for those fields, so withdrawing, cancelling or anonymising (account
+  deletion, retention) ends what the sponsor sees without a second copy of
+  anyone's details. What a sponsor already downloaded is its responsibility,
+  and the wording, the privacy policy and the terms say so.
+- **Organisers see counts only**, and the share and withdraw audit rows carry
+  the sponsor and the fields but no actor or registration: the guest agreed
+  to tell the sponsor, not the organisation's audit log.
+- **Sharing closes 24 hours after the event ends**; withdrawing never closes.
+  Turning lead capture off or replacing the code keeps existing leads, which
+  stay visible to the sponsor only while its portal link works (90 days after
+  the event). Deleting leads automatically when the portal closes is left for
+  a later change; the leads hold no values, and the registration's own
+  retention applies.
+- **Leads are not a registry "disclosure".** Disclosures describe the machine
+  API channel only; sharing with a sponsor is the person's own act per
+  sponsor, recorded in the `SponsorLead` entry and `docs/PERSONAL_DATA.md`.
+- **The privacy policy and terms were updated** (both dated 26 December 2026)
+  to describe sharing with sponsors; operators who saved their own text must
+  add it themselves.
+
+Revisit if organisers need to see who shared (that would need wording that
+names the organiser as a recipient too), or if the owner later wants the
+badge QR option of question 6, which would need its own opt-in code separate
+from the ticket.
+
+## 2026-12-25: Bounce mailbox: VERP with a mac, a 30-day send record, reports matched to the recipient
+
+Roadmap item 1.3, part 2 ([Bounce handling](EMAIL_BOUNCES.md#the-bounce-mailbox)).
+Decisions it relies on:
+
+- **All three bounce sources are built; which one production uses is the
+  owner's configuration choice** (open question 9, owner decision
+  2026-12-25). The bounce mailbox is off until a super-admin turns it on.
+- The roadmap's design (VERP envelope sender, IMAP polling by the
+  scheduler, DSN and ARF parsing, write-only encrypted credentials) is taken
+  as written (recommended option accepted by the owner, 2026-12-25).
+
+Choices made while building it, where the roadmap or the code left them open:
+
+- **The roadmap says "match to the outbox row", but that row is often gone.**
+  Messages with a private link (tickets, resets, invitations) are deleted the
+  moment they are sent, and others after 30 days, while bounces arrive minutes
+  to days later and complaints later still. So while the mailbox is on the
+  worker writes a small `EmailSendRecord` per message the mail server accepted
+  (the outbox id, the recipient's HMAC email key, the organisation and the
+  broadcast; never the address), kept 30 days, and reports are matched to
+  that. Keeping outbox rows longer would have kept private links in the
+  database, which the outbox deliberately avoids.
+- **The VERP tag carries a mac, not just the outbox id.** Outbox ids are
+  cuids, which are guessable; without the mac anyone could mail the bounce
+  address a fake report and suppress someone's address. The mac is an
+  HMAC-SHA256 of the id under its own HKDF subkey of `MFA_ENCRYPTION_KEY`
+  (`yuyu-bounce-verp-v1`), cut to 64 bits and written in lower-case base32
+  (13 characters): reports arrive at most once a minute in batches of 50, so
+  64 bits cannot be guessed, and lower case survives mail systems that fold
+  local parts. With the 25-character cuid, the base address may have at most
+  24 characters before the @ to stay within the 64-character local-part limit.
+  The plus delimiter is fixed (`+`); a catch-all mailbox also works.
+- **A bounce counts only when its failed recipient is the message's
+  recipient.** Each failed recipient group of the DSN is about its
+  Final-Recipient (its Original-Recipient only when the group has no
+  Final-Recipient at all), and only groups whose address has the send
+  record's email key count; the verdict is the hardest of those groups alone.
+  In an alias or forwarding expansion the Final-Recipient is the mailbox that
+  failed and the Original-Recipient the address Yuyu sent to, so that failure
+  is about another mailbox and must not silence the address Yuyu sent to. A
+  group without either address is ignored. Complaints are not
+  checked this way: feedback loops usually redact the recipient, and the mac
+  already ties the report to the message.
+- **Only `Action: failed` with a mailbox code counts, by the SMTP rules**
+  (`classifyEnhancedStatus`, the same hard and soft lists). `delayed` is a
+  warning while the server keeps trying. Only `Feedback-Type: abuse` is a
+  complaint. The diagnostic text is never read.
+- **Each message's hard bounce and complaint count once**, through
+  `hardBouncedAt` and `complainedAt` on the send record, claimed with a
+  conditional update in the transaction that records them. Soft bounces
+  share EmailSoftBounce's one-per-message rule with the SMTP source, so a
+  message refused while sending and reported again later counts once. The
+  same transactions also claim part 3's `EmailFeedbackReceipt`, so a message
+  reported by both the mailbox and a provider webhook counts once.
+- **A late hard bounce moves a broadcast recipient from delivered to bounced**
+  (never below zero). A complaint about account mail (no organisation), or
+  from an organisation deleted since, counts for the instance only: there is
+  no organisation to opt the address out of.
+- **The poll never changes the mailbox except to delete recorded reports**
+  (on by default, a setting). It reads by UID above the last one read, at most
+  50 messages and 25 seconds a poll, only the first 256 KiB of each (the
+  status part comes before the returned message), with `BODY.PEEK` so nothing
+  is marked read. The first poll of a mailbox starts at its newest message:
+  VERP tags only exist on mail sent while the mailbox is on, and a mailbox that
+  is also someone's inbox must not be scanned back to its first message. A
+  change of host, port, user, folder or UIDVALIDITY starts over the same way.
+- **One replica polls at a time, about once a minute**, through a lease on
+  the one-row `EmailBounceMailboxState`, and beside the email drain rather than
+  after it, so a slow IMAP server never delays email. A failure is kept as a
+  fixed category (`auth`, `tls`, `connection`, `mailbox`,
+  `password_unreadable`, `other`), never the server's text, and raises one
+  warning alert when a working mailbox starts failing, not one a minute.
+- **A refused VERP sender falls back to the plain sender instead of
+  stopping email.** Many authenticated relays refuse a MAIL FROM the account
+  may not send as, which would otherwise use up every outbox message's
+  attempts. A VERP send refused at MAIL FROM is sent again at once with the
+  plain sender; when that works, the process keeps the plain sender for an
+  hour and raises one warning alert. The super-admin's test email uses a VERP
+  sender (for a made-up id) while the mailbox is on, so the refusal shows up
+  there before outbox mail relies on it. The bounce domain should be the From
+  domain or a subdomain of it, so SPF aligns for DMARC.
+- **IMAP follows the SMTP transport rules**: verified TLS 1.2 or later in
+  production (implicit TLS, or STARTTLS required), with the same two
+  relaxations (`scripts/transport-relaxations.mjs`); the password is kept only
+  for the same host, port, TLS mode and user; ImapFlow's logging is off.
+- **Libraries**: `imapflow` for IMAP and `postal-mime` (no dependencies) for
+  MIME, both maintained by the Nodemailer author and MIT-licensed. Writing an
+  IMAP client or MIME parser by hand for untrusted input would be riskier.
+
+To revisit: a provider that rewrites the envelope sender (some hosted SMTP
+services do) gets no VERP tag back, so its bounces are not matched; use its
+webhooks (part 3) instead.
 ## 2026-12-25: Notion sync: a database in a page the organiser names, OAuth or an internal token, archive on removal
 
 Roadmap item 7.2, Notion PR ([Integrations](INTEGRATIONS.md#notion)). The
@@ -158,6 +294,26 @@ the plan left room:
   would also sort before `20270205020000_speaker_call`, which creates the
   table).
 
+## 2026-12-25: Push notifications, part 1: per-device choices, the browsers' push services only, notices queued with the change they describe
+
+Roadmap item 5.4 ([Push notifications](PUSH_NOTIFICATIONS.md)), part 1 (web push and the queue). Decisions this work relies on:
+
+- **Guests without an account may turn push on from their ticket page** (owner decision: open question 7, recommended option accepted by the owner, 2026-12-25). The ticket link is the only credential, as for the ticket itself, and reaches that registration's devices only. A ticket that belongs to an account uses the account's devices instead (Account → Notifications), so one person never manages two sets of devices for one registration.
+- **"Preferences use the categories from 1.2, per channel" is per device.** Each device keeps its own list of categories it turned off (`PushSubscription.mutedCategories`), separate from email preferences, so a person can keep messages on the phone and off on the laptop. A single per-account push setting would not survive part 2's apps, which register per device anyway. Push adds one category, `organiser`, for the approval digest: it is not an email category, and organisers must be able to turn it off without turning off their own registrations' notices.
+- **Every push category can be turned off, `essential` included.** Push only repeats what email and Yuyu show; the essential email still arrives. An "essential" push nobody could silence would make people turn notifications off altogether.
+- **The automatic notices are not new automatic bulk sends** (roadmap rule 6 is about email). Nobody gets a push they did not turn on, per device and category, and each one answers a change to the person's own registration (approved, cancelled, moved), agenda (a starred session) or follow (with the organiser's own announcement). The only send to an audience, **Send push**, is an organiser's button, like broadcasts.
+- **Event cancelled or moved is detected from the saved edit, not from a broadcast.** A live (published), not-ended event set to Cancelled, or whose start, end, place or online switch changed, notifies everyone confirmed, waitlisted or waiting for approval. Taking an event offline (Hidden) is not a cancellation. The dedupe key is a hash of the new date and place, so saving the same values again sends nothing and moving it back and forth sends each new state once. Changes to a series are not pushed yet (part 1 covers one-off events; "you're in" covers series dates).
+- **"You're in" rides on the registration status email** (`enqueueRsvpStatusNotification`), the one place every approval and waitlist promotion already passes, in the same transaction. No approval path can miss it, and a declined registration gets no push.
+- **Only the browsers' push services are accepted.** The endpoint comes from the page and the worker POSTs to it, so an open endpoint would be a server-side request forgery primitive. An allow-list (Google FCM, Mozilla, Apple, Microsoft WNS) over HTTPS on the default port is checked at subscribe and before every send; there is no setting to widen it.
+- **No third-party push library.** Encryption (RFC 8291) and VAPID (RFC 8292) are about 150 lines on Node's crypto, tested against RFC 8291's published example and a decrypting receiver, so no new dependency handles the key material.
+- **Yuyu generates the VAPID key pair**; a super admin never pastes one. The private key is encrypted at rest and never shown. Replacing or removing it deletes every browser device, because a subscription only works with the key it was made with.
+- **A browser belongs to the account that subscribed last**, and signing out removes the account's device in that browser; "sign out everywhere" (a `sessionVersion` bump) stops every browser without deleting rows, so the devices list stays honest until they are removed or fail. This keeps a shared computer from showing one person's notices to the next.
+- **The approval digest runs hourly across replicas** through one `OperationalHeartbeat` row (`push-approval-digest`) claimed with a conditional update, and counts registrations that arrived since the previous run and still wait. Recipients are those who can approve on that event: owners and admins, members with `guests.manage` or `events.manage`, and co-organisers with **Manage registrations**. No new permission (roadmap rule 9).
+- **Send push uses `guests.email`**, the broadcast permission, rather than a new one: it reaches the same guests for the same reason, and a custom role that may email guests may message them. Its description in the catalogue now says so.
+- **Five messages in a row that finally fail delete a device**, not five failed attempts: a push service outage retries every message and must not wipe every device. Gone answers (404, 410, and 401/403 after a key change) delete at once.
+- **Ticket devices are deleted 7 days after their event ends**; account devices stay until removed, failing or gone. Sent and failed notifications are kept 7 days.
+- **The migration is named `20270208160000_push_notifications`**, not the reserved `20270203160000_…`, so it sorts after the migrations already merged into the roadmap branch (roadmap rule 4, `scripts/check-migration-order.mjs`).
+- **Part 2 (`feat/push-mobile`)** adds FCM and APNs delivery, the instance settings for them and the mobile API's register and remove endpoints; the `mobileSessionId` column and the `android`/`ios` platforms exist now so part 2 needs no table change. Until then an app row cannot be created and the worker fails one if it finds it.
 ## 2026-12-25: Provider bounce webhooks: a signed reference header, each provider checked its own way
 
 Roadmap item 1.3, part 3 ([Bounce handling](EMAIL_BOUNCES.md#provider-webhooks)).
@@ -385,7 +541,7 @@ questions take the recommended option). The work relies on these choices:
 - **Migration name.** The orchestration reserved `20270204040000`, which sorts
   before migrations already on `feat/roadmap-2027` and fails
   `scripts/check-migration-order.mjs`; the migration is
-  `20270208030000_sponsor_staff_passes` instead (renamed from `20270206040000`, then `20270206200000` and `20270207200000`, so it sorts after the migrations that landed on the base branch first, including `20270208020000_email_bounce_mailbox`).
+  `20270208030000_sponsor_staff_passes` instead (renamed from `20270206040000`, then `20270206200000` and `20270207200000`, so it sorts after the migrations that landed on the base branch first).
 
 ## 2026-12-25: Core mutations take an actor; API clients are scoped, draft-only for events, and quiet by default
 

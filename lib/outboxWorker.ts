@@ -17,6 +17,7 @@ import { runIntegrationSyncBatch, type IntegrationPassResult } from "@/lib/integ
 import { runWalletUpdates, type WalletUpdateResult } from "@/lib/wallet/updates";
 import { runPushDelivery, type PushPassResult } from "@/lib/push/worker";
 import { withPooledEmailTransport } from "@/lib/email/transporter";
+import { pollBounceMailbox } from "@/lib/email/bounceMailbox";
 import { createSendBudget, getEmailSendRate, redisSendCounter, sendSpacingMs, type SendCounter } from "@/lib/email/sendRate";
 
 const OUTBOX_WORKER_INTERVAL_MS = 60_000;
@@ -133,6 +134,20 @@ export function runWebhookPass(): Promise<WebhookPassResult> {
   return pass;
 }
 
+/** How long a scheduler pass waits for the bounce mailbox poll, counted from the start of the pass. */
+export const BOUNCE_MAILBOX_WAIT_MS = 45_000;
+
+/** The promise's value if it settles within `ms`, otherwise null (the promise carries on). */
+function settleWithin<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  if (ms <= 0) return Promise.race([promise, Promise.resolve(null)]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
+    timer.unref?.();
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 /**
  * One integration sync pass (lib/integrations/worker.ts, docs/INTEGRATIONS.md),
  * never more than one at a time in this process. It never throws. Like
@@ -210,6 +225,12 @@ export async function runOutboxScheduler(options: { webhooks?: boolean; integrat
   const integrationPass = options.integrations === false ? null : runIntegrationPass();
   const walletPass = options.wallet === false ? null : runWalletUpdatePass();
   const pushPass = options.push === false ? null : runPushPass();
+  // The bounce mailbox (docs/EMAIL_BOUNCES.md, source 2) is read beside the
+  // email drain, at most once a minute by one replica; it never throws. A
+  // slow IMAP server never holds the pass past BOUNCE_MAILBOX_WAIT_MS: the
+  // poll then finishes on its own (its lease keeps the next one out).
+  const passStarted = Date.now();
+  const bounceMailboxPoll = pollBounceMailbox().catch(() => null);
   try {
     const result = await drainOutbox();
     // Organisation webhooks and integration syncs never fail the email pass.
@@ -219,6 +240,7 @@ export async function runOutboxScheduler(options: { webhooks?: boolean; integrat
     const wallet = walletPass ? await walletPass : undefined;
     // Push notifications never fail the email pass either.
     const push = pushPass ? await pushPass : undefined;
+    const bounceMailbox = await settleWithin(bounceMailboxPoll, BOUNCE_MAILBOX_WAIT_MS - (Date.now() - passStarted));
     const purged = await purgeExpiredOperationalData();
     // Page visit counters (lib/pageAnalytics/flush.ts) never fail the pass.
     const pageVisits = await flushPageAnalytics();
@@ -229,7 +251,7 @@ export async function runOutboxScheduler(options: { webhooks?: boolean; integrat
     // Retention policies (lib/retention/job.ts): daily work, one read when done; never fails the pass.
     const retention = await runRetentionPolicies().catch(() => null);
     await recordOutboxSchedulerSuccess(result).catch(() => undefined);
-    return { ...result, ...(webhooks ? { webhooks } : {}), ...(integrations ? { integrations } : {}), ...(wallet ? { wallet } : {}), ...(push ? { push } : {}), purged, pageVisits, formFunnel, ...(accountDeletions ? { accountDeletions } : {}), ...(retention ? { retention } : {}) };
+    return { ...result, ...(webhooks ? { webhooks } : {}), ...(integrations ? { integrations } : {}), ...(wallet ? { wallet } : {}), ...(push ? { push } : {}), ...(bounceMailbox && bounceMailbox.status !== "disabled" ? { bounceMailbox } : {}), purged, pageVisits, formFunnel, ...(accountDeletions ? { accountDeletions } : {}), ...(retention ? { retention } : {}) };
   } catch (error) {
     await recordOutboxSchedulerFailure(error).catch(() => undefined);
     throw error;

@@ -23,8 +23,8 @@ const privacyRow = (overrides: Partial<NonNullable<PrivacyPageRow>> = {}): Priva
 
 describe("terms page with nothing saved", () => {
   it("keeps the built-in wording byte for byte (changing it must be deliberate)", () => {
-    expect(sha(JSON.stringify(BASE_TERMS_SECTIONS))).toBe("bbd8ef1029ce66e24c5f072967640eab04215321349d17c0fa062354ff114916");
-    expect(BASE_TERMS_UPDATED).toBe("23 December 2026");
+    expect(sha(JSON.stringify(BASE_TERMS_SECTIONS))).toBe("a812ea7e38345c170a1636eab77ef528d3843278063d11dd97d1e289571a4ce4");
+    expect(BASE_TERMS_UPDATED).toBe("26 December 2026");
   });
 
   it.each([
@@ -35,7 +35,7 @@ describe("terms page with nothing saved", () => {
     const page = resolveTermsPage(row);
     expect(page).toEqual({ updated: BASE_TERMS_UPDATED, notice: BASE_TERMS_NOTICE, sections: BASE_TERMS_SECTIONS });
     const html = render("Terms of use", page);
-    expect(html).toContain("Last updated 23 December 2026");
+    expect(html).toContain("Last updated 26 December 2026");
     expect(html).toContain("These terms are a starting point for any Yuyu instance.");
   });
 

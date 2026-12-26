@@ -47,6 +47,9 @@ import { AgendaPanel } from "@/components/agenda/AgendaPanel";
 import { loadAgendaView } from "@/lib/core/agenda";
 import { loadTicketShifts } from "@/lib/core/crewShifts";
 import { TicketCrewShifts } from "@/components/ticket/TicketCrewShifts";
+import { holderIdentity, loadTicketSponsorLeads, ticketCanShare } from "@/lib/core/sponsorLeads";
+import { maskLeadEmail } from "@/lib/sponsorLeads";
+import { TicketSponsorShares } from "@/components/sponsor-leads/TicketSponsorShares";
 import { TicketPushCard } from "@/components/push/TicketPushCard";
 import { ticketPushOffer } from "@/lib/core/push";
 import { getWebPushPublicKey } from "@/lib/push/settings";
@@ -123,7 +126,7 @@ export default async function TicketPage({ params }: Props) {
   const rsvp = await prisma.rSVP.findUnique({
     where: { checkInToken: safeToken },
     include: {
-      user: { select: { name: true } },
+      user: { select: { name: true, email: true } },
       sponsor: { select: { name: true } },
       // A parent's children registered with them (docs/FEATURES.md, "Registering children"): cancelling this ticket cancels theirs too.
       childRsvps: { where: { status: { not: "REJECTED" } }, select: { guestName: true }, orderBy: { attendeeKey: "asc" } },
@@ -384,6 +387,39 @@ export default async function TicketPage({ params }: Props) {
       />
     ) : null;
 
+  // "Share with sponsors" (docs/SPONSOR_PORTAL.md, "Leads"): the event's
+  // sponsors that take details, and what this registration shared. The
+  // guest starts every share here or at the sponsor's booth page; the ticket
+  // itself is never scanned for leads. An account's ticket shares only with
+  // that account signed in; withdrawing is always offered.
+  let sponsorSection: ReactNode = null;
+  const sponsorLeads = rsvp.eventId && rsvp.event && rsvp.status !== "REJECTED" ? await loadTicketSponsorLeads({ id: rsvp.id, eventId: rsvp.eventId }) : null;
+  // A ticket that can never share (waitlisted, a child's) shows the section only to withdraw an earlier share.
+  if (sponsorLeads && rsvp.event && (ticketCanShare(rsvp) || sponsorLeads.leads.length > 0)) {
+    const identity = holderIdentity(rsvp);
+    const leadViewerId = rsvp.userId ? (session ?? (await auth()))?.user?.id ?? null : null;
+    const blockedReason = !ticketCanShare(rsvp) || !identity.email
+      ? "This ticket can't be used to share details with sponsors."
+      : rsvp.userId && rsvp.userId !== leadViewerId
+        ? "Sign in to the account you registered with to share your details."
+        : null;
+    // A staff pass never shares with its own sponsor.
+    const sponsors = sponsorLeads.sponsors.filter((sponsor) => sponsor.id !== rsvp.sponsorId);
+    if (sponsors.length > 0 || sponsorLeads.leads.length > 0) {
+      sponsorSection = (
+        <TicketSponsorShares
+          ticketToken={rsvp.checkInToken}
+          organiserName={orgName}
+          holder={{ name: identity.name, email: identity.email ? maskLeadEmail(identity.email) : null }}
+          open={sponsorLeads.open}
+          blockedReason={blockedReason}
+          sponsors={sponsors}
+          leads={sponsorLeads.leads}
+        />
+      );
+    }
+  }
+
   const ticketMain = (
     <>
       <header className="bg-accent px-6 py-5 text-on-accent">
@@ -502,6 +538,8 @@ export default async function TicketPage({ params }: Props) {
         {agendaSection}
 
         {shareKit}
+
+        {sponsorSection}
 
         {crewShifts ? (
           <TicketCrewShifts ticketToken={rsvp.checkInToken} shifts={crewShifts} canAct={!rsvp.userId || rsvp.userId === viewerId} now={new Date().toISOString()} />

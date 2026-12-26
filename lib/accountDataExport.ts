@@ -55,6 +55,8 @@ export type AccountExportSource = {
     dayCheckIns?: Array<{ day: Date; checkedInAt: Date }>;
     /** Personal agenda (docs/FEATURES.md, "Personal agenda"): the sessions starred for this registration. Optional for older callers. */
     agendaItems?: Array<{ createdAt: Date; session: { title: string; startDateTime: Date } }>;
+    /** Sponsor leads (docs/SPONSOR_PORTAL.md, "Leads"): sponsors this registration chose to share with. Optional for older callers. */
+    sponsorLeads?: Array<{ sharesName: boolean; sharesEmail: boolean; consentAt: Date; consentVersion: string; sponsor: { name: string } }>;
   }>;
   feedback: Array<{
     submittedAt: Date;
@@ -226,6 +228,9 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
         checkedInAt: iso(rsvp.checkedInAt),
         ...(rsvp.dayCheckIns?.length ? { dayCheckIns: rsvp.dayCheckIns.map((row) => ({ day: row.day.toISOString().slice(0, 10), checkedInAt: row.checkedInAt.toISOString() })) } : {}),
         ...(rsvp.agendaItems?.length ? { starredSessions: rsvp.agendaItems.map((item) => ({ session: item.session.title, startsAt: item.session.startDateTime.toISOString(), starredAt: item.createdAt.toISOString() })) } : {}),
+        ...(rsvp.sponsorLeads?.length
+          ? { sharedWithSponsors: rsvp.sponsorLeads.map((lead) => ({ sponsor: lead.sponsor.name, name: lead.sharesName, email: lead.sharesEmail, sharedAt: lead.consentAt.toISOString(), consentVersion: lead.consentVersion })) }
+          : {}),
         team: rsvp.team?.name ?? null,
         teamRole: rsvp.team ? (rsvp.id != null && rsvp.team.leaderRsvpId === rsvp.id ? "leader" : "member") : null,
         answers: rsvp.answers.map((answer) => ({ question: answer.field.label, answer: answerValue(answer) })),

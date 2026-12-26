@@ -350,7 +350,8 @@ Part 4 of the portal. How guests found a sponsor, in counts only.
   Partners section on, and the viewer allowed to see the page (an invite-only
   event needs an invited, signed-in viewer). Everything else is one empty
   `404`, so it never reveals a hidden sponsor, a draft event or an unreleased
-  page. Both answers are `no-store` and `X-Robots-Tag: noindex, nofollow`;
+  page. Both answers are never stored (`private, no-store` from `proxy.ts`,
+  so every click reaches the server) and `X-Robots-Tag: noindex, nofollow`;
   `robots.txt` disallows `/out/`, and `out` is a reserved organisation slug.
   The redirect only ever sends visitors to a website an organiser saved or
   approved, so it is not an open redirect.

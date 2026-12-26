@@ -111,7 +111,7 @@ function allowedEmbedAncestors() {
 /**
  * Pages that must never be stored: those whose URL is itself the credential
  * (`/ticket/{token}`, `/team/{token}`, `/{org}/{event}/team/{joinToken}`,
- * `/submit/{token}`, `/attend/{token}`, `/crew/{token}`, `/display/{token}`, `/sponsor/{token}`, `/sponsor/booth/{code}`, `/proposal/{token}`, `/{org}/{event}/door?k={key}`, `/email/preferences/{token}`, every event-group pass page under `/pass/`:
+ * `/submit/{token}`, `/attend/{token}`, `/crew/{token}`, `/display/{token}`, `/sponsor/{token}`, `/sponsor/booth/{code}`, the counted `/out/sponsor/{id}` redirect, `/proposal/{token}`, `/{org}/{event}/door?k={key}`, `/email/preferences/{token}`, every event-group pass page under `/pass/`:
  * `/pass/{viewToken}` and `/pass/manage/{token}`), and the signed-in entrant's own project page
  * (`/account/submissions/{eventId}`, docs/HACKATHON.md).
  */
@@ -130,6 +130,9 @@ function isNoStorePage(pathname: string): boolean {
     || /^\/follow\/confirm\/[^/]+\/?$/.test(pathname)
     // Sponsor booth pages (docs/SPONSOR_PORTAL.md, "Leads") show the signed-in guest's own details.
     || /^\/sponsor\/booth\/[^/]+\/?$/.test(pathname)
+    // Counted sponsor website redirects (docs/SPONSOR_PORTAL.md, "Report"):
+    // every click must reach the server to be counted.
+    || /^\/out\/sponsor\/[^/]+\/?$/.test(pathname)
     // Door registration links (?k=<key>) open a registration form.
     || /^\/[^/]+\/[^/]+\/door\/?$/.test(pathname)
     // Personal feedback links (?t=<ticket token>) and e-mailed certificate

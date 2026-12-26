@@ -135,7 +135,7 @@ test("a visitor's sponsor link goes through the counted redirect, and the Partne
     const response = await page.request.get(`/out/sponsor/${sponsorId}`, { maxRedirects: 0 });
     expect(response.status()).toBe(302);
     expect(response.headers()["location"]).toBe(WEBSITE);
-    expect(response.headers()["cache-control"]).toBe("no-store");
+    expect(response.headers()["cache-control"]).toContain("no-store");
     await expect.poll(async () => (await totals()).clicks, { timeout: 30_000 }).toBe(1);
 
     // A hidden sponsor and a malformed id are both a plain 404.

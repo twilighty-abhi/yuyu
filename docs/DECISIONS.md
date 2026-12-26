@@ -4,6 +4,80 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Google Sheets sync: drive.file only, an instance switch, a spreadsheet per sync, rows found by a hidden key
+
+Roadmap item 7.2, second PR ([Integrations](INTEGRATIONS.md#google-sheets)).
+The plan ("OAuth with the `drive.file` scope only, using the instance Google
+client with the Sheets API enabled") is a recommended option accepted by the
+owner on 2026-12-25; Disconnect revoking the token is part of the same
+accepted plan, and the no-bearer-links rule is the owner's decision on open
+question 8. Choices made here:
+
+- **`drive.file` and nothing else.** No `openid`, `email` or Sheets-wide
+  scope, and no `include_granted_scopes`, so a Google sign-in grant through
+  the same client is never merged in. Yuyu can only open spreadsheets it
+  created. The account label comes from Drive's `about` resource, which
+  `drive.file` allows; without the Drive API enabled the label is "Google
+  account". A grant without the Drive permission (Google's granular consent
+  lets people untick it) or without a refresh token is refused.
+- **Off until a super admin turns it on** (`InstanceSetting.googleSheetsSyncEnabled`,
+  default false), even when Google sign-in is configured: the operator also
+  has to enable the Sheets API and register the redirect URI, and an instance
+  that never does sees no change (rule 1). It also needs a canonical public
+  address (`NEXT_PUBLIC_BASE_URL`, else `AUTH_URL`), so the redirect URI is
+  never built from a request header.
+- **One new spreadsheet per sync, no picker.** The framework's sync has no
+  "choose a file" step, and the Google Picker needs a browser API key; with
+  `drive.file`, a Yuyu-created spreadsheet is the safe default. Resync after
+  the spreadsheet (or its tab) was deleted or unshared starts a new one.
+- **Rows are found by a hidden key column, not by row number.** Column A holds
+  the row map's own id (`IntegrationSyncRow.id`, random, never a registration
+  or user id). Each write reads that column and updates rows where they are
+  now, so sorting, filtering or inserting rows by hand between passes does
+  not make Yuyu write over the wrong guest; deletes remove every row holding
+  the key. The read and the write are separate requests, so a row moved by
+  hand in the moment between them can still be hit; Resync repairs the tab.
+  Developer metadata was rejected because of its per-spreadsheet size limit.
+  Because the key is known before the write, the adapter sets
+  `externalIdIsRowKey`: a deleted registration's row is removed even when
+  the pass that wrote it failed part-way and stored no row id.
+- **An early 401 is renewed, not a reconnect.** Google can reject an access
+  token before the expiry it stated while the refresh token still works, so
+  a Sheets 401 is `token_rejected`: the worker marks the token expired and
+  renews it on the next pass, and asks to connect again only when renewing
+  fails (`invalid_grant`) or the renewed token is refused too.
+- **Publishing the consent screen is an operator step.** While a Google
+  client's consent screen is in **Testing**, Google expires refresh tokens
+  after 7 days; the super-admin help, the integrations guide and the release
+  notes tell operators to publish it.
+- **Literal values through `batchUpdate`** (`stringValue` cells), never
+  formulas, so a guest's answer starting with `=` stays text. Resync clears
+  the whole Registrations tab; other tabs are never touched.
+- **OAuth state in a sealed cookie, not a table.** The start route seals the
+  256-bit state, the PKCE verifier, the member, the organisation and the
+  connection being replaced (AES-256-GCM, own HKDF label) into an HttpOnly
+  cookie scoped to the Google Sheets routes for ten minutes; the callback
+  needs the same browser, member and state, clears the cookie whatever
+  happens, and re-checks `integrations.manage`. The recent sign-in is checked
+  when connecting starts (the state cannot be older than ten minutes), not
+  again after Google's consent screen, so a slow consent does not loop back
+  to sign-in.
+- **No revocation after a failed save, and Disconnect revokes the grant.**
+  Google revokes per account and client, so revoking a fresh token that could
+  not be saved (connection limit, a removed connection) would also cut off
+  another connection of the same Google account. Disconnect still revokes,
+  as planned; the help article says that this also ends other connections of
+  that Google account on the server.
+- **Quotas below Google's limits:** 40 requests a minute per connection and
+  200 per instance, at most one read and one write per quota unit, 50 rows per
+  write (Google allows 60 per account and 300 per project, each for reads and
+  writes).
+
+**Revisit if** organisers need to sync into an existing spreadsheet (that
+needs the Picker and an API key), Google changes what `drive.file` allows, or
+spreadsheets grow past what reading the key column on every write handles
+comfortably (tens of thousands of rows).
+
 ## 2026-12-25: Sponsor leads: attendee-initiated only, a reprintable booth code, account tickets share only signed in, fields not values
 
 Roadmap item 6.2, part 3 (`feat/sponsor-leads`; [Sponsor portal](SPONSOR_PORTAL.md#leads)).

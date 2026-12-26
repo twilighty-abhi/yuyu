@@ -5,10 +5,10 @@
 Design contract for **Settings → Integrations**: an organisation connects an
 outside account and keeps a copy of an event's registrations there, one row
 (or Notion page) per registration. This page describes the framework that
-every provider shares, and the [Notion](#notion) provider. The Google Sheets
-adapter is a separate pull request (`feat/sync-google-sheets`); until it
-ships, Google Sheets shows **Not available on this server** and no
-connection to it can be made.
+every provider shares, then the [Google Sheets](#google-sheets) and
+[Notion](#notion) adapters. While a provider is not set up on the instance,
+its service shows **Not available on this server** and no connection to it
+can be made.
 
 ## Who can use it
 
@@ -158,6 +158,7 @@ pass, progress kept, when the minute is spent.
 | `transient` (network, 5xx, timeouts, anything unexpected) | `consecutiveFailures` + 1, retry after 1, 2, 5, 10, 30 minutes, then hourly; after 10 in a row the sync turns `ERROR` (audited `INTEGRATION_SYNC_STOPPED`) |
 | `target_missing` | The sync turns `ERROR` at once ("The spreadsheet was deleted…"), audited |
 | `auth` | The connection turns `NEEDS_RECONNECT` (audited `INTEGRATION_CONNECTION_NEEDS_RECONNECT`); none of its syncs runs until **Connect again** |
+| `token_rejected` | The access token was refused before its stated expiry: the stored token is marked expired and the next pass renews it from the refresh token, no failure counted. Refused again right after a renewal (or with no way to renew), it is `auth` |
 | `rate_limited` | Connection back-off, no failure counted |
 
 When a write fails after some rows of the batch were written, the adapter
@@ -231,6 +232,10 @@ is added to `BUILT_IN_ADAPTERS` in `lib/integrations/adapters.ts`:
   opaque string (at most 8,000 characters, never a token or a guest's value)
   that the worker stores on the sync (`IntegrationSync.targetState`) and
   passes back to every call on that target.
+- `externalIdIsRowKey`: set when the provider's row id is the `rowKey`
+  itself. The worker then sends every deleted registration's key to
+  `deleteRows`, even when no id was stored because a write failed part-way
+  after some rows had landed, so no guest's row is left behind.
 - Every request honours the `AbortSignal`, pins its own provider host, writes
   values literally, and throws `IntegrationProviderError` with a kind and a
   short, safe message.
@@ -238,6 +243,123 @@ is added to `BUILT_IN_ADAPTERS` in `lib/integrations/adapters.ts`:
 `tests/helpers/fakeIntegrationAdapter.ts` is an in-memory adapter that
 behaves like a spreadsheet; `tests/integration/integrations.db.test.ts`
 drives the whole framework through it.
+
+## Google Sheets
+
+The Google Sheets adapter (`lib/integrations/google/`) copies each sync to a
+spreadsheet that Yuyu creates in the connected Google account's Drive.
+
+### Instance setup
+
+Off by default. It is available to organisations only when all of these hold
+(`loadGoogleSheetsConfig` in `lib/integrations/google/config.ts`, read on
+every request):
+
+1. A super admin turned on **Super admin → Settings → Google Sheets sync**
+   (`InstanceSetting.googleSheetsSyncEnabled`, audited
+   `GOOGLE_SHEETS_SYNC_SETTING_UPDATED`, listed with the security events).
+2. The instance Google OAuth client is configured: the same client as Google
+   sign-in (Super admin → Settings, else `AUTH_GOOGLE_ID` and
+   `AUTH_GOOGLE_SECRET`). An unreadable saved secret makes Sheets sync
+   unavailable, as it does Google sign-in.
+3. The instance has a canonical public address (`NEXT_PUBLIC_BASE_URL`, else
+   `AUTH_URL`).
+
+The operator also enables the **Google Sheets API** on that client's Google
+Cloud project, optionally the **Google Drive API** (only to show connected
+accounts by address), and adds the authorised redirect URI
+`<public address>/api/integrations/google-sheets/callback`, which the
+settings card shows. The project's OAuth consent screen must be published
+(publishing status **In production**): while it is in **Testing**, Google
+expires refresh tokens after 7 days, so every connection would need
+**Connect again** each week. Turning the switch off hides **Connect** and leaves
+existing syncs waiting; nothing is deleted.
+
+### Connecting
+
+| Step | Route | What it checks |
+| --- | --- | --- |
+| **Connect Google Sheets** / **Connect again** | `GET /api/integrations/google-sheets/start?organisation=<slug>[&reconnect=<id>]` | A navigation from Yuyu itself (`Sec-Fetch-Site` same-origin or none, else 403); signed in; `integrations.manage` and the `integrationManage` limit; the instance setup above; a sign-in within the last 10 minutes; the connection limit, or that the connection to replace is this organisation's Google Sheets connection |
+| Google's consent screen | `accounts.google.com` | The person approves the `drive.file` scope only |
+| Callback | `GET /api/integrations/google-sheets/callback` | The sealed state cookie (same browser), the same signed-in member, the same `state` (constant-time comparison), issued within 10 minutes; `integrations.manage` again; then the code exchange with the PKCE verifier |
+
+The start route sends Google's authorisation URL with `scope=drive.file`,
+`access_type=offline`, `prompt=consent`, a 256-bit `state` and a PKCE S256
+challenge, and no `include_granted_scopes`, so a sign-in grant made through
+the same client is never merged in. The state, the PKCE verifier, the member,
+the organisation, the connection being replaced and the time are sealed with
+AES-256-GCM (HKDF label `yuyu-google-sheets-oauth-state-v1` from
+`MFA_ENCRYPTION_KEY`) into the `yuyu-gsheets-oauth` cookie: HttpOnly,
+SameSite=Lax, path `/api/integrations/google-sheets`, 10 minutes, Secure on an
+HTTPS address. The callback clears it whatever the outcome, so an attempt
+works once.
+
+A grant without the Drive permission (Google's granular consent lets people
+untick it) or without a refresh token is refused. The tokens go to
+`saveIntegrationConnection` (encrypted, audited `INTEGRATION_CONNECTED` or
+`INTEGRATION_RECONNECTED` with the scope name only), with the account's
+address from Drive's `about` resource as the label, or "Google account" when
+the Drive API is not enabled. Reconnecting replaces the credentials and keeps
+the syncs. The browser returns to Settings → Integrations with a fixed result
+code (`?google=connected`, `cancelled`, `expired`, `scope`, `reauth`, …)
+whose text is fixed; nothing from Google or the query string is shown.
+A token that could not be saved is not revoked, because Google revokes per
+account and client and that would also end another connection of the same
+Google account.
+
+### The spreadsheet
+
+- One spreadsheet per sync, created on the first pass and titled
+  "<event title> registrations", with one tab, **Registrations** (sheet id 0).
+- Row 1 is the header, bold and frozen. Column A, **Yuyu row**, is hidden and
+  holds each row's key: the `IntegrationSyncRow` id (random; never a
+  registration or user id), which is also the stored `externalId`.
+- Every write reads column A, updates the rows where their keys are now and
+  appends the rest, so sorting, filtering or inserting rows by hand between
+  passes does not make Yuyu overwrite the wrong guest. The read and the write
+  are two requests, though: a row moved by hand in the moment between them
+  can be written over or removed, so avoid reordering rows while a sync is
+  writing, and use **Resync** to rewrite the tab if that happens. Deleting
+  removes every row holding the key (bottom-up, merged into ranges, keeping
+  one blank row when the last guest goes, which Google requires below a
+  frozen row).
+- Because the key is known before the write, a deleted registration's row
+  is removed even when the pass that wrote it failed part-way and stored no
+  row id (`externalIdIsRowKey`).
+- Values are written as `stringValue` cells through
+  `spreadsheets.batchUpdate`: literal text, never a formula. The grid is
+  widened when a sync gains columns.
+- **Resync** clears the whole Registrations tab (other tabs are never
+  touched), rewrites the header and writes every registration again. When
+  the spreadsheet or its tab was deleted, or the account lost access, the sync
+  stops with "Choose Resync to start a new spreadsheet", and Resync creates a
+  new one.
+
+### Requests, quotas and errors
+
+Requests go only to `oauth2.googleapis.com`, `sheets.googleapis.com` and
+`www.googleapis.com` over HTTPS, with no redirects, the access token in the
+`Authorization` header only, and the worker's abort signal. Budgets: 40
+requests a minute per connection and 200 per instance, 50 rows per write;
+an adapter call makes at most one read and one write per quota unit, below
+Google's 60 per account and 300 per project a minute.
+
+| Google answers | Kind |
+| --- | --- |
+| 401 | `token_rejected`: renewed on the next pass; `auth` only if renewing fails |
+| 403 for a missing scope | `auth`: connect again |
+| 429, or 403 with a rate-limit reason | `rate_limited`, honouring `Retry-After` |
+| 403 otherwise, 404, a deleted tab (on an existing spreadsheet) | `target_missing` |
+| 403 or 404 when creating a spreadsheet (a full Drive, a Workspace policy) | `transient`, "Google refused to create a spreadsheet…" |
+| 403 "API not enabled" | `transient`, "ask the server's administrator" |
+| 5xx, 408, 413, other 400s, network failures | `transient` |
+
+The access token is refreshed two minutes before it expires. A refresh
+refused with `invalid_grant` (access removed at Google) is `auth`; a refused
+client (`invalid_client`) is the instance's problem, so it is `transient`
+and never marks the organisation's connection. **Disconnect** revokes the
+refresh token at Google, which ends the grant for that Google account and
+the instance's client, including other connections of the same account.
 
 ## Notion
 
@@ -382,5 +504,8 @@ Outbound HTTPS to `api.notion.com` must be allowed from the app.
   per-day and check-in list columns.
 - Reading changes back from the outside service: Yuyu is the source, and
   manual edits in the copy are overwritten.
+- Syncing into an existing spreadsheet the organiser picks (that needs the
+  Google Picker and a browser API key): every Google Sheets sync creates its
+  own spreadsheet.
 - Notion: choosing an existing database as the target, typed properties
   (dates, selects, emails), and pages added by hand being removed on Resync.

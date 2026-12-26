@@ -559,6 +559,13 @@ Sheets adapter plugs into `lib/integrations/adapters.ts` through the
 interface in `lib/integrations/adapter.ts` and saves connections with
 `saveIntegrationConnection`. The bullets below remain the plan for that PR.
 
+**Google Sheets shipped** (`feat/sync-google-sheets`): see
+[Integrations](INTEGRATIONS.md#google-sheets). An instance switch (off by
+default), OAuth with PKCE for `drive.file` only through the instance Google
+client, one new spreadsheet per sync with a hidden key column, literal values
+through `spreadsheets.batchUpdate`, token refresh, and revocation on
+Disconnect. Picking an existing spreadsheet is not included.
+
 - Settings → **Integrations** (owners and admins).
 - `IntegrationConnection`: organisation, provider, account label, encrypted
   tokens, scopes, who connected it, status.

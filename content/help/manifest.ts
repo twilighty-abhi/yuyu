@@ -219,7 +219,7 @@ export const helpSections = [
     articles: [
       { slug: "instance/super-admin-access", title: "The super-admin area", summary: "Who can open it and the extra verification step." },
       { slug: "instance/insights", title: "Overview and insights", summary: "Growth, activity, storage and support views across the instance." },
-      { slug: "instance/settings", title: "Instance settings", summary: "Sign-ups, branding and home page, email delivery, Google sign-in, wallet passes, the Notion app, alerts, backup posture and the hosting credit." },
+      { slug: "instance/settings", title: "Instance settings", summary: "Sign-ups, branding and home page, email delivery, Google sign-in, Google Sheets sync, wallet passes, the Notion app, alerts, backup posture and the hosting credit." },
       { slug: "instance/email-delivery", title: "Email delivery", summary: "How the outbox sends email, how bounces are handled (including a bounce mailbox), and what to do when it fails." },
       { slug: "instance/email-provider-webhooks", title: "Bounce reports from email providers", summary: "Let SES, Postmark, SendGrid, Mailgun or Brevo report bounces and spam complaints as they happen." },
       { slug: "instance/wallet-passes", title: "Wallet passes", summary: "Let guests add confirmed tickets to Apple Wallet and Google Wallet, and keep those passes up to date." },

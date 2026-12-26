@@ -230,6 +230,12 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "retention", label: "Retention policy", group: "Organisation", organisations: retentionOrgs, recent: retentionRecent, recentLabel: "removing details" },
     { key: "followers", label: "Followers", group: "Organisation", organisations: followerOrgs, recent: followerRecent },
   ];
+  // Google Sheets sync (docs/INTEGRATIONS.md#google-sheets): organisations with a Google account connected; recent = new Google Sheets syncs.
+  const [sheetsOrgs, sheetsRecent] = await Promise.all([
+    prisma.integrationConnection.groupBy({ by: ["organisationId"], where: { provider: "GOOGLE_SHEETS" } }).then((rows) => rows.length),
+    prisma.integrationSync.count({ where: { ...recentItem, connection: { provider: "GOOGLE_SHEETS" } } }),
+  ]);
+  organisationRows.push({ key: "googleSheets", label: "Google Sheets sync", group: "Organisation", organisations: sheetsOrgs, recent: sheetsRecent });
   // Custom roles (active ones) and co-organiser presets (docs/PERMISSIONS.md#custom-roles).
   const [customRoleOrgs, customRoleRecent, presetOrgs, presetRecent] = await Promise.all([
     prisma.organisationRole.groupBy({ by: ["organisationId"], where: { archivedAt: null } }).then((rows) => rows.length),

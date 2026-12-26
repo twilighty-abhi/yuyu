@@ -7,6 +7,8 @@ import { fillDailySeries, formatShare, outboxByKind, sumPoints, windowStart } fr
 import { SparklineCard } from "@/components/super-admin/Sparkline";
 import { AdminPanel, MetricRows, NameCell } from "@/components/super-admin/AdminPanel";
 import { EmailAlertThresholdsForm, EmailSuppressionLookup } from "@/components/super-admin/EmailBounceControls";
+import { BounceMailboxForm } from "@/components/super-admin/BounceMailboxForm";
+import { getBounceMailboxStatus } from "@/lib/email/bounceMailboxSettings";
 import { EmailProviderWebhooks } from "@/components/super-admin/EmailProviderWebhooks";
 import { providerWebhookStatuses } from "@/lib/email/providerWebhookSettings";
 import { loadBounceInsights } from "@/lib/email/bounceInsights";
@@ -27,12 +29,22 @@ const seriesLabels: Record<(typeof EMAIL_SERIES)[number], string> = {
 
 const attendanceLabels: Record<string, string> = { ANY: "Everyone", CHECKED_IN: "Checked in", NOT_CHECKED_IN: "Not checked in" };
 
+/** The bounce mailbox poll's error categories (lib/email/bounceMailbox.ts), never the server's text. */
+const pollErrorLabels: Record<string, string> = {
+  auth: "the username or password was rejected",
+  tls: "the TLS connection failed",
+  connection: "the server could not be reached",
+  mailbox: "the folder does not exist",
+  password_unreadable: "the saved password cannot be decrypted on this server",
+  other: "the server did not answer as expected",
+};
+
 export default async function SuperAdminEmailPage() {
   // Layout checks don't re-run on client navigation, so every page checks too.
   await requireSuperAdminMfa();
   const now = new Date();
   const since = windowStart(WINDOW_DAYS, now);
-  const [kindGroups, dailyRows, stuckPending, stuckProcessing, broadcasts, broadcastsCount, topBroadcasters, bounces, hardBouncedMessages, providerWebhooks] = await Promise.all([
+  const [kindGroups, dailyRows, stuckPending, stuckProcessing, broadcasts, broadcastsCount, topBroadcasters, bounces, hardBouncedMessages, bounceMailbox, providerWebhooks] = await Promise.all([
     prisma.outboxMessage.groupBy({ by: ["kind", "status"], _count: { _all: true } }),
     loadDailyEmail(since),
     prisma.outboxMessage.count({ where: { status: OutboxStatus.PENDING, availableAt: { lt: new Date(now.getTime() - STUCK_AFTER_MS) } } }),
@@ -57,9 +69,13 @@ export default async function SuperAdminEmailPage() {
     // Counts only (docs/EMAIL_BOUNCES.md): no address, key or bounce message is loaded.
     loadBounceInsights(now),
     prisma.outboxMessage.count({ where: { status: OutboxStatus.FAILED, lastError: { startsWith: `${HARD_BOUNCE_LAST_ERROR_PREFIX} (` } } }),
+    // Secret-free: whether a password is saved, never the password.
+    getBounceMailboxStatus(),
     // Whether each provider webhook is on; secrets are never loaded into the page.
     providerWebhookStatuses(),
   ]);
+  const poll = bounceMailbox.poll;
+  const pollFailing = Boolean(poll?.lastErrorAt && (!poll.lastSuccessAt || poll.lastErrorAt > poll.lastSuccessAt));
   const baseUrl = process.env.NEXT_PUBLIC_BASE_URL?.trim().replace(/\/+$/, "") || null;
   const { thresholds } = bounces;
   const rateCell = (counted: number, sent: number, threshold: number) => {
@@ -157,6 +173,38 @@ export default async function SuperAdminEmailPage() {
           />
         </AdminPanel>
       </div>
+
+      <AdminPanel
+        title="Bounce mailbox"
+        description="Optional. Most mail servers report a bounce or a spam complaint by email rather than while sending. With a bounce mailbox, every email goes out with its own return address, and Yuyu reads the reports there and records them like the bounces above. Reports are never stored or shown."
+      >
+        <div className="flex flex-col gap-6">
+          {bounceMailbox.enabled ? (
+            <MetricRows
+              rows={[
+                { label: "Last read", value: poll?.lastPolledAt ? poll.lastPolledAt.toLocaleString() : "Not yet" },
+                { label: "Status", value: pollFailing ? <Chip size="sm" tone="danger" wrap>{`Failing: ${pollErrorLabels[poll?.lastError ?? "other"] ?? pollErrorLabels.other}`}</Chip> : poll?.lastSuccessAt ? <Chip size="sm" tone="success">Working</Chip> : "Waiting for the first read" },
+                { label: "Last read found", value: poll && !pollFailing ? `${poll.lastRead.toLocaleString()} new message${poll.lastRead === 1 ? "" : "s"}, ${poll.lastRecorded.toLocaleString()} recorded` : "–" },
+              ]}
+            />
+          ) : null}
+          <BounceMailboxForm
+            initial={{
+              enabled: bounceMailbox.enabled,
+              address: bounceMailbox.address ?? "",
+              host: bounceMailbox.host ?? "",
+              port: bounceMailbox.port ? String(bounceMailbox.port) : "",
+              secure: bounceMailbox.secure,
+              user: bounceMailbox.user ?? "",
+              folder: bounceMailbox.folder ?? "",
+              deleteReports: bounceMailbox.deleteReports,
+              hasPassword: bounceMailbox.hasPassword,
+              passwordUnreadable: bounceMailbox.passwordUnreadable,
+              keysConfigured: bounceMailbox.keysConfigured,
+            }}
+          />
+        </div>
+      </AdminPanel>
 
       <AdminPanel
         title="Provider webhooks"

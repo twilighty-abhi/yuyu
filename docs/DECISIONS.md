@@ -4,6 +4,69 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Sponsor leads: attendee-initiated only, a reprintable booth code, account tickets share only signed in, fields not values
+
+Roadmap item 6.2, part 3 (`feat/sponsor-leads`; [Sponsor portal](SPONSOR_PORTAL.md#leads)).
+Open question 6 was answered by the owner with the recommended option
+("recommended option accepted by the owner", 2026-12-25): leads are
+**attendee-initiated only**; the separate opt-in badge QR that sponsor staff
+scan is not built. The ticket QR is never used for leads, as the roadmap
+says, because it is the guest's bearer ticket. Choices made here:
+
+- **Off by default, per sponsor.** An organiser with `MANAGE_SPONSORS` turns
+  lead capture on for each sponsor; nothing changes for anyone until then
+  (roadmap rule 1). No new grant: deciding which sponsors may receive guests'
+  details is the same trust as managing the sponsor.
+- **The booth code is stored as it is, not as a digest.** Roadmap rule 7
+  asks for digests "where the link only needs checking"; a booth code must be
+  shown again so organisers and the sponsor can reprint the sign, like the
+  ticket QR. It is 128 random bits, never logged, audited, put in a webhook
+  or shown in an error, and **Replace booth code** retires a leaked one. It
+  grants only the ability for an already registered guest to offer their own
+  details to that sponsor, so a copy in a database dump reaches nobody's data.
+- **The booth page lives under `/sponsor/booth/`**, inside the already
+  reserved `sponsor` slug, so no organisation slug is newly shadowed.
+- **Guests without an account share from their ticket page**, which lists
+  the event's published sponsors that take details, or on the booth page
+  through a ticket saved in the same browser when they registered. Asking a
+  guest to type their email at the booth was rejected: it would either
+  reveal who is registered or need an email round trip at the stand.
+- **An account's ticket shares only with that account signed in**, as
+  cancelling does: sharing hands the person's details to a third party, and
+  ticket links get forwarded. Withdrawing needs only the ticket, because it
+  can only take data back. A ticket-link holder sees the address masked.
+- **Who can share**: a confirmed one-off registration, not a child's (minors'
+  details are never offered to sponsors), not an event-group pass (one
+  booking's contact email covers several people, so it may not be the
+  holder's own) and not the sponsor's own staff pass. Staff of one sponsor may
+  share with another.
+- **A lead records which fields, not their values**, with the consent time
+  and wording version. The sponsor sees the registration's current name and
+  email for those fields, so withdrawing, cancelling or anonymising (account
+  deletion, retention) ends what the sponsor sees without a second copy of
+  anyone's details. What a sponsor already downloaded is its responsibility,
+  and the wording, the privacy policy and the terms say so.
+- **Organisers see counts only**, and the share and withdraw audit rows carry
+  the sponsor and the fields but no actor or registration: the guest agreed
+  to tell the sponsor, not the organisation's audit log.
+- **Sharing closes 24 hours after the event ends**; withdrawing never closes.
+  Turning lead capture off or replacing the code keeps existing leads, which
+  stay visible to the sponsor only while its portal link works (90 days after
+  the event). Deleting leads automatically when the portal closes is left for
+  a later change; the leads hold no values, and the registration's own
+  retention applies.
+- **Leads are not a registry "disclosure".** Disclosures describe the machine
+  API channel only; sharing with a sponsor is the person's own act per
+  sponsor, recorded in the `SponsorLead` entry and `docs/PERSONAL_DATA.md`.
+- **The privacy policy and terms were updated** (both dated 26 December 2026)
+  to describe sharing with sponsors; operators who saved their own text must
+  add it themselves.
+
+Revisit if organisers need to see who shared (that would need wording that
+names the organiser as a recipient too), or if the owner later wants the
+badge QR option of question 6, which would need its own opt-in code separate
+from the ticket.
+
 ## 2026-12-25: Bounce mailbox: VERP with a mac, a 30-day send record, reports matched to the recipient
 
 Roadmap item 1.3, part 2 ([Bounce handling](EMAIL_BOUNCES.md#the-bounce-mailbox)).

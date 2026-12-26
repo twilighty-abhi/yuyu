@@ -11,6 +11,8 @@ import { ShareKitPanel } from "@/components/share-kit/ShareKitPanel";
 import { SponsorProfileForm } from "@/components/sponsor-portal/SponsorProfileForm";
 import { SponsorDeliverableItem } from "@/components/sponsor-portal/SponsorDeliverableItem";
 import { SponsorStaffPasses } from "@/components/sponsor-portal/SponsorStaffPasses";
+import { SponsorPortalLeads } from "@/components/sponsor-leads/SponsorPortalLeads";
+import { sponsorBoothUrl } from "@/lib/sponsorLeads";
 
 type Props = { params: Promise<{ token: string }> };
 
@@ -33,7 +35,8 @@ export default async function SponsorPortalPage({ params }: Props) {
   const { token } = await params;
   const raw = token?.trim() ?? "";
   if (!isSponsorPortalTokenShape(raw)) notFound();
-  const view = await loadSponsorPortalView(raw, await getRequestOrigin());
+  const origin = await getRequestOrigin();
+  const view = await loadSponsorPortalView(raw, origin);
   if (!view) notFound();
 
   const timeZone = safeTimeZone(view.timezone);
@@ -99,6 +102,23 @@ export default async function SponsorPortalPage({ params }: Props) {
             description="Name the people working at your stand. Each gets their own ticket by email, outside the event's guest places."
           />
           <SponsorStaffPasses token={raw} staff={view.staff} sponsorName={view.sponsor.name} />
+        </Card>
+      ) : null}
+
+      {view.leads ? (
+        <Card as="section" aria-labelledby="portal-leads-title">
+          <CardHeader
+            title={<span id="portal-leads-title">Leads</span>}
+            description="Guests who chose to share their details with you, from your booth code or their ticket."
+          />
+          <SponsorPortalLeads
+            token={raw}
+            sponsorName={view.sponsor.name}
+            boothUrl={view.leads.boothCode ? sponsorBoothUrl(origin, view.leads.boothCode) : null}
+            open={view.leads.open}
+            total={view.leads.total}
+            leads={view.leads.leads}
+          />
         </Card>
       ) : null}
 

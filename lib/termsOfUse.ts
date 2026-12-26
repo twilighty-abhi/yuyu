@@ -7,7 +7,7 @@ import type { LegalSection } from "@/components/legal/LegalPage";
  */
 
 /** Shown as "Last updated" while nothing is saved. */
-export const BASE_TERMS_UPDATED = "23 December 2026";
+export const BASE_TERMS_UPDATED = "26 December 2026";
 
 export const BASE_TERMS_NOTICE =
   "These terms are a starting point for any Yuyu instance. Each operator must add its legal name, contact details, governing law and how disputes are handled, and should have them reviewed by a lawyer. They are not legal advice.";
@@ -46,6 +46,7 @@ export const BASE_TERMS_SECTIONS: readonly LegalSection[] = [
     body: [
       "When you register, you are dealing with the organiser, not the operator. The organiser decides who can attend, how many places there are, whether registrations need approval, and what happens if an event changes or is cancelled. A waitlist place does not guarantee you a spot.",
       "Your ticket link and QR code are personal. Anyone who has them can show your ticket at the door, so do not share them. Cancel your registration if you can no longer attend so someone else can take your place.",
+      "Some events let you share your name or email address with a sponsor, at its stand or from your ticket. That is always your choice, made by you and never by scanning your ticket. A sponsor you share with deals with you directly and is responsible for how it uses your details; you can withdraw from your ticket at any time.",
       "When you attend, follow the organiser’s instructions, the venue’s rules and any code of conduct. The organiser may refuse entry or remove you under its own rules.",
     ],
   },
@@ -56,6 +57,7 @@ export const BASE_TERMS_SECTIONS: readonly LegalSection[] = [
       "You are responsible for your events and everything you publish or send through Yuyu, including event details, registration questions, invitations, speaker profiles, emails, feedback forms, certificates and badges. Keep event information accurate and update guests promptly if plans change.",
       "Ask only for the information you need. Tell guests why you are asking, especially for sensitive details such as dietary or accessibility needs, and follow the privacy laws that apply to you. Get permission before publishing information or photos of speakers or other people.",
       "Use guest lists and exports only to run your events, keep them secure, and delete them when you no longer need them. Send emails only to people registered for your event, and only about that event.",
+      "If you invite sponsors to the sponsor portal or let guests share their details with a sponsor, you are responsible for choosing sponsors you trust and telling them the rules: they may use what guests share only to follow up about the event as guests expect, must stop when a guest withdraws, and must delete copies when a guest asks.",
       "You are responsible for the safety and running of your event, including the venue, accessibility, any permits, and any separate code of conduct.",
     ],
   },

@@ -142,7 +142,7 @@ describe("write request bodies", () => {
 });
 
 describe("idempotency key migration", () => {
-  const sql = fs.readFileSync(path.join(process.cwd(), "prisma/migrations/20270208041600_api_idempotency_keys/migration.sql"), "utf8");
+  const sql = fs.readFileSync(path.join(process.cwd(), "prisma/migrations/20270208051600_api_idempotency_keys/migration.sql"), "utf8");
 
   it("is additive and stores digests only", () => {
     expect(sql).not.toMatch(/\bDROP\s+(TABLE|COLUMN)\b/i);

@@ -4,6 +4,7 @@ import { EmailSuppressionReason, OutboxStatus, WebhookDeliveryStatus } from "@pr
 import { prisma } from "@/lib/db";
 import { sweepOrphanUploads } from "@/lib/uploadCleanup";
 import { REFRESH_TOKEN_TTL_MS } from "@/lib/mobile/tokens";
+import { SEND_RECORD_KEEP_DAYS } from "@/lib/core/bounceMailboxReports";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Soft bounces count for seven days (docs/EMAIL_BOUNCES.md). */
@@ -16,19 +17,21 @@ const FEEDBACK_RECEIPT_KEEP_MS = 30 * DAY_MS;
 /**
  * Bounce records that no longer do anything (docs/EMAIL_BOUNCES.md): soft
  * bounces older than the seven-day count, soft-bounce suppressions that have
- * ended, daily delivery counts older than 90 days and report receipts older
- * than 30 days. Hard-bounce, complaint
- * and manual suppressions stay until a super-admin removes them.
+ * ended, daily delivery counts older than 90 days, the bounce mailbox's
+ * send records older than 30 days and report receipts older than 30 days.
+ * Hard-bounce, complaint and manual suppressions stay until a super-admin
+ * removes them.
  */
 export async function purgeExpiredBounceRecords(now = new Date()) {
   const oldestDay = new Date(`${new Date(now.getTime() - DELIVERY_DAYS_KEEP * DAY_MS).toISOString().slice(0, 10)}T00:00:00.000Z`);
-  const [softBounces, suppressions, deliveryDays, feedbackReceipts] = await prisma.$transaction([
+  const [softBounces, suppressions, deliveryDays, sendRecords, feedbackReceipts] = await prisma.$transaction([
     prisma.emailSoftBounce.deleteMany({ where: { occurredAt: { lt: new Date(now.getTime() - SOFT_BOUNCE_KEEP_MS) } } }),
     prisma.emailSuppression.deleteMany({ where: { reason: EmailSuppressionReason.SOFT_BOUNCE, expiresAt: { lte: now } } }),
     prisma.emailDeliveryDay.deleteMany({ where: { day: { lt: oldestDay } } }),
+    prisma.emailSendRecord.deleteMany({ where: { createdAt: { lt: new Date(now.getTime() - SEND_RECORD_KEEP_DAYS * DAY_MS) } } }),
     prisma.emailFeedbackReceipt.deleteMany({ where: { receivedAt: { lt: new Date(now.getTime() - FEEDBACK_RECEIPT_KEEP_MS) } } }),
   ]);
-  return softBounces.count + suppressions.count + deliveryDays.count + feedbackReceipts.count;
+  return softBounces.count + suppressions.count + deliveryDays.count + sendRecords.count + feedbackReceipts.count;
 }
 
 /** Remove expired operational records without deleting business/audit data. */

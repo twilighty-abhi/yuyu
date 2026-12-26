@@ -384,7 +384,7 @@ try {
       .filter((name) => !apiActorConstraints.some((row) => row.conname === name && String(row.definition).includes("'api'")))
       .map((name) => `${name}:api`),
   );
-  // Machine API idempotency keys (20270208041600_api_idempotency_keys).
+  // Machine API idempotency keys (20270208051600_api_idempotency_keys).
   const [idempotencyTables, idempotencyConstraints, idempotencyIndexes] = await Promise.all([
     prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'ApiIdempotencyKey'`,
     prisma.$queryRaw`

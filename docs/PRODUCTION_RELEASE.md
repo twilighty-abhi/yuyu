@@ -1693,7 +1693,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   -- Only if a row came back, with the agreed slug:
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'sponsor';
   ```
-### `20270208041600_api_idempotency_keys`
+### `20270208051600_api_idempotency_keys`
 
 - **What it adds.** [Machine API writes](API.md#idempotency): the
   `ApiIdempotencyKey` table (SHA-256 digests of a client's key and request,
@@ -1949,3 +1949,40 @@ if they really are invalid. A cleared image simply disappears from its page.
   which makes the migration a no-op.
 - **Rollback.** The previous release never uses it; image-only rollback is
   safe. To remove it: `DROP INDEX "CheckInEvent_recordedAt_occurredAt_idx";`.
+
+### `20270208050000_email_bounce_mailbox`
+
+- **What it adds.** Bounce handling, part 2, the bounce mailbox
+  ([Bounce handling](EMAIL_BOUNCES.md#the-bounce-mailbox)): the
+  `InstanceSetting` columns `bounceMailboxEnabled BOOLEAN NOT NULL DEFAULT
+  false`, `bounceMailboxAddress`, `bounceImapHost`, `bounceImapPort`
+  (CHECK `InstanceSetting_bounce_imap_port`, 1..65535),
+  `bounceImapSecure BOOLEAN NOT NULL DEFAULT true`, `bounceImapUser`,
+  `bounceImapPasswordEncrypted`, `bounceImapFolder` and
+  `bounceMailboxDeleteReports BOOLEAN NOT NULL DEFAULT true`, with CHECK
+  `InstanceSetting_bounce_mailbox_complete` (on only with an address, host,
+  user and password); the tables `EmailSendRecord` (outbox id, HMAC email
+  key with CHECK `EmailSendRecord_email_key_shape`, organisation, broadcast,
+  times; index on `createdAt`) and `EmailBounceMailboxState` (one row, CHECKs
+  `_single_row` and `_last_error_shape`). No foreign keys, no backfill, no
+  new outbox kind.
+- **New enum values.** None (`BOUNCE_MAILBOX` exists since
+  `20270204150100_email_bounces`).
+- **Locks.** `InstanceSetting` is one row: the new columns are nullable or
+  have a constant default, so PostgreSQL 11+ adds them under a brief ACCESS
+  EXCLUSIVE lock without a rewrite; the CHECKs are added `NOT VALID` and
+  validated separately under SHARE UPDATE EXCLUSIVE. The two new tables have
+  no foreign keys, so no other table is locked.
+- **Configuration.** None required: the mailbox is off until a super-admin
+  sets it up on Super admin → Email. It needs `MFA_ENCRYPTION_KEY` (already
+  required in production) for the VERP mac and the encrypted password;
+  rotating the key makes VERP addresses on mail already sent stop matching.
+  IMAP uses verified TLS 1.2+ in production (implicit TLS on 993, or STARTTLS
+  required), with the existing transport relaxations. The scheduler must
+  allow outbound IMAP from the app servers.
+- **Rollback.** The previous release ignores the columns and tables. While
+  it runs, its worker sends with the plain envelope sender and never polls;
+  reports about those messages are not matched. To remove everything after
+  rolling back for good:
+  `DROP TABLE "EmailSendRecord", "EmailBounceMailboxState";` and
+  `ALTER TABLE "InstanceSetting" DROP CONSTRAINT "InstanceSetting_bounce_imap_port", DROP CONSTRAINT "InstanceSetting_bounce_mailbox_complete", DROP COLUMN "bounceMailboxEnabled", DROP COLUMN "bounceMailboxAddress", DROP COLUMN "bounceImapHost", DROP COLUMN "bounceImapPort", DROP COLUMN "bounceImapSecure", DROP COLUMN "bounceImapUser", DROP COLUMN "bounceImapPasswordEncrypted", DROP COLUMN "bounceImapFolder", DROP COLUMN "bounceMailboxDeleteReports";`.

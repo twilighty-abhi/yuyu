@@ -8,6 +8,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
   ArrowUpRight,
   BarChart3,
+  BookOpen,
   CalendarDays,
   ChevronsUpDown,
   CircleHelp,
@@ -36,6 +37,7 @@ import { Avatar, OrgLogo } from "@/components/ui/display";
 import { IconButton } from "@/components/ui/button";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, Tooltip } from "@/components/ui/menu";
 import { YuyuWordmark } from "./SiteHeader";
+import { DEVELOPER_DOCS_URL } from "@/lib/openSource";
 import { useSourceCodeUrl } from "./SourceCodeLink";
 
 const roleLabel: Record<ShellOrganisation["role"], string> = {
@@ -151,6 +153,9 @@ function AccountMenu({ user, collapsed, onNavigate }: { user: ShellUser; collaps
         </MenuItem>
         <MenuItem asChild icon={<CodeXml />}>
           <a href={sourceCodeUrl} target="_blank" rel="noopener noreferrer" onClick={onNavigate}>Source code</a>
+        </MenuItem>
+        <MenuItem asChild icon={<BookOpen />}>
+          <a href={DEVELOPER_DOCS_URL} target="_blank" rel="noopener noreferrer" onClick={onNavigate}>Developer docs</a>
         </MenuItem>
         <MenuItem
           icon={mode === "dark" ? <Sun /> : <Moon />}

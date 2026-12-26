@@ -1,8 +1,8 @@
 import { readBoundedText } from "@/lib/boundedBody";
 import { isSameOriginMutation } from "@/lib/sameOriginGuard";
 import { checkRateLimitById, getClientIpFromHeaders } from "@/lib/rateLimit";
-import { FORM_EVENT_MAX_BYTES, formEventBodySchema } from "@/lib/formAnalytics/normalize";
-import { recordFormEvent } from "@/lib/formAnalytics/record";
+import { FORM_EVENT_MAX_BYTES, formEventBodySchema, groupFormEventBodySchema } from "@/lib/formAnalytics/normalize";
+import { recordFormEvent, recordGroupFormEvent } from "@/lib/formAnalytics/record";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -29,11 +29,14 @@ function fromOwnPage(headers: Headers) {
 
 /**
  * One step of a browser tab's use of a live event's registration form
- * (docs/FEATURES.md, "Registration form"), sent by `useFormFunnel`. The body
- * is the event id, the step, and at most a few question references (a
- * question's key or a built-in code), never an answer; no cookie is read or
- * set. The answer is always an empty 204, whether the step was counted or
- * not, so the endpoint reveals nothing about an event or its questions.
+ * (docs/FEATURES.md, "Registration form"), or of a published event group's
+ * form (docs/EVENT_GROUPS.md, "Registration form"), sent by the browser
+ * tracker. The body is the event id (`e`) or the group id (`g`), the step,
+ * and at most a few question references (a question's key or a built-in
+ * code), never an answer; no cookie is read or set. Group steps are counted
+ * in the group's own tables, never its events'. The answer is always an
+ * empty 204, whether the step was counted or not, so the endpoint reveals
+ * nothing about an event, a group or their questions.
  * Requests that are not a same-origin browser fetch, larger than 1 KiB, rate
  * limited, malformed, from a crawler, or with Global Privacy Control / Do Not
  * Track are not counted.
@@ -52,7 +55,12 @@ export async function POST(request: Request) {
     return noContent();
   }
   const parsed = formEventBodySchema.safeParse(body);
-  if (!parsed.success) return noContent();
-  await recordFormEvent(parsed.data, request.headers);
+  if (parsed.success) {
+    await recordFormEvent(parsed.data, request.headers);
+    return noContent();
+  }
+  // Both shapes are strict, so a body with both `e` and `g` matches neither.
+  const group = groupFormEventBodySchema.safeParse(body);
+  if (group.success) await recordGroupFormEvent(group.data, request.headers);
   return noContent();
 }

@@ -38,7 +38,9 @@ Everything on this page is built:
   all**, booking columns and filters), [walk-in entry](#walk-in-entry),
   [fast scan mode](#fast-scan-mode), [removing personal
   details](#removing-personal-details) after a group ends, and [group
-  analytics](#group-analytics) on the group's dashboard page.
+  analytics](#group-analytics), [page visits](#page-visits) and
+  [registration form](#registration-form) counts on the group's dashboard
+  page.
 - Rules that keep a grouped event compatible with the group, and the
   `PASS_REQUIRED` refusal for registrations that bypass the group.
 
@@ -606,6 +608,7 @@ event belongs to. Cloning a grouped event makes an ordinary, ungrouped copy.
 | `EventGroup.allowChildren`, `EventGroup.maxChildrenPerRegistration` | [Registering children](#registering-children); off and 3 by default. |
 | `EventGroup.personalDataRemovedAt`, `PassBooking.dataRemovedAt` | When personal details were [removed](#removing-personal-details); null if never. Migration `20261229000000_privacy_settings`. |
 | `EventGroupPageDailyStat`, `EventGroupTrafficSource` | Daily [page visit](#page-visits) totals for the group page, and entry views and bookings per source. Cascade from the group. Migration `20270111000000_event_group_page_analytics`. |
+| `EventGroupFormDailyStat`, `EventGroupFormFieldDailyStat` | Daily [registration form](#registration-form) counts for the group page, and per question key. Cascade from the group. Migration `20270116000000_group_form_analytics`. |
 | `PassAnswer` | An answer to a group question: booking, field, and `passId` for "each person" questions (null for "once per booking"). Same typed value columns as `RsvpAnswer`. |
 | `RSVP.passId` | The pass a registration belongs to, or null. `ON DELETE NO ACTION`: a pass is removed only after its registrations are cancelled. Unique with `eventId`. |
 | `Event.entryMode` | `REGISTRATION_ONLY` (default), `WALK_IN` or `BOTH`; see [Walk-in entry](#walk-in-entry). Outside a group it applies to individual events through Add walk-in and the door link ([On-the-spot registration](FEATURES.md#on-the-spot-registration)); an event leaving a group goes back to the default. |
@@ -766,6 +769,59 @@ and under the same super-admin switch:
   groups that any event in the chosen period belongs to (a group counts in a
   period when one of its events started in it; its visits are all-time, like
   the events' own).
+
+## Registration form
+
+The events in a group register through the group's form, so their own
+**Registration form** and **Where people stop** cards would stay empty. The
+group page's form is counted instead, the same way as an event's form
+([Features](FEATURES.md), "Registration form"), under the same super-admin
+switch (**Count page visits and registration form use**), into the group's
+own tables rather than any one event's, because one booking can cover several
+events.
+
+- **Steps.** Opened, started, needed a fix (Register was pressed and the
+  form's own checks flagged questions), sent, then **new booking** (and how
+  many of those came from a phone), **already registered**, or refused
+  (registration closed, an answer had a problem, too many attempts, or
+  something else), and left the form without booking, with the last and the
+  furthest question touched. "Already registered" is counted apart from new
+  bookings, so a repeat request never inflates the completion rate. **One
+  booking request counts once**, however many people (a parent and
+  children) or events it holds, as for [page visits](#page-visits). The
+  funnel's first step, page views, comes from the group page's visit
+  counts.
+- **What is sent.** Browser steps go to `POST /api/form-events` with the
+  group id `g` instead of the event id `e`. Only question keys
+  (`EventGroupField.key`, `q:<key>`) and fixed built-in codes are sent and
+  stored, never anything typed. The built-in parts of the group form are
+  name (`b:name`), email (`b:email`), event choice (`b:events`), the minor
+  or adult question (`b:minor`), guardian details (`b:guardian`), the
+  parent's phone (`b:phone`), guardian consent (`b:consent`) and children
+  (`b:children`). **Every child's part of the form shares the one
+  "Children" entry**, never one per child; a group question asked of a
+  child keeps its own question key. No cookie is read or set.
+- **Outcomes** (sent, new booking, already registered, refused) come from
+  the group booking action. The tracking data is taken off before the
+  booking is checked, and counting is best effort, so it can never block or
+  change a registration.
+- **Who is not counted.** The organisation's owners and admins, previews of
+  an unpublished group, crawlers, browsers with Do Not Track or Global
+  Privacy Control, and everyone while the super-admin switch is off.
+- **Storage.** `EventGroupFormDailyStat` (per group and UTC day) and
+  `EventGroupFormFieldDailyStat` (per group, day and question key: left
+  here, furthest reached, needed a fix), cascading on `EventGroup`, with the
+  same CHECKs and 250-keys-a-day cap as the event tables. Counters are
+  batched in Redis under their own keys (`yuyu:fga:`, apart from the event
+  form's `yuyu:fa:`) and added to PostgreSQL by the scheduler once a minute,
+  as for events.
+- **Where it shows.** Two cards, **Registration form** and **Where people
+  stop**, on the group's dashboard page next to the [group
+  analytics](#group-analytics) (owners and admins only, as the page is).
+  Questions where fewer than 3 people stopped or needed a fix are added up
+  under "Other questions", as on the event cards. A grouped event's own
+  Analytics tab shows a short note pointing to the group's page for its
+  registration form numbers.
 
 ## Scanning
 
@@ -1197,6 +1253,12 @@ Nothing else is planned for event groups right now.
   before booking and credited once, only for a created booking),
   `tests/integration/group-page-analytics.db.test.ts` and
   `tests/e2e/group-page-visits.spec.ts`.
+- Registration form: `tests/unit/form-analytics.test.ts` (the group body,
+  the group form's built-in codes, children as one `b:children`, booking
+  outcomes), `tests/unit/form-funnel-tracker.test.ts` (group storage keys,
+  nothing per child stored),
+  `tests/integration/group-form-analytics.db.test.ts` and
+  `tests/e2e/group-form-funnel.spec.ts`.
 - Unit: `tests/unit/offline-booking-check-in.test.ts` (booking key,
   offline companions and queueing). End to end:
   `tests/e2e/station-check-in-all.spec.ts` (one scanned pass, Check in all,

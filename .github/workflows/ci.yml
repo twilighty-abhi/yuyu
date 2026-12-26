@@ -37,6 +37,8 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          # Into another branch, migrations already on main count as released history.
+          if [ "${BASE_REF}" != "main" ]; then git fetch --no-tags --depth=1 origin "+refs/heads/main:refs/remotes/origin/main"; fi
           node scripts/check-migration-order.mjs "origin/${BASE_REF}"
       - run: npx prisma validate
         env:

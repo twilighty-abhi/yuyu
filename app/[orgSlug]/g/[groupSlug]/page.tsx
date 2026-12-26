@@ -159,6 +159,8 @@ export default async function EventGroupPage({ params }: Props) {
           collectMinorDetails={group.collectMinorDetails}
           minorAgeLimit={group.minorAgeLimit}
           activitiesNeedMainEntry={group.activitiesNeedMainEntry}
+          // Registration form counting (docs/EVENT_GROUPS.md): the same visitors as page visits, never owners, admins or previews.
+          funnelGroupId={countVisit ? group.id : null}
         />
       </Card>
 

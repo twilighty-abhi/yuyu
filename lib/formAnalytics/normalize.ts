@@ -34,7 +34,7 @@ export function emptyFormCounts(): FormCounts {
 }
 
 /** Built-in parts of the form that have no question key. Stored as "@" + code. */
-export const FORM_BUILTINS = ["name", "email", "team", "teamName", "seeker", "children", "consent"] as const;
+export const FORM_BUILTINS = ["name", "email", "team", "teamName", "seeker", "children", "consent", "events", "minor", "guardian", "phone"] as const;
 export type FormBuiltin = (typeof FORM_BUILTINS)[number];
 const BUILTIN_SET: ReadonlySet<string> = new Set(FORM_BUILTINS);
 
@@ -51,6 +51,8 @@ export const FORM_EVENT_MAX_BYTES = 1_024;
 export const FIELD_REF = /^(q:[A-Za-z0-9_]{1,64}|b:[A-Za-z]{1,24})$/;
 const ref = z.string().max(70).regex(FIELD_REF);
 const eventId = z.string().regex(/^[a-z0-9]{20,40}$/);
+/** An event group's id: the same cuid shape as an event id. */
+const groupId = eventId;
 const touched = z.object({ l: ref.optional(), x: ref.optional() }).strict();
 export type TouchedRefs = z.infer<typeof touched>;
 
@@ -75,6 +77,28 @@ export const formEventBodySchema = z.discriminatedUnion("k", [
 export type FormEventBody = z.infer<typeof formEventBodySchema>;
 
 /**
+ * The same steps for an event group's registration form (docs/EVENT_GROUPS.md,
+ * "Registration form"): `g` is the group id instead of `e`. Counted in
+ * EventGroupFormDailyStat and EventGroupFormFieldDailyStat.
+ */
+export const groupFormEventBodySchema = z.discriminatedUnion("k", [
+  z.object({ g: groupId, k: z.literal("open") }).strict(),
+  z.object({ g: groupId, k: z.literal("start") }).strict(),
+  z.object({ g: groupId, k: z.literal("blocked"), v: z.array(ref).max(MAX_BLOCKED_REFS), n: z.literal(true).optional() }).strict(),
+  z.object({ g: groupId, k: z.literal("abandon"), l: ref.optional(), x: ref.optional(), p: touched.optional() }).strict(),
+  z.object({ g: groupId, k: z.literal("resume"), p: touched }).strict(),
+]);
+export type GroupFormEventBody = z.infer<typeof groupFormEventBodySchema>;
+
+/** One step without its target (the event or group id): what formEventDelta reads. */
+export type FormStepBody =
+  | { k: "open" }
+  | { k: "start" }
+  | { k: "blocked"; v: string[]; n?: true }
+  | { k: "abandon"; l?: string; x?: string; p?: TouchedRefs }
+  | { k: "resume"; p: TouchedRefs };
+
+/**
  * The stored key of a reference, or null when it is not accepted: a question
  * must be on the event's current form, a built-in must be a known code.
  */
@@ -89,6 +113,18 @@ export function storedFieldKey(value: string | undefined, liveKeys: ReadonlySet<
 export function builtinCode(wrapperKey: string): FormBuiltin | null {
   if (wrapperKey.startsWith("child-")) return "children";
   switch (wrapperKey) {
+    // Event group form (components/group-passes/GroupRegistrationForm.tsx).
+    case "__events":
+      return "events";
+    case "__minor":
+      return "minor";
+    case "__guardianName":
+    case "__guardianPhone":
+      return "guardian";
+    case "__parentPhone":
+      return "phone";
+    case "__age":
+      return "children";
     case "__name":
       return "name";
     case "__email":
@@ -101,6 +137,7 @@ export function builtinCode(wrapperKey: string): FormBuiltin | null {
     case "__seekerSkills":
       return "seeker";
     case "__childConsent":
+    case "__consent":
       return "consent";
     default:
       return null;
@@ -110,11 +147,15 @@ export function builtinCode(wrapperKey: string): FormBuiltin | null {
 /**
  * A `data-question-key` value as a reference. The form's own questions win
  * (an organiser may pick a key such as "__name"); anything else must be a
- * known built-in wrapper.
+ * known built-in wrapper. `child`: the wrapper is inside one child's part of
+ * an event group form, so every built-in there (the child's name, age or
+ * events) is the one shared "b:children", never a per-child reference; a
+ * group question asked of the child keeps its question key.
  */
-export function wrapperKeyToRef(wrapperKey: string | null | undefined, questionKeys: ReadonlySet<string>): string | null {
+export function wrapperKeyToRef(wrapperKey: string | null | undefined, questionKeys: ReadonlySet<string>, options: { child?: boolean } = {}): string | null {
   if (!wrapperKey) return null;
   if (questionKeys.has(wrapperKey)) return FIELD_REF.test(`q:${wrapperKey}`) ? `q:${wrapperKey}` : null;
+  if (options.child) return builtinCode(wrapperKey) || wrapperKey.startsWith("__") ? "b:children" : null;
   const code = builtinCode(wrapperKey);
   return code ? `b:${code}` : null;
 }
@@ -133,7 +174,7 @@ function addField(fields: Map<string, FieldDelta>, key: string | null, part: key
  * What one accepted body adds to (or, for a withdrawn report, takes from) an
  * event-day's counters. References that are not on the live form are dropped.
  */
-export function formEventDelta(body: FormEventBody, liveKeys: ReadonlySet<string>): FormDelta {
+export function formEventDelta(body: FormStepBody, liveKeys: ReadonlySet<string>): FormDelta {
   const fields = new Map<string, FieldDelta>();
   const counts: Partial<FormCounts> = {};
   const stored = (value: string | undefined) => storedFieldKey(value, liveKeys);

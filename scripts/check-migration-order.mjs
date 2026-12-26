@@ -12,6 +12,12 @@
  *
  * Usage: node scripts/check-migration-order.mjs [base-ref]   (default origin/main)
  * Compares prisma/migrations in the working tree with the base ref.
+ *
+ * A pull request into another long-lived branch (for example an integration
+ * branch that takes main in) may bring migrations that are already on main.
+ * Those are released history, never renamed, and main fixes their order, so
+ * they are not new here: with a base other than origin/main, migrations that
+ * also exist at origin/main are exempt from the "sorts after" rule.
  */
 import { execFileSync } from "node:child_process";
 import { readdirSync } from "node:fs";
@@ -23,11 +29,12 @@ export const MIGRATION_NAME = /^\d{14}_[a-z0-9_]+$/;
 /**
  * @param {string[]} baseNames migration directories on the base branch
  * @param {string[]} headNames migration directories on this branch
+ * @param {string[]} [releasedNames] migration directories already on main, never counted as new
  * @returns {string[]} problems, empty when the order is safe
  */
-export function migrationOrderProblems(baseNames, headNames) {
+export function migrationOrderProblems(baseNames, headNames, releasedNames = []) {
   const problems = [];
-  const base = new Set(baseNames);
+  const base = new Set([...baseNames, ...releasedNames]);
   const newest = [...baseNames].sort().at(-1) ?? "";
   for (const name of headNames) {
     if (!MIGRATION_NAME.test(name)) problems.push(`${name}: migration directories are named <14-digit UTC timestamp>_<snake_case_name>.`);
@@ -51,25 +58,32 @@ function migrationDirectories(names) {
   return names.filter((name) => name !== "migration_lock.toml" && !name.startsWith("."));
 }
 
+function migrationsAt(root, ref) {
+  let listing;
+  try {
+    listing = execFileSync("git", ["ls-tree", "--name-only", `${ref}:prisma/migrations`], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  } catch {
+    console.error(`Cannot read prisma/migrations at ${ref}; fetch it first (git fetch origin ${ref.replace(/^origin\//, "")}).`);
+    process.exit(2);
+  }
+  return migrationDirectories(listing.split("\n").map((line) => line.trim()).filter(Boolean));
+}
+
 function main() {
   const baseRef = process.argv[2] ?? "origin/main";
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const directory = path.join(root, "prisma/migrations");
   const head = migrationDirectories(readdirSync(directory, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name));
-  let listing;
-  try {
-    listing = execFileSync("git", ["ls-tree", "--name-only", `${baseRef}:prisma/migrations`], { cwd: root, encoding: "utf8" });
-  } catch {
-    console.error(`Cannot read prisma/migrations at ${baseRef}; fetch it first (git fetch origin main).`);
-    process.exit(2);
-  }
-  const base = migrationDirectories(listing.split("\n").map((line) => line.trim()).filter(Boolean));
-  const problems = migrationOrderProblems(base, head);
+  const base = migrationsAt(root, baseRef);
+  // Into another branch, migrations already on main are released history, not new.
+  const released = baseRef === "origin/main" ? [] : migrationsAt(root, "origin/main");
+  const problems = migrationOrderProblems(base, head, released);
   if (problems.length > 0) {
     for (const problem of problems) console.error(problem);
     process.exit(1);
   }
-  console.log(`Migration order OK: ${head.length - base.length} new after ${[...base].sort().at(-1)}.`);
+  const known = new Set([...base, ...released]);
+  console.log(`Migration order OK: ${head.filter((name) => !known.has(name)).length} new after ${[...base].sort().at(-1)}.`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

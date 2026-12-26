@@ -1047,7 +1047,7 @@ model EventGroup {
   createdAt                  DateTime  @default(now())
   updatedAt                  DateTime  @updatedAt
 
-  organisation   Organisation              @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  organisation   Organisation                   @relation(fields: [organisationId], references: [id], onDelete: Cascade)
   events         Event[]
   fields         EventGroupField[]
   bookings       PassBooking[]
@@ -1055,6 +1055,8 @@ model EventGroup {
   pageStats      EventGroupPageDailyStat[]
   trafficSources EventGroupTrafficSource[]
   retentionState RetentionState?
+  formStats      EventGroupFormDailyStat[]
+  formFieldStats EventGroupFormFieldDailyStat[]
 
   @@unique([organisationId, slug])
   @@index([organisationId, startDateTime])
@@ -3457,6 +3459,56 @@ model EventGroupPageDailyStat {
   group EventGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
   @@id([groupId, day])
+}
+
+/// Registration form use on one event group's public page on one UTC day
+/// (docs/EVENT_GROUPS.md, "Registration form"), with the same columns and
+/// rules as EventFormDailyStat. Opened, started, blocked and abandoned come
+/// from the browser (POST /api/form-events); the rest from the group booking
+/// action, one per booking request however many people or events it holds.
+/// Counts of browser tabs and requests, never people; no answer is stored.
+model EventGroupFormDailyStat {
+  groupId          String
+  day              DateTime @db.Date
+  opened           Int      @default(0)
+  started          Int      @default(0)
+  /// Tabs where Register was pressed and the form's own checks asked for a fix.
+  blocked          Int      @default(0)
+  /// Booking requests sent from a tracked form.
+  submitted        Int      @default(0)
+  /// New bookings from a tracked form.
+  registered       Int      @default(0)
+  /// Of those, sent from a phone (by user agent).
+  mobileRegistered Int      @default(0)
+  /// Sent with an email that already has a booking ("already registered").
+  existing         Int      @default(0)
+  refusedClosed    Int      @default(0)
+  refusedInvalid   Int      @default(0)
+  refusedLimited   Int      @default(0)
+  refusedOther     Int      @default(0)
+  /// Started and left without booking, net of later bookings in the same tab.
+  abandoned        Int      @default(0)
+
+  group EventGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, day])
+}
+
+/// Per question, per UTC day, on an event group's form: the same counts and
+/// 250-keys-a-day cap as EventFormFieldDailyStat. `fieldKey` is the group
+/// question's key (EventGroupField.key) or "@" and a built-in code; every
+/// child's part of the form shares "@children".
+model EventGroupFormFieldDailyStat {
+  groupId     String
+  day         DateTime @db.Date
+  fieldKey    String
+  lastTouched Int      @default(0)
+  furthest    Int      @default(0)
+  blocked     Int      @default(0)
+
+  group EventGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, day, fieldKey])
 }
 
 /// Where an event group page's visits and bookings came from on one UTC day,

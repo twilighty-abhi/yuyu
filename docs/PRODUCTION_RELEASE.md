@@ -297,6 +297,9 @@ Registration form counting adds the tables `EventFormDailyStat` and
 `EventFormFieldDailyStat`, again without enum values. An older image ignores
 both tables and the `funnel` field of a registration request, so an
 image-only rollback past it is safe; form use is not counted while the older image runs.
+Counting event group forms adds `EventGroupFormDailyStat` and
+`EventGroupFormFieldDailyStat` in the same way, and an older image ignores
+them too.
 
 The machine API reads without personal data (`series:read`, `programme:read`,
 `teams:read`, `feedback:read`) add no schema change: scopes are text on
@@ -1057,6 +1060,30 @@ if they really are invalid. A cleared image simply disappears from its page.
   A test send queued just before the rollback fails once on the older
   worker and is requeued by this release.
 
+### `20270116000000_group_form_analytics`
+
+- **What it adds.** Registration form counts for event group forms
+  ([Event groups](EVENT_GROUPS.md#registration-form)): the tables
+  `EventGroupFormDailyStat` (primary key group and day, CHECK
+  `EventGroupFormDailyStat_counts_non_negative`) and
+  `EventGroupFormFieldDailyStat` (primary key group, day and question key,
+  CHECKs `EventGroupFormFieldDailyStat_counts_non_negative` and
+  `EventGroupFormFieldDailyStat_key_shape`), both with `ON DELETE CASCADE`
+  foreign keys to `EventGroup`. No new columns, no enum changes and no
+  existing row changes; the switch is the existing
+  `InstanceSetting.pageAnalyticsEnabled`.
+- **Locks.** The new tables are empty, so their CHECKs and primary keys cost
+  nothing; adding the two foreign keys takes a brief SHARE ROW EXCLUSIVE lock
+  on `EventGroup` (reads go on; group edits and bookings wait for the
+  catalogue change only). No registration or check-in table is touched.
+- **Rollback.** The previous release ignores both tables, so an image-only
+  rollback keeps working: group form use is no longer counted while it runs,
+  and the counts made before stay. Group counters still waiting in Redis
+  (`yuyu:fga:*`, which the previous release never reads) expire after three
+  days. Event form counting is unchanged in both directions. The tables can
+  stay; if they must go,
+  `DROP TABLE "EventGroupFormFieldDailyStat", "EventGroupFormDailyStat";`
+  loses only these counts.
 
 ### `20270201120000_event_badge_designs`
 

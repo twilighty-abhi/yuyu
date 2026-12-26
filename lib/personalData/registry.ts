@@ -770,6 +770,8 @@ export const personalDataRegistry = {
     retention: { action: "keep", reason: "Kept until its owner turns the link off, replaces it or deletes the account." },
   },
   EventGroupTrafficSource: { personal: false, reason: "Daily counts per referring site or campaign." },
+  EventGroupFormDailyStat: { personal: false, reason: "Daily event group registration form counts; never answers or people." },
+  EventGroupFormFieldDailyStat: { personal: false, reason: "Daily per-question counts for an event group form; never answers or people." },
   IntegrationConnection: {
     personal: true,
     about: "An outside account a member connected for the organisation (docs/INTEGRATIONS.md).",

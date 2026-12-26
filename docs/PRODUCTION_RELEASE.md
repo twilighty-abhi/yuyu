@@ -1693,9 +1693,32 @@ if they really are invalid. A cleared image simply disappears from its page.
   -- Only if a row came back, with the agreed slug:
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'sponsor';
   ```
+### `20270208041600_api_idempotency_keys`
+
+- **What it adds.** [Machine API writes](API.md#idempotency): the
+  `ApiIdempotencyKey` table (SHA-256 digests of a client's key and request,
+  the stored response, created and expiry times) with the CHECKs
+  `ApiIdempotencyKey_digest_length`, `ApiIdempotencyKey_response_shape` and
+  `ApiIdempotencyKey_expiry_after_creation`, the unique index
+  `ApiIdempotencyKey_apiClientId_keyHash_key`, the index
+  `ApiIdempotencyKey_expiresAt_idx` and the foreign key
+  `ApiIdempotencyKey_apiClientId_fkey` to `ApiClient` (`ON DELETE CASCADE`).
+  No enum values, no backfill, no new outbox kind, no existing row changes.
+- **Locks.** Only the new, empty table is created and indexed; the foreign
+  key takes a brief SHARE ROW EXCLUSIVE lock on `ApiClient` (client edits
+  wait an instant; API reads only select it). Safe at any time.
+- **Rollback.** The previous release has no write routes and never reads the
+  table, so an image-only rollback keeps working; clients then get `404` or
+  `405` for writes. Rows expire within 24 hours, and the previous release's
+  retention pass does not remove them: drop the table once it is no longer
+  needed (`DROP TABLE "ApiIdempotencyKey";`). API check-ins already in the
+  door log keep source `'api'`, which the previous release reads (it is a
+  CHECK value, not an enum value). Clients that hold the new write scopes
+  keep them as stored strings, which the previous release ignores.
+
 ### `20270208040000_api_client_actor`
 
-- **What it adds.** Groundwork for machine API writes ([API](API.md#writes-the-core-actor-no-routes-yet)):
+- **What it adds.** Groundwork for machine API writes ([API](API.md#writes)):
   nullable `CheckInEvent.actorApiClientId` (no default) with the index
   `CheckInEvent_actorApiClientId_idx` and the foreign key
   `CheckInEvent_actorApiClientId_fkey` to `ApiClient` (`ON DELETE SET

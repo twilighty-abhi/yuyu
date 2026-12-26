@@ -277,7 +277,10 @@ field, constraint, or cascade from a component alone.
   mutations take a `CoreActor` (`lib/core/actor.ts`): keep `...ForUser`
   wrappers unchanged, authorise an API client by its organisation plus one
   write scope (never a membership), audit it as `actorApiClientId`, and never
-  hand it a ticket or pass code.
+  hand it a ticket or pass code. Write routes stay thin over those cores
+  through `handleMachineApiWrite` (`lib/api/v1/writes.ts`): a required
+  `Idempotency-Key` (digests only, 24 hours), strict bodies, and answers with
+  ids and statuses, never names, emails or bearer links.
 - Operational changes must preserve `/api/health` as dependency-free liveness
   and protect `/api/health/db` and `/api/internal/outbox` with their respective
   bearer secrets and generic unauthorized responses.

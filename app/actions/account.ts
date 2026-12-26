@@ -13,6 +13,7 @@ import type { ActionResult } from "./org";
 import { updateAccountProfileForUser } from "@/lib/core/accountProfile";
 import { revokeUserMobileSessions } from "@/lib/mobileAuth";
 import { revokePersonalCalendarFeed } from "@/lib/core/calendarFeeds";
+import { revokeMcpGrantsForUser } from "@/lib/core/mcpConnections";
 
 const updatePasswordSchema = z
   .object({
@@ -87,6 +88,7 @@ export async function updateAccountPassword(
     await tx.session.deleteMany({ where: { userId: session.user.id } });
     await revokeUserMobileSessions(tx, session.user.id);
     await revokePersonalCalendarFeed(tx, session.user.id);
+    await revokeMcpGrantsForUser(tx, session.user.id);
     await tx.auditEvent.create({
       data: {
         action: user.passwordHash

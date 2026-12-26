@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({
   requireAuth: vi.fn(), recent: vi.fn(), createEnrollment: vi.fn(), decrypt: vi.fn(), encrypt: vi.fn(), generateCodes: vi.fn(), hashCode: vi.fn(), verify: vi.fn(),
   rateLimit: vi.fn(), attempt: vi.fn(),
   pending: vi.fn(), userFind: vi.fn(), userUpdate: vi.fn(), sessionDelete: vi.fn(), tokenDelete: vi.fn(), tokenCreate: vi.fn(), auditCreate: vi.fn(), transaction: vi.fn(), mobileRevoke: vi.fn(),
-  feedFind: vi.fn(), feedDelete: vi.fn(),
+  feedFind: vi.fn(), feedDelete: vi.fn(), mcpGrantRevoke: vi.fn(async () => ({ count: 0 })), mcpCodeDelete: vi.fn(async () => ({ count: 0 })),
 }));
 
 vi.mock("@/lib/permissions", () => ({ requireAuth: mocks.requireAuth }));
@@ -21,6 +21,8 @@ const tx = {
   $queryRaw: vi.fn(),
   user: { update: mocks.userUpdate, updateMany: mocks.userUpdate }, session: { deleteMany: mocks.sessionDelete }, mobileSession: { updateMany: mocks.mobileRevoke }, pushSubscription: { deleteMany: vi.fn(async () => ({ count: 0 })) },
   personalCalendarFeed: { findUnique: mocks.feedFind, deleteMany: mocks.feedDelete },
+  mcpOAuthGrant: { updateMany: mocks.mcpGrantRevoke },
+  mcpOAuthAuthorizationCode: { deleteMany: mocks.mcpCodeDelete },
   verificationToken: { deleteMany: mocks.tokenDelete, create: mocks.tokenCreate }, auditEvent: { create: mocks.auditCreate },
 };
 vi.mock("@/lib/db", () => ({ prisma: {
@@ -96,6 +98,9 @@ describe("account security actions", () => {
     expect(mocks.sessionDelete).toHaveBeenCalledWith({ where: { userId: "user_1" } });
     expect(mocks.mobileRevoke).toHaveBeenCalledWith({ where: { userId: "user_1", revokedAt: null }, data: { revokedAt: expect.any(Date) } });
     expect(mocks.feedFind).toHaveBeenCalledWith({ where: { userId: "user_1" }, select: { id: true } });
+    // Connected AI assistants stop too (docs/MCP.md).
+    expect(mocks.mcpGrantRevoke).toHaveBeenCalledWith({ where: { userId: "user_1", revokedAt: null }, data: { revokedAt: expect.any(Date), revokedReason: "signout" } });
+    expect(mocks.mcpCodeDelete).toHaveBeenCalledWith({ where: { userId: "user_1", usedAt: null } });
     expect(mocks.attempt).toHaveBeenCalledWith("user_1", "disable_mfa", expect.any(Function));
   });
 

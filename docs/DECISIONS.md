@@ -4,6 +4,97 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: MCP OAuth (part C): Yuyu is its own authorization server, consent for one organisation, the member's current permissions intersected with granted scopes
+
+Roadmap item 8.2, part C (`feat/mcp-oauth`; [MCP](MCP.md#oauth-for-hosted-assistants-part-c)).
+It relies on the owner decisions already recorded for part A: no bearer links
+from the API or MCP (confirmed by the owner, 2026-12-25), and MCP off by
+default per organisation and owner-controlled (recommended option accepted by
+the owner, 2026-12-25); and on the rule that every roadmap open question takes
+the recommended option. Choices made where the plan left room:
+
+- **Yuyu is both the resource and the authorization server**, at the
+  instance origin from `NEXT_PUBLIC_BASE_URL` (never a request header;
+  production without it answers 503 rather than guess). One origin keeps the
+  issuer, the resource indicator and the redirect back simple and lets the
+  consent screen use the existing session, MFA and permission checks.
+- **Authorization code with PKCE S256 only.** No implicit, password or client
+  credentials grant, and no `plain` challenge. The code is claimed before the
+  verifier is checked, so a wrong verifier burns it; a reused code revokes
+  the grant it produced. Codes live five minutes.
+- **Open dynamic registration with strict redirect URIs.** Registration
+  grants nothing by itself, as the MCP specification expects. Redirect URIs
+  must be https, loopback http, or a private-use app scheme minus a blocklist
+  (`javascript:`, `data:`, `file:` and others); they match exactly except a
+  loopback port (RFC 8252). A non-dotted private scheme such as `cursor://` is
+  accepted although RFC 8252 recommends reverse-domain names, because common
+  MCP clients use them; PKCE protects the code, and the consent screen shows
+  the destination. An unknown client or unregistered redirect URI is shown on
+  Yuyu's page and never redirected to. Other request errors are sent back
+  only to a signed-in member, and automatically only for a client that has
+  completed a consent before; otherwise the page shows the error with a
+  link. Open registration would otherwise make `/oauth/authorize` an open
+  redirector for anyone (RFC 9700 section 4.11.2). Logos, contacts and policy links are
+  ignored so the consent page never loads another site's image; the name is
+  shown as the assistant's own claim.
+- **Confidential clients are supported** (`client_secret_post`,
+  `client_secret_basic`, the RFC default when none is named) next to public
+  ones (`none`), because hosted connectors register either way. Secrets are
+  256-bit and stored as digests.
+- **Consent picks exactly one organisation** where the person is a member and
+  MCP is on, and only scopes the client asked for and the member's role
+  allows now. It needs a fresh second factor when the account has one
+  (counted with the account's other attempts, new surface
+  `connect_assistant`), else a sign-in within 10 minutes, like other
+  sensitive account changes.
+- **The consent action answers with a URL; the browser navigates.** A form
+  redirect to the assistant would be blocked by the page CSP's
+  `form-action 'self'`, which stays as it is, and a native app's scheme is
+  not a page Next can navigate to.
+- **The grant acts as the member, re-checked on every request.** Effective
+  scopes are the granted scopes intersected with what the member's current
+  organisation permissions allow (built-in or custom role), mirroring the
+  dashboard: every member sees events, series and the programme; guest data
+  needs `events.manage` or `guests.manage`; feedback totals `events.manage`.
+  Per-event co-organiser grants do not count, because the tools read the
+  whole organisation. Write scopes and any later scope are never granted
+  through OAuth until the scope table lists them (part B decides that).
+- **Rotating refresh tokens with reuse detection and a 30-second grace**,
+  as the mobile sessions do: a replay of the token the latest rotation
+  replaced, within 30 seconds, is refused without revoking (a lost response,
+  or two processes of one assistant refreshing together); any other replay
+  revokes the grant. Access tokens live one hour, refresh tokens 30 days from
+  last use, and a grant ends 180 days after consent.
+- **Grants end with the access behind them.** Bound to the account's
+  `sessionVersion`, and revoked by sign out everywhere, a password change or
+  reset, turning two-step verification on or off, an email change and
+  account deletion (`revokeMcpGrantsForUser`), so the connection lists never
+  show a grant that can no longer work; removing
+  a member or a member leaving revokes their grants there in the same
+  transaction, so rejoining does not restore them. A new consent for the
+  same assistant, member and organisation replaces the earlier grant.
+- **Owners see and disconnect members' connections** on the AI assistants
+  page (`mcp.manage`). The audit action is `MCP_CONNECTOR_REVOKED_BY_OWNER`,
+  separate from the member's own `MCP_CONNECTOR_REVOKED`, so an owner's Recent
+  security activity does not list other people's assistants.
+- **One rate-limit bucket per member** for OAuth requests (`apiRead`, 600 a
+  minute), so connecting the same assistant twice does not double it;
+  registration (20 an hour) and token requests (60 a minute) are limited per
+  client address.
+- **Unused registrations are deleted**: never used within a day, or unused
+  for 90 days, and holding no grant or code. Ended grants go when they can no
+  longer be refreshed, revoked ones after 30 days.
+- **The reserved migration prefix was not used.** The orchestrator reserved
+  `20270206060000`, but `feat/roadmap-2027` already holds migrations up to
+  `20270209100000`, and `scripts/check-migration-order.mjs` refuses a new
+  migration that sorts before the newest one. The migration is
+  `20270209110000_mcp_oauth` instead.
+
+Revisit if an organisation needs assistants for co-organisers who are not
+members (per-event scopes), if write tools ship (their scopes need rows in the
+scope table and a user actor), or if the instance moves sign-in to an external
+identity provider.
+
 ## 2026-12-25: Check-in lists in the mobile API: check in only, the server picks the room's session, one new error code
 
 Roadmap item 4.2, its last pull request ([Session check-in](SESSION_CHECK_IN.md#mobile-api), [Mobile API](MOBILE_API.md#check-in-lists-and-rooms-contract-190), contract 1.9.0). Decisions this work relies on:

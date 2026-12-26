@@ -166,6 +166,20 @@ export type AccountExportSource = {
     expiresAt: Date | null;
     organisation: { name: string } | null;
   }>;
+  /**
+   * AI assistants the person connected through OAuth (docs/MCP.md), working
+   * or ended. Optional so older callers keep working. Token digests are
+   * never read.
+   */
+  connectedApps?: Array<{
+    scopes: string[];
+    createdAt: Date;
+    lastUsedAt: Date | null;
+    revokedAt: Date | null;
+    endsAt: Date;
+    client: { clientName: string };
+    organisation: { name: string };
+  }>;
 };
 
 /** Whether a booking's contact email is this account's verified email. */
@@ -366,6 +380,16 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
       since: suppression.createdAt.toISOString(),
       until: suppression.expiresAt?.toISOString() ?? null,
     })),
+    // AI assistants connected to an organisation as this person (docs/MCP.md).
+    connectedApps: cap(source.connectedApps ?? []).map((connection) => ({
+      assistant: connection.client.clientName,
+      organisation: connection.organisation.name,
+      scopes: connection.scopes,
+      connectedAt: connection.createdAt.toISOString(),
+      lastUsedAt: iso(connection.lastUsedAt),
+      disconnectedAt: iso(connection.revokedAt),
+      endsAt: connection.endsAt.toISOString(),
+    })),
     truncated: {
       memberships: source.memberships.length > ACCOUNT_EXPORT_LIMIT,
       registrations: source.registrations.length > ACCOUNT_EXPORT_LIMIT,
@@ -376,6 +400,7 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
       speakerProposals: (source.speakerProposals?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
       emailSuppressions: (source.emailSuppressions?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
       organisationFollows: (source.organisationFollows?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
+      connectedApps: (source.connectedApps?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
       pushDevices: (source.pushDevices?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
     },
   };

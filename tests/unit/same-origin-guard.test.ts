@@ -192,7 +192,7 @@ describe("other guarded route handlers", () => {
  * or with the reason it does not need the guard.
  */
 describe("inventory of state-changing route handlers", () => {
-  const DECISIONS: Record<string, "guarded" | "same-origin" | "authjs" | "bearer-secret" | "unsubscribe-token" | "provider-signature" | "wallet-service" | "machine-bearer"> = {
+  const DECISIONS: Record<string, "guarded" | "same-origin" | "authjs" | "bearer-secret" | "unsubscribe-token" | "provider-signature" | "wallet-service" | "machine-bearer" | "oauth-client"> = {
     // Optional Auth.js session cookie; public form, mobile apps use /api/mobile/v1/rsvp.
     "app/api/rsvp/route.ts": "guarded",
     // Door registration (docs/FEATURES.md, "On-the-spot registration"): signed-out, but registrations only from Yuyu's own form.
@@ -234,6 +234,12 @@ describe("inventory of state-changing route handlers", () => {
     // cookie; a browser Origin other than the instance's is refused in
     // lib/mcp/handler.ts (the transport's DNS-rebinding rule).
     "app/api/mcp/route.ts": "machine-bearer",
+    // MCP OAuth (docs/MCP.md): the client authenticates in the request
+    // (client id, secret or nothing for public clients, with PKCE); no
+    // cookie is read, so a cross-site page gains nothing by posting.
+    "app/api/mcp/oauth/register/route.ts": "oauth-client",
+    "app/api/mcp/oauth/token/route.ts": "oauth-client",
+    "app/api/mcp/oauth/revoke/route.ts": "oauth-client",
   };
   const MUTATION_EXPORT = /export\s+(?:const|async\s+function|function)\s+(?:POST|PUT|PATCH|DELETE)\b|export\s+const\s+\{[^}]*\b(?:POST|PUT|PATCH|DELETE)\b[^}]*\}/;
   const root = process.cwd();
@@ -276,9 +282,15 @@ describe("inventory of state-changing route handlers", () => {
         expect(source, file).toContain("handleMcpRequest(request)");
         expect(source, file).not.toMatch(/@\/lib\/auth"|next\/headers/);
         const handler = readFileSync(join(root, "lib/mcp/handler.ts"), "utf8");
-        expect(handler).toContain('authenticateApiCredential(request.headers.get("authorization"))');
+        expect(handler).toContain('const authorization = request.headers.get("authorization");');
+        expect(handler).toContain("authenticateApiCredential(authorization)");
+        expect(handler).toContain("authenticateMcpAccessToken(authorization)");
         expect(handler).toContain('isAllowedMcpOrigin(request.headers.get("origin"), request.url)');
         expect(handler).not.toMatch(/from "@\/lib\/auth"|from "next\/headers"|cookies\(/);
+      }
+      if (decision === "oauth-client") {
+        expect(source, file).toMatch(/readOAuthForm\(request\)|readBoundedJson\(request,/);
+        expect(source, file).not.toMatch(/cookies\(|auth\(\)|@\/lib\/auth"|next\/headers/);
       }
       if (decision === "wallet-service") {
         expect(source, file).toContain('from "@/lib/wallet/webService"');

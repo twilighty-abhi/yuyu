@@ -30,6 +30,8 @@ const tx = {
   mobileSession: { updateMany: mocks.mobileRevoke },
   pushSubscription: { deleteMany: vi.fn(async () => ({ count: 0 })) },
   personalCalendarFeed: { findUnique: mocks.feedFind, deleteMany: mocks.feedDelete },
+  mcpOAuthGrant: { updateMany: vi.fn(async () => ({ count: 0 })) },
+  mcpOAuthAuthorizationCode: { deleteMany: vi.fn(async () => ({ count: 0 })) },
   auditEvent: { create: mocks.auditCreate },
 };
 vi.mock("@/lib/db", () => ({

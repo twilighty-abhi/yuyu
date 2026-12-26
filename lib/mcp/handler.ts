@@ -7,6 +7,9 @@ import { checkRateLimitById } from "@/lib/rateLimit";
 import { authenticateApiCredential, touchApiCredential } from "@/lib/api/v1/credentials";
 import { apiClientRateLimitKey } from "@/lib/api/v1/clientKey";
 import { loadMcpSettings, type McpSettings } from "@/lib/mcp/settings";
+import { authenticateMcpAccessToken, mcpUserRateLimitKey, touchMcpGrant } from "@/lib/mcp/oauth/authenticate";
+import { mcpBearerChallenge, mcpOAuthOrigin } from "@/lib/mcp/oauth/metadata";
+import { parseMcpAccessToken } from "@/lib/mcp/oauth/tokens";
 import { recordMcpUsage } from "@/lib/mcp/usage";
 import { buildMcpServer, describeMcpError } from "@/lib/mcp/server";
 
@@ -17,10 +20,14 @@ import { buildMcpServer, describeMcpError } from "@/lib/mcp/server";
  *
  * 1. a browser `Origin` other than this instance's is refused (the
  *    transport's DNS-rebinding rule);
- * 2. the bearer credential is a machine API credential (lib/api/v1), whose
- *    client holds `mcp:use`; the organisation comes from it alone;
- * 3. the client's per-minute machine API read limit (shared with
- *    /api/v1, fail-closed without Redis in production) counts the request;
+ * 2. the bearer value is a machine API credential (lib/api/v1) whose client
+ *    holds `mcp:use`, or an OAuth access token (lib/mcp/oauth) of a member
+ *    whose current permissions and grant allow `mcp:use`; the organisation
+ *    comes from it alone. A refusal points OAuth clients at the protected
+ *    resource metadata (RFC 9728) in `WWW-Authenticate`;
+ * 3. the per-minute machine API read limit (per API client, shared with
+ *    /api/v1, or per member for OAuth; fail-closed without Redis in
+ *    production) counts the request;
  * 4. the organisation has MCP turned on;
  * 5. the body is one JSON-RPC message of at most MCP_MAX_BODY_BYTES:
  *    batches are refused, so one request is one counted call.
@@ -39,7 +46,7 @@ export type McpErrorCode = "INVALID_REQUEST" | "INVALID_CREDENTIAL" | "INSUFFICI
 
 const MESSAGES: Record<McpErrorCode, string> = {
   INVALID_REQUEST: "The request is invalid.",
-  INVALID_CREDENTIAL: "A valid API credential is required.",
+  INVALID_CREDENTIAL: "A valid API credential or access token is required.",
   INSUFFICIENT_SCOPE: "The API client does not have the required scope.",
   RATE_LIMITED: "Too many requests. Try again later.",
   MCP_DISABLED: "AI assistants (MCP) are turned off for this organisation.",
@@ -59,10 +66,10 @@ const JSON_RPC_CODES: Record<McpErrorCode, number> = {
 };
 
 /** An HTTP-level refusal, in the JSON-RPC error shape with the API's code in `data`. */
-export function mcpHttpError(code: McpErrorCode, status: number, options: { retryAfter?: number; jsonRpcCode?: number } = {}) {
+export function mcpHttpError(code: McpErrorCode, status: number, options: { retryAfter?: number; jsonRpcCode?: number; challenge?: string } = {}) {
   const headers: Record<string, string> = { "Content-Type": "application/json", "Cache-Control": "no-store" };
-  if (status === 401) headers["WWW-Authenticate"] = 'Bearer realm="Yuyu MCP"';
-  if (code === "INSUFFICIENT_SCOPE") headers["WWW-Authenticate"] = 'Bearer realm="Yuyu MCP", error="insufficient_scope", scope="mcp:use"';
+  if (status === 401) headers["WWW-Authenticate"] = options.challenge ?? 'Bearer realm="Yuyu MCP"';
+  if (code === "INSUFFICIENT_SCOPE") headers["WWW-Authenticate"] = options.challenge ?? 'Bearer realm="Yuyu MCP", error="insufficient_scope", scope="mcp:use"';
   if (options.retryAfter) headers["Retry-After"] = String(options.retryAfter);
   const body = { jsonrpc: "2.0", id: null, error: { code: options.jsonRpcCode ?? JSON_RPC_CODES[code], message: MESSAGES[code], data: { code } } };
   return new Response(JSON.stringify(body), { status, headers });
@@ -135,28 +142,66 @@ type PreparedRequest = {
   body: unknown;
 };
 
+/** Who is calling: an API client's credential or a member's OAuth grant, reduced to what the server needs. */
+type McpPrincipal = {
+  organisationId: string;
+  scopes: ReadonlySet<string>;
+  /** The `apiRead` bucket subject: per API client, or per member across their grants. */
+  rateLimitKey: string;
+  /** Records recent use; best effort, after the response. */
+  touch: () => Promise<unknown>;
+};
+
+async function authenticateMcpPrincipal(authorization: string | null): Promise<McpPrincipal | null> {
+  if (parseMcpAccessToken(authorization)) {
+    const grant = await authenticateMcpAccessToken(authorization);
+    if (!grant) return null;
+    return {
+      organisationId: grant.organisationId,
+      scopes: grant.scopes,
+      rateLimitKey: mcpUserRateLimitKey(grant.userId),
+      touch: () => touchMcpGrant(grant.grantId, grant.lastUsedAt),
+    };
+  }
+  const credential = await authenticateApiCredential(authorization);
+  if (!credential) return null;
+  return {
+    organisationId: credential.organisationId,
+    scopes: credential.scopes,
+    rateLimitKey: apiClientRateLimitKey(credential.apiClientId),
+    touch: () => touchApiCredential(credential.credentialId, credential.lastUsedAt),
+  };
+}
+
 /** Steps 1 to 5 above: a refusal, or what the server needs to answer. */
 async function prepareMcpRequest(request: Request): Promise<Response | PreparedRequest> {
   if (!isAllowedMcpOrigin(request.headers.get("origin"), request.url)) return mcpHttpError("FORBIDDEN_ORIGIN", 403);
 
-  const credential = await authenticateApiCredential(request.headers.get("authorization"));
-  if (!credential) return mcpHttpError("INVALID_CREDENTIAL", 401);
-  if (!credential.scopes.has("mcp:use")) return mcpHttpError("INSUFFICIENT_SCOPE", 403);
+  const origin = mcpOAuthOrigin(request.url);
+  const authorization = request.headers.get("authorization");
+  const principal = await authenticateMcpPrincipal(authorization);
+  if (!principal) {
+    // RFC 6750 section 3.1: an error code only when a token was presented.
+    return mcpHttpError("INVALID_CREDENTIAL", 401, { challenge: mcpBearerChallenge(origin, authorization ? { error: "invalid_token" } : {}) });
+  }
+  if (!principal.scopes.has("mcp:use")) {
+    return mcpHttpError("INSUFFICIENT_SCOPE", 403, { challenge: mcpBearerChallenge(origin, { error: "insufficient_scope", scope: "mcp:use" }) });
+  }
 
   // The same per-client bucket as /api/v1 reads, so MCP never adds to a client's budget.
-  if (!(await checkRateLimitById("apiRead", apiClientRateLimitKey(credential.apiClientId)))) {
+  if (!(await checkRateLimitById("apiRead", principal.rateLimitKey))) {
     return mcpHttpError("RATE_LIMITED", 429, { retryAfter: 60 });
   }
 
   after(async () => {
     try {
-      await touchApiCredential(credential.credentialId, credential.lastUsedAt);
+      await principal.touch();
     } catch {
       // Usage tracking is best-effort and must never change authentication.
     }
   });
 
-  const settings = await loadMcpSettings(credential.organisationId);
+  const settings = await loadMcpSettings(principal.organisationId);
   if (!settings.enabled) return mcpHttpError("MCP_DISABLED", 403);
 
   const body = await readMcpBody(request);
@@ -164,7 +209,7 @@ async function prepareMcpRequest(request: Request): Promise<Response | PreparedR
   // JSON-RPC batches left the protocol in 2025-06-18; refusing them keeps one request to one call.
   if (Array.isArray(body.value)) return mcpHttpError("INVALID_REQUEST", 400);
 
-  return { organisationId: credential.organisationId, scopes: credential.scopes, toolGroups: settings.toolGroups, body: body.value };
+  return { organisationId: principal.organisationId, scopes: principal.scopes, toolGroups: settings.toolGroups, body: body.value };
 }
 
 export async function handleMcpRequest(request: Request): Promise<Response> {

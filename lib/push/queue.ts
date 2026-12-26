@@ -1,7 +1,7 @@
 import "server-only";
 
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { isWebPushEnabled } from "@/lib/push/settings";
+import { enabledPushPlatforms, type PushPlatform } from "@/lib/push/appSettings";
 import { clipPushText, isSitePath, PUSH_BODY_MAX, PUSH_KINDS, PUSH_TITLE_MAX, type PushKind } from "@/lib/push/kinds";
 import type { PushCategory } from "@/lib/push/categories";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
@@ -9,14 +9,16 @@ import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 /*
  * Queueing push notifications (docs/PUSH_NOTIFICATIONS.md). One PushMessage
  * row per notification and device, written in the caller's transaction so a
- * notification exists exactly when the change it describes commits. Nothing
- * is queued while web push is off.
+ * notification exists exactly when the change it describes commits. Only
+ * devices of a channel that is on (web push, the Android app through FCM, the
+ * iOS app through APNs) get a row; nothing is queued while every channel is off.
  *
  * Who receives it is an audience of accounts and registrations: every
  * device of those accounts, and the ticket-page devices of those
  * registrations, minus devices that turned the kind's category off and
- * browsers subscribed before the account's last "sign out everywhere". A
- * browser that is both an account's device and a ticket's gets one copy.
+ * browsers subscribed before the account's last "sign out everywhere", and
+ * app devices whose app session was signed out or expired. A browser that is
+ * both an account's device and a ticket's gets one copy.
  */
 
 export type PushClient = Prisma.TransactionClient | PrismaClient;
@@ -46,19 +48,29 @@ function idCondition(column: Prisma.Sql, source: IdSource | undefined): Prisma.S
   return Prisma.sql`${column} IN (${source as Prisma.Sql})`;
 }
 
-/** Devices of the audience that take `category`: not turned off, not signed out everywhere, not being deleted. */
-function audienceWhere(audience: PushAudience, category: string): Prisma.Sql | null {
+/**
+ * Devices of the audience that take `category`: on a channel that is on, not
+ * turned off, not signed out everywhere, not being deleted, and for app
+ * devices, with an app session that is still signed in.
+ */
+function audienceWhere(audience: PushAudience, category: string, platforms: readonly PushPlatform[], now: Date): Prisma.Sql | null {
   const conditions = [idCondition(Prisma.sql`s."userId"`, audience.userIds), idCondition(Prisma.sql`s."rsvpId"`, audience.rsvpIds)].filter((value): value is Prisma.Sql => value !== null);
-  if (conditions.length === 0) return null;
+  if (conditions.length === 0 || platforms.length === 0) return null;
   return Prisma.sql`(${Prisma.join(conditions, " OR ")})
+      AND s."platform" = ANY(${[...platforms]}::text[])
       AND NOT (${category} = ANY(COALESCE(s."mutedCategories", ARRAY[]::text[])))
       AND (s."userId" IS NULL OR s."sessionVersion" IS NULL OR s."sessionVersion" = u."sessionVersion")
-      AND (u."id" IS NULL OR u."deleteScheduledAt" IS NULL)`;
+      AND (u."id" IS NULL OR u."deleteScheduledAt" IS NULL)
+      AND (s."mobileSessionId" IS NULL OR EXISTS (
+        SELECT 1 FROM "MobileSession" AS ms
+        WHERE ms."id" = s."mobileSessionId" AND ms."revokedAt" IS NULL AND ms."refreshExpiresAt" > ${sqlUtcTimestamp(now)}
+      ))`;
 }
 
-/** How many devices (one per browser) a notice of `category` would reach. */
-export async function countPushAudience(client: PushClient, audience: PushAudience, category: PushCategory): Promise<number> {
-  const where = audienceWhere(audience, category);
+/** How many devices (one per browser or phone) a notice of `category` would reach now. */
+export async function countPushAudience(client: PushClient, audience: PushAudience, category: PushCategory, now = new Date()): Promise<number> {
+  const platforms = await enabledPushPlatforms(client);
+  const where = audienceWhere(audience, category, platforms, now);
   if (!where) return 0;
   const [row] = await client.$queryRaw<Array<{ devices: number }>>`
     SELECT COUNT(DISTINCT s."endpointHash")::int AS "devices"
@@ -72,10 +84,10 @@ export async function countPushAudience(client: PushClient, audience: PushAudien
 export async function queuePush(client: PushClient, audience: PushAudience, notice: PushNotice, now = new Date()): Promise<number> {
   if (!isSitePath(notice.url)) throw new Error("Push links must be paths on this site.");
   const { category, ttlMs } = PUSH_KINDS[notice.kind];
-  const where = audienceWhere(audience, category);
-  if (!where) return 0;
+  if (!idCondition(Prisma.sql`s."userId"`, audience.userIds) && !idCondition(Prisma.sql`s."rsvpId"`, audience.rsvpIds)) return 0;
   // Read through the caller's client: inside its transaction, not a second pool connection.
-  if (!(await isWebPushEnabled(client))) return 0;
+  const where = audienceWhere(audience, category, await enabledPushPlatforms(client), now);
+  if (!where) return 0;
 
   const title = clipPushText(notice.title, PUSH_TITLE_MAX);
   const body = clipPushText(notice.body, PUSH_BODY_MAX);

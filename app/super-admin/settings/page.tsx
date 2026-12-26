@@ -8,6 +8,8 @@ import { OpsWebhookSettingsForm } from "@/components/super-admin/OpsWebhookSetti
 import { WalletSettingsForm } from "@/components/super-admin/WalletSettingsForm";
 import { WebPushSettingsForm } from "@/components/super-admin/WebPushSettingsForm";
 import { getWebPushStatus } from "@/lib/push/settings";
+import { AppPushSettingsForm } from "@/components/super-admin/AppPushSettingsForm";
+import { getAppPushStatus } from "@/lib/push/appSettings";
 import { NotionAppSettingsForm } from "@/components/super-admin/NotionAppSettingsForm";
 import { getNotionAppStatus, notionRedirectUri } from "@/lib/integrations/notion/settings";
 import { getWalletSettingsStatus } from "@/lib/wallet/settings";
@@ -44,13 +46,14 @@ function utcInputValue(value: Date | null | undefined) {
 export default async function SuperAdminSettingsPage() {
   // Layout checks don't re-run on client navigation, so every page checks too.
   await requireSuperAdminMfa();
-  const [settings, email, google, wallet, notionApp, webPush] = await Promise.all([
+  const [settings, email, google, wallet, notionApp, webPush, appPush] = await Promise.all([
     prisma.instanceSetting.findUnique({ where: { id: INSTANCE_SETTINGS_ID } }),
     getEmailSettingsStatus(),
     getGoogleSsoStatus(),
     getWalletSettingsStatus(),
     getNotionAppStatus(),
     getWebPushStatus(),
+    getAppPushStatus(),
   ]);
   const backup = resolveBackupPosture(settings);
   const sendRate = resolveEmailSendRate(settings?.emailSendRatePerMinute);
@@ -138,6 +141,8 @@ export default async function SuperAdminSettingsPage() {
       <NotionAppSettingsForm initial={{ ...notionApp, redirectUri: notionRedirectUri() }} />
       {/* The public key only; the private key never leaves the server (lib/push/settings.ts). */}
       <WebPushSettingsForm initial={{ enabled: webPush.enabled, publicKey: webPush.publicKey, keyUnreadable: webPush.keyUnreadable, subject: webPush.subject ?? "", defaultSubject: webPush.defaultSubject }} />
+      {/* Identifiers only; the FCM service account and the APNs key never leave the server (lib/push/appSettings.ts). */}
+      <AppPushSettingsForm initial={appPush} />
       <OpsWebhookSettingsForm initial={{ enabled: settings?.opsWebhookEnabled ?? false, includeWarnings: settings?.opsWebhookIncludeWarnings ?? true, configuredHost: webhookHost(settings?.opsWebhookUrlEncrypted) }} />
       {/* Saved values only; blank fields mean the built-in default (lib/hostingCredit.ts). */}
       <HostingCreditSettingsForm

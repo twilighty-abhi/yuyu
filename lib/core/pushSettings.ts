@@ -5,6 +5,9 @@ import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
 import { encryptInstanceConfigSecret } from "@/lib/instanceConfigSecrets";
 import { isVapidSubject, vapidPrivateKeyPlaintext } from "@/lib/push/settings";
 import { generateVapidKeys } from "@/lib/push/webPushCrypto";
+import { parseFcmServiceAccount } from "@/lib/push/fcm";
+import { parseApnsIdentifiers, parseApnsPrivateKey } from "@/lib/push/apns";
+import { APNS_PRIVATE_KEY_PURPOSE, FCM_SERVICE_ACCOUNT_PURPOSE } from "@/lib/push/appSettings";
 
 /*
  * Super admin → Settings → Push notifications (docs/PUSH_NOTIFICATIONS.md).
@@ -52,4 +55,98 @@ export async function setWebPushSubject(subject: string): Promise<{ ok: true; su
   if (value && !isVapidSubject(value)) return { ok: false, error: "Enter a mailto: address or an https:// link." };
   await prisma.instanceSetting.upsert({ where: { id: INSTANCE_SETTINGS_ID }, create: { id: INSTANCE_SETTINGS_ID, webPushSubject: value || null }, update: { webPushSubject: value || null } });
   return { ok: true, subject: value || null };
+}
+
+/* ---------- App channels (part 2): Android through FCM, iOS through APNs ---------- */
+
+/*
+ * The app channels' credentials are write-only: saved encrypted, never
+ * returned, logged or audited; results carry only what the audit row may
+ * hold (identifiers and counts). A device token belongs to one Firebase
+ * project, or to one bundle id and APNs environment, so saving a different
+ * project, bundle id or environment deletes that platform's devices (the
+ * apps register again the next time they open), and so does removing the
+ * credentials. A new service account or signing key for the same project or
+ * app keeps them.
+ */
+
+type SettingsResult<T> = ({ ok: true } & T) | { ok: false; error: string };
+
+export async function saveFcmSettings(input: { serviceAccountJson: string }): Promise<SettingsResult<{ projectId: string; removedDevices: number }>> {
+  const parsed = parseFcmServiceAccount(input.serviceAccountJson);
+  if (!parsed.ok) return parsed;
+  const { projectId, clientEmail, privateKey } = parsed.value;
+  const data = {
+    fcmProjectId: projectId,
+    fcmServiceAccountEncrypted: encryptInstanceConfigSecret(`${FCM_SERVICE_ACCOUNT_PURPOSE}${JSON.stringify({ clientEmail, privateKey })}`),
+  };
+  const removedDevices = await prisma.$transaction(async (tx) => {
+    const current = await tx.instanceSetting.findUnique({ where: { id: INSTANCE_SETTINGS_ID }, select: { fcmProjectId: true } });
+    await tx.instanceSetting.upsert({ where: { id: INSTANCE_SETTINGS_ID }, create: { id: INSTANCE_SETTINGS_ID, ...data }, update: data });
+    if (!current?.fcmProjectId || current.fcmProjectId === projectId) return 0;
+    return (await tx.pushSubscription.deleteMany({ where: { platform: "android" } })).count;
+  });
+  return { ok: true, projectId, removedDevices };
+}
+
+export async function removeFcmSettings(): Promise<{ removedDevices: number }> {
+  const [, removed] = await prisma.$transaction([
+    prisma.instanceSetting.updateMany({ where: { id: INSTANCE_SETTINGS_ID }, data: { fcmEnabled: false, fcmProjectId: null, fcmServiceAccountEncrypted: null } }),
+    prisma.pushSubscription.deleteMany({ where: { platform: "android" } }),
+  ]);
+  return { removedDevices: removed.count };
+}
+
+/** Turning it on needs a saved service account. Turning it off keeps devices, so turning it on again resumes. */
+export async function setFcmEnabled(enabled: boolean): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (enabled) {
+    const row = await prisma.instanceSetting.findUnique({ where: { id: INSTANCE_SETTINGS_ID }, select: { fcmProjectId: true, fcmServiceAccountEncrypted: true } });
+    if (!row?.fcmProjectId || !row.fcmServiceAccountEncrypted) return { ok: false, error: "Save the Firebase service account first." };
+  }
+  await prisma.instanceSetting.upsert({ where: { id: INSTANCE_SETTINGS_ID }, create: { id: INSTANCE_SETTINGS_ID, fcmEnabled: enabled }, update: { fcmEnabled: enabled } });
+  return { ok: true };
+}
+
+/**
+ * Saves the APNs identifiers and, when given, a new signing key. A blank key
+ * keeps the saved one; the first save needs one.
+ */
+export async function saveApnsSettings(input: { teamId: string; keyId: string; bundleId: string; privateKeyPem?: string; sandbox: boolean }): Promise<SettingsResult<{ bundleId: string; sandbox: boolean; keyReplaced: boolean; removedDevices: number }>> {
+  const identifiers = parseApnsIdentifiers(input);
+  if (!identifiers.ok) return identifiers;
+  const pem = input.privateKeyPem?.trim() ?? "";
+  let encryptedKey: string | null = null;
+  if (pem) {
+    const key = parseApnsPrivateKey(pem);
+    if (!key.ok) return key;
+    encryptedKey = encryptInstanceConfigSecret(`${APNS_PRIVATE_KEY_PURPOSE}${key.value}`);
+  }
+  const { teamId, keyId, bundleId } = identifiers.value;
+  return prisma.$transaction(async (tx) => {
+    const current = await tx.instanceSetting.findUnique({ where: { id: INSTANCE_SETTINGS_ID }, select: { apnsBundleId: true, apnsSandbox: true, apnsPrivateKeyEncrypted: true } });
+    if (!encryptedKey && !current?.apnsPrivateKeyEncrypted) return { ok: false as const, error: "Paste the APNs signing key (the .p8 file's contents)." };
+    const data = { apnsTeamId: teamId, apnsKeyId: keyId, apnsBundleId: bundleId, apnsSandbox: input.sandbox, ...(encryptedKey ? { apnsPrivateKeyEncrypted: encryptedKey } : {}) };
+    await tx.instanceSetting.upsert({ where: { id: INSTANCE_SETTINGS_ID }, create: { id: INSTANCE_SETTINGS_ID, ...data }, update: data });
+    const appChanged = Boolean(current?.apnsBundleId) && (current!.apnsBundleId !== bundleId || current!.apnsSandbox !== input.sandbox);
+    const removedDevices = appChanged ? (await tx.pushSubscription.deleteMany({ where: { platform: "ios" } })).count : 0;
+    return { ok: true as const, bundleId, sandbox: input.sandbox, keyReplaced: Boolean(encryptedKey), removedDevices };
+  });
+}
+
+export async function removeApnsSettings(): Promise<{ removedDevices: number }> {
+  const [, removed] = await prisma.$transaction([
+    prisma.instanceSetting.updateMany({ where: { id: INSTANCE_SETTINGS_ID }, data: { apnsEnabled: false, apnsTeamId: null, apnsKeyId: null, apnsBundleId: null, apnsPrivateKeyEncrypted: null, apnsSandbox: false } }),
+    prisma.pushSubscription.deleteMany({ where: { platform: "ios" } }),
+  ]);
+  return { removedDevices: removed.count };
+}
+
+/** Turning it on needs saved identifiers and a key. Turning it off keeps devices. */
+export async function setApnsEnabled(enabled: boolean): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (enabled) {
+    const row = await prisma.instanceSetting.findUnique({ where: { id: INSTANCE_SETTINGS_ID }, select: { apnsTeamId: true, apnsKeyId: true, apnsBundleId: true, apnsPrivateKeyEncrypted: true } });
+    if (!row?.apnsTeamId || !row.apnsKeyId || !row.apnsBundleId || !row.apnsPrivateKeyEncrypted) return { ok: false, error: "Save the APNs key first." };
+  }
+  await prisma.instanceSetting.upsert({ where: { id: INSTANCE_SETTINGS_ID }, create: { id: INSTANCE_SETTINGS_ID, apnsEnabled: enabled }, update: { apnsEnabled: enabled } });
+  return { ok: true };
 }

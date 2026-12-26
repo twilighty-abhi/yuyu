@@ -67,6 +67,90 @@ owner, 2026-12-25). Choices made where the plan left room:
   the share kit go to one named speaker because an organiser pressed a
   button (roadmap rule 6), like the sponsor portal's. The ticket is an
   `rsvp-confirmation` worded for speakers (template kind `speaker-ticket`).
+## 2026-12-25: Machine API writes: thin routes over the actor core, a required idempotency key, ids-only answers
+
+Roadmap item 7.1, writes ([API](API.md#writes)). The routes the core actor
+step prepared. Choices the plan left open or that the code forced:
+
+- **Ticket links are never returned.** Owner decision (open question 8). No
+  write answers a ticket, check-in, certificate or pass code; the check-in
+  answer is built from four fields of the core's result, never the result
+  itself, and a contract test refuses a token field in any write response.
+- **Write answers carry ids, statuses and times, not names or emails.** The
+  client sent the name and email, and a stored idempotent answer then holds
+  no personal data beyond a registration id and status. Events answer the
+  full `Event` the reads already return.
+- **`notify` is off by default and capped at 200 emails in 24 hours per
+  client.** Owner decision (API-triggered confirmation emails default off
+  and are capped per client); 200 was chosen in the core actor step and is
+  kept: well above a day's front-desk or membership-sync traffic for one
+  event, far below anything that makes Yuyu a bulk mailer. It covers
+  register, approve, decline and promote. Over the cap the change is
+  refused (`429 CONFIRMATION_EMAIL_LIMIT`), never made silently without
+  the email. The **API access** page shows it with the read and write
+  limits (`MACHINE_API_LIMITS` in `lib/rateLimit.ts`).
+- **The idempotency key is required on every write, per client, for 24
+  hours.** Recommended option accepted by the owner (the plan:
+  `ApiIdempotencyKey` for every write). A required key makes retries safe
+  by default, which matters most for registrations and check-ins. The
+  first request claims the key with an `INSERT ... ON CONFLICT DO NOTHING`
+  on a unique `(apiClientId, keyHash)` index, so concurrent retries cannot
+  both run; a retry while it runs gets `409 IDEMPOTENCY_KEY_IN_USE`, the same
+  key for another request `422 IDEMPOTENCY_KEY_REUSED`. The request is
+  fingerprinted by method, path and canonical JSON body. Successes and
+  refusals are stored; `429` and server errors are not, so a client can
+  retry with the same key once allowed. A claim unfinished after five
+  minutes is treated as abandoned. The key and request are stored only as
+  SHA-256 digests, rows expire after 24 hours and the hourly retention pass
+  removes them. The scope and rate limit are checked before a replay, so
+  revoking a scope also stops replays.
+- **Events in an event group refuse every registration write with
+  `PASS_REQUIRED`,** not only new registrations (which the core already
+  refused): approve, decline, promote and cancel too, because a grouped
+  event's registrations are passes, booked and changed through the group
+  (`lib/core/groupPasses.ts`), and the plan says grouped events refuse
+  registration writes. Check-in is allowed: it is not a registration write,
+  and the desk checks pass holders in the same way.
+- **The API edits a draft's fields, not the whole form.** The core edit
+  replaces every field, so `PATCH` fills what it was not sent from the
+  stored event and leaves the settings the API does not offer (cover image,
+  venue coordinates, team and children settings, page logo and tagline)
+  untouched. `description` is plain text, turned into escaped paragraphs and
+  sanitised again by the core. A concurrent dashboard edit of the same
+  draft may be overwritten field by field (last write wins), as two
+  dashboard tabs would.
+- **Core refusals keep their UI-safe message** with a machine code: the
+  core's own codes where they exist (`PASS_REQUIRED`, `DRAFT_ONLY`,
+  `HAS_CHILDREN`, `TEAM_MEMBER`, `CONFIRMATION_EMAIL_LIMIT`), a few the API
+  adds (`ALREADY_REGISTERED`, `NEEDS_FORCE`, `CONFLICT` for any other state
+  refusal), and always the generic `404` for anything not found, so another
+  organisation's id looks missing. The error envelope gains an optional
+  `fieldErrors`; the OpenAPI version moves to 1.3.0.
+- **A race answers `503 BUSY` and does not use up the key.** A refusal
+  that means "nothing was saved, try again" (the capacity lock was busy,
+  the event's check-in settings changed mid-check-in, another change to the
+  registration landed first) is matched on the core's exported messages
+  (`RETRYABLE_REFUSAL_MESSAGES` in `lib/transactionBusy.ts`), never on a
+  word in the text. It answers `503 BUSY` with `Retry-After: 1`, which is
+  not stored, so a client that correctly retries with the same key runs
+  again instead of getting the failure back for 24 hours. Rate-limited
+  write answers carry `Retry-After` too: the seconds until the client's
+  daily email cap or per-minute core limit opens again.
+- **A sponsor staff pass cannot be cancelled through the API.** It is
+  removed from the sponsor's staff list, so the list and the registration
+  stay together; the organiser's cancel refuses it as the guest's own
+  cancel and the registration edit already did.
+- **API check-ins are labelled.** The door-operations card counts source
+  `api` as **Machine API**, and its operator list shows a **Machine API**
+  row instead of folding API check-ins into "Removed account".
+
+Recorded per the shared roadmap context: the other open questions take the
+recommended option accepted by the owner; none of them changes this item.
+New personal data: `ApiIdempotencyKey.responseBody` holds a registration id
+and status for 24 hours (registry entry: not exported, not deleted with an
+account, expires). No email kind, permission or enum value is added. Revisit
+when the MCP server (8.2) wraps these writes, or if an integrator needs ticket
+links (a separate `tickets:issue` scope, which the owner declined).
 
 ## 2026-12-25: MCP server part A: an API client surface, owner-switched, read tools only, one request per call
 

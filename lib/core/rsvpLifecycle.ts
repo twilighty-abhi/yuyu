@@ -6,6 +6,7 @@ import { prisma } from "@/lib/db";
 import { setRsvpChangeReason } from "@/lib/rsvpStatusHistory";
 import { canManageRegistrationsFor } from "@/lib/eventAccess";
 import { confirmRsvpWithinCapacity } from "@/lib/rsvpCapacity";
+import { RSVP_CHANGED_CONCURRENTLY_MESSAGE } from "@/lib/transactionBusy";
 import { rsvpTransitionSchema } from "@/lib/validators";
 import type { ActionResult } from "@/app/actions/org";
 import { flattenZodErrors } from "@/app/actions/utils";
@@ -216,7 +217,7 @@ export async function approveRsvpForActor(actor: CoreActor, input: unknown, opti
           : "Event is at capacity. Free a spot or promote from waitlist first.",
       };
     }
-    if (result !== "confirmed") return { ok: false, error: "This RSVP was changed by another organiser." };
+    if (result !== "confirmed") return { ok: false, error: RSVP_CHANGED_CONCURRENTLY_MESSAGE };
     await recordAuditEvent({ action: "RSVP_APPROVED", ...actorAuditFields(actor), organisationId: org.id, targetType: "RSVP", targetId: rsvp.id });
     revalidateRsvpPaths({
       orgSlug: org.slug,
@@ -251,7 +252,7 @@ export async function approveRsvpForActor(actor: CoreActor, input: unknown, opti
       error: "This occurrence is at capacity.",
     };
   }
-  if (result !== "confirmed") return { ok: false, error: "This RSVP was changed by another organiser." };
+  if (result !== "confirmed") return { ok: false, error: RSVP_CHANGED_CONCURRENTLY_MESSAGE };
   await recordAuditEvent({ action: "RSVP_APPROVED", ...actorAuditFields(actor), organisationId: org.id, targetType: "RSVP", targetId: rsvp.id });
   revalidateRsvpPaths({
     orgSlug: org.slug,
@@ -317,7 +318,7 @@ export async function reacceptRsvpForUser(
     };
   }
   if (result !== "confirmed" && result !== "waitlisted") {
-    return { ok: false, error: "This RSVP was changed by another organiser." };
+    return { ok: false, error: RSVP_CHANGED_CONCURRENTLY_MESSAGE };
   }
 
   const status = result === "confirmed" ? RsvpStatus.CONFIRMED : RsvpStatus.WAITLISTED;
@@ -398,7 +399,7 @@ export async function rejectRsvpForActor(actor: CoreActor, input: unknown, optio
   });
   if (!changed.ok) return changed;
   const rejected = changed.result;
-  if (rejected.count !== ids.length) return { ok: false, error: "This RSVP was changed by another organiser." };
+  if (rejected.count !== ids.length) return { ok: false, error: RSVP_CHANGED_CONCURRENTLY_MESSAGE };
   for (const member of family.members.length > 0 ? family.members : [{ id: rsvp.id, status: rsvp.status }]) {
     emitWebhookEvent({ type: "registration.status_changed", rsvpId: member.id, status: RsvpStatus.REJECTED, previousStatus: member.status });
   }
@@ -482,7 +483,7 @@ export async function promoteFromWaitlistForActor(actor: CoreActor, input: unkno
           : "Event is still at capacity, or only places held for walk-ins are left.",
       };
     }
-    if (result !== "confirmed") return { ok: false, error: "This RSVP was changed by another organiser." };
+    if (result !== "confirmed") return { ok: false, error: RSVP_CHANGED_CONCURRENTLY_MESSAGE };
     await recordAuditEvent({ action: "RSVP_WAITLIST_PROMOTED", ...actorAuditFields(actor), organisationId: org.id, targetType: "RSVP", targetId: rsvp.id });
     revalidateRsvpPaths({
       orgSlug: org.slug,
@@ -510,7 +511,7 @@ export async function promoteFromWaitlistForActor(actor: CoreActor, input: unkno
   if (result === "full") {
     return { ok: false, error: "This occurrence is still at capacity." };
   }
-  if (result !== "confirmed") return { ok: false, error: "This RSVP was changed by another organiser." };
+  if (result !== "confirmed") return { ok: false, error: RSVP_CHANGED_CONCURRENTLY_MESSAGE };
   await recordAuditEvent({ action: "RSVP_WAITLIST_PROMOTED", ...actorAuditFields(actor), organisationId: org.id, targetType: "RSVP", targetId: rsvp.id });
   revalidateRsvpPaths({
     orgSlug: org.slug,

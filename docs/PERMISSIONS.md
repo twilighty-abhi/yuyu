@@ -482,7 +482,7 @@ flag).
 A machine API client is not a member and holds no role or event grant. The
 core mutations (`lib/core/actor.ts`) authorise an API-client actor by its
 credential's organisation plus one explicit scope, never through the
-catalogue above ([API](API.md#writes-the-core-actor-no-routes-yet),
+catalogue above ([API](API.md#writes),
 [Decisions](DECISIONS.md), 2026-12-25):
 
 | Core mutation | User actor (unchanged) | API-client actor |
@@ -494,8 +494,10 @@ catalogue above ([API](API.md#writes-the-core-actor-no-routes-yet),
 | Edit an event | `events.manage` (plus `events.publish` to change its status) | `events:write`, drafts only |
 | Publish an event | `events.publish` | `events:publish` |
 
-The write scopes are not grantable until the write routes ship, so no client
-holds one today.
+Only the organisation owner grants these scopes (`api.manage`, Settings →
+API access), each one separately; the write routes
+([API](API.md#writes)) check the scope before calling the core, which checks
+it again.
 
 ## Help centre
 

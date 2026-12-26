@@ -1,0 +1,8 @@
+{
+  "data": {
+    "registrationId": "example-registration-id",
+    "alreadyCheckedIn": false,
+    "checkedInAt": "2030-03-01T09:12:00.000Z",
+    "day": "2030-03-01"
+  }
+}

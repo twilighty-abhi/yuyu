@@ -167,6 +167,12 @@ export async function cancelRegistrationForActor(actor: CoreActor, input: unknow
   });
   if (!rsvp) return { ok: false, error: "RSVP not found." };
   if (rsvp.isCrew) return { ok: false, error: CREW_REGISTRATION_ERROR };
+  // A sponsor staff pass is removed from the sponsor's staff list, which
+  // keeps the list and the registration together (as the guest's own cancel
+  // and the organiser's registration edit refuse it too).
+  if (rsvp.sponsorId) return { ok: false, error: STAFF_PASS_ERROR };
+  // A speaker ticket is removed in Event page → Speakers (docs/SPEAKER_PORTAL.md).
+  if (rsvp.speakerId) return { ok: false, error: SPEAKER_TICKET_ERROR };
 
   const cancelled = await cancelLoadedRsvp(rsvp, { withChildren, historyReason: "guest-cancel", byOrganiser: true });
   if (!cancelled.ok) return cancelled;

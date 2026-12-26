@@ -303,7 +303,10 @@ field, constraint, or cascade from a component alone.
   mutations take a `CoreActor` (`lib/core/actor.ts`): keep `...ForUser`
   wrappers unchanged, authorise an API client by its organisation plus one
   write scope (never a membership), audit it as `actorApiClientId`, and never
-  hand it a ticket or pass code.
+  hand it a ticket or pass code. Write routes stay thin over those cores
+  through `handleMachineApiWrite` (`lib/api/v1/writes.ts`): a required
+  `Idempotency-Key` (digests only, 24 hours), strict bodies, and answers with
+  ids and statuses, never names, emails or bearer links.
 - The MCP server (`POST /api/mcp`, `lib/mcp/*`, `docs/MCP.md`) is a machine
   API surface: `mcp:use` plus each tool's own API scope, the organisation's
   owner switch (`OrganisationMcpSettings`, off by default, read on every

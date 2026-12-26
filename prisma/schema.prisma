@@ -534,6 +534,7 @@ model ApiClient {
   credentials  ApiCredential[]
   auditEvents  AuditEvent[]     @relation("AuditActorApiClient")
   checkIns     CheckInEvent[]   @relation("CheckInActorApiClient")
+  idempotencyKeys ApiIdempotencyKey[]
 
   @@index([organisationId, status])
 }
@@ -564,6 +565,28 @@ model ApiCredential {
   apiClient ApiClient @relation(fields: [apiClientId], references: [id], onDelete: Cascade)
 
   @@index([apiClientId, revokedAt])
+  @@index([expiresAt])
+}
+
+/// One `Idempotency-Key` a machine API client sent with a write (docs/API.md#idempotency).
+/// The key and the request are stored only as SHA-256 digests; the response is
+/// the strict write DTO (ids, statuses, event fields), never a token or a
+/// person's details. Null response columns mean the first request is still
+/// running. Rows expire 24 hours after the first request (lib/retention.ts).
+model ApiIdempotencyKey {
+  id             String    @id @default(cuid())
+  apiClientId    String
+  keyHash        Bytes
+  requestHash    Bytes
+  responseStatus Int?
+  responseBody   Json?
+  createdAt      DateTime  @default(now())
+  completedAt    DateTime?
+  expiresAt      DateTime
+
+  apiClient ApiClient @relation(fields: [apiClientId], references: [id], onDelete: Cascade)
+
+  @@unique([apiClientId, keyHash])
   @@index([expiresAt])
 }
 

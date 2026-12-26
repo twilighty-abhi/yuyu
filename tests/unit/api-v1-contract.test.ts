@@ -6,7 +6,7 @@ import addFormats from "ajv-formats";
 import { describe, expect, it } from "vitest";
 import type { z } from "@/lib/zod";
 import * as dto from "@/lib/api/v1/schemas";
-import { API_SCOPES } from "@/lib/api/v1/scopes";
+import { API_SCOPES, API_WRITE_SCOPES } from "@/lib/api/v1/scopes";
 
 /*
  * Keeps docs/api-v1.openapi.yaml, docs/api-v1-fixtures/ and the strict
@@ -40,6 +40,15 @@ const fixtures: Array<[file: string, component: string, zod: z.ZodType]> = [
   ["registration-fields.json", "RegistrationFieldListResponse", dto.registrationFieldsResponseSchema],
   ["check-ins.json", "CheckInChangeListResponse", dto.checkInChangesResponseSchema],
   ["error.json", "ErrorEnvelope", dto.errorEnvelopeSchema],
+  // Writes: responses, then example request bodies against the routes' request schemas.
+  ["registration-write.json", "RegistrationWriteResponse", dto.registrationWriteResponseSchema],
+  ["registration-cancel.json", "RegistrationCancelResponse", dto.registrationCancelResponseSchema],
+  ["check-in-write.json", "CheckInWriteResponse", dto.checkInWriteResponseSchema],
+  ["check-in-undo.json", "CheckInUndoResponse", dto.checkInUndoResponseSchema],
+  ["error-write.json", "ErrorEnvelope", dto.errorEnvelopeSchema],
+  ["registration-create-request.json", "RegistrationCreateRequest", dto.registrationCreateRequestSchema],
+  ["event-create-request.json", "EventCreateRequest", dto.eventCreateRequestSchema],
+  ["event-update-request.json", "EventUpdateRequest", dto.eventUpdateRequestSchema],
 ];
 
 const ajv = new Ajv2020({ strict: false, allErrors: true });
@@ -117,6 +126,44 @@ describe("machine API contract", () => {
     delete event.data.eventGroup;
     expect(validates("EventResponse", event)).not.toEqual([]);
     expect(dto.eventResponseSchema.safeParse(event).success).toBe(false);
+
+    // Write responses never carry a ticket link, a name or an email.
+    const written = fixture("registration-write.json") as { data: Record<string, unknown> };
+    written.data.checkInToken = "leak";
+    expect(validates("RegistrationWriteResponse", written)).not.toEqual([]);
+    expect(dto.registrationWriteResponseSchema.safeParse(written).success).toBe(false);
+    const checkedIn = fixture("check-in-write.json") as { data: Record<string, unknown> };
+    checkedIn.data.checkInQrToken = "leak";
+    expect(validates("CheckInWriteResponse", checkedIn)).not.toEqual([]);
+    expect(dto.checkInWriteResponseSchema.safeParse(checkedIn).success).toBe(false);
+    const named = fixture("check-in-write.json") as { data: Record<string, unknown> };
+    named.data.email = "alex@example.test";
+    expect(validates("CheckInWriteResponse", named)).not.toEqual([]);
+    expect(dto.checkInWriteResponseSchema.safeParse(named).success).toBe(false);
+
+    // Request bodies are strict: the organisation and the status are never request fields.
+    const withOrg = fixture("registration-create-request.json");
+    withOrg.organisationSlug = "another-organisation";
+    expect(validates("RegistrationCreateRequest", withOrg)).not.toEqual([]);
+    expect(dto.registrationCreateRequestSchema.safeParse(withOrg).success).toBe(false);
+    const withStatus = fixture("event-create-request.json");
+    withStatus.status = "PUBLISHED";
+    expect(validates("EventCreateRequest", withStatus)).not.toEqual([]);
+    expect(dto.eventCreateRequestSchema.safeParse(withStatus).success).toBe(false);
+    expect(validates("EventUpdateRequest", {})).not.toEqual([]);
+    expect(dto.eventUpdateRequestSchema.safeParse({}).success).toBe(false);
+  });
+
+  it("asks for an Idempotency-Key on every write and on nothing else", () => {
+    const operations = Object.entries(spec.paths).flatMap(([path, item]) =>
+      Object.entries(item).filter(([method]) => METHODS.includes(method)).map(([method, operation]) => ({ id: `${method.toUpperCase()} ${path}`, method, operation: operation as Operation & { parameters?: Array<{ $ref?: string }> } })));
+    const keyed = (operation: { parameters?: Array<{ $ref?: string }> }) => (operation.parameters ?? []).some((parameter) => parameter.$ref === "#/components/parameters/IdempotencyKey");
+    expect(operations.filter(({ method, operation }) => method !== "get" && !keyed(operation)).map(({ id }) => id)).toEqual([]);
+    expect(operations.filter(({ method, operation }) => method === "get" && keyed(operation)).map(({ id }) => id)).toEqual([]);
+    // Every write names one of the write scopes.
+    const writes = operations.filter(({ method }) => method !== "get");
+    expect(writes.length).toBe(10);
+    expect(writes.filter(({ operation }) => !API_WRITE_SCOPES.some((scope) => operation.description?.includes(`\`${scope}\``))).map(({ id }) => id)).toEqual([]);
   });
 
   it("every $ref resolves", () => {
@@ -188,6 +235,17 @@ describe("machine API contract", () => {
     ["RegistrationContact", dto.registrationContactDtoSchema],
     ["RegistrationField", dto.registrationFieldDtoSchema],
     ["CheckInChange", dto.checkInChangeDtoSchema],
+    ["RegistrationWrite", dto.registrationWriteDtoSchema],
+    ["RegistrationCancel", dto.registrationCancelDtoSchema],
+    ["CheckInWrite", dto.checkInWriteDtoSchema],
+    ["CheckInUndo", dto.checkInUndoDtoSchema],
+    ["RegistrationCreateRequest", dto.registrationCreateRequestSchema],
+    ["RegistrationDecisionRequest", dto.registrationDecisionRequestSchema],
+    ["RegistrationCancelRequest", dto.registrationCancelRequestSchema],
+    ["CheckInRequest", dto.checkInRequestSchema],
+    ["CheckInUndoRequest", dto.checkInUndoRequestSchema],
+    ["EventCreateRequest", dto.eventCreateRequestSchema],
+    ["EventUpdateRequest", dto.eventUpdateRequestSchema],
   ];
 
   it.each(parity)("OpenAPI %s has the same fields as the Zod schema", (component, zod) => {

@@ -256,7 +256,7 @@ describe("panel SMTP settings and the test email", () => {
   });
 
   it("sends the test email to the signed-in super-admin with the saved credentials", async () => {
-    expect(await sendInstanceTestEmail()).toEqual({ ok: true });
+    expect(await sendInstanceTestEmail()).toEqual({ ok: true, data: { bounceEnvelope: false } });
     expect(mails).toHaveLength(1);
     expect(mails[0]!.to).toContain(env.superAdmin.email);
     const [audit] = (await audits("INSTANCE_TEST_EMAIL_SENT")).slice(-1);
@@ -277,7 +277,7 @@ describe("panel SMTP settings and the test email", () => {
     const stored = (await settingsRow())?.smtpPasswordEncrypted;
     expect(await saveInstanceServiceSettings({ ...smtpBase, smtpPort: smtpPort, smtpPassword: "" })).toEqual({ ok: true });
     expect((await settingsRow())?.smtpPasswordEncrypted).toBe(stored);
-    expect(await sendInstanceTestEmail()).toEqual({ ok: true });
+    expect(await sendInstanceTestEmail()).toEqual({ ok: true, data: { bounceEnvelope: false } });
 
     // A different host, port, username or service needs the password again, so the saved one never reaches another server.
     for (const change of [{ smtpHost: "localhost" }, { smtpPort: 25 }, { smtpUser: "someone-else@example.test" }, { smtpService: "gmail", smtpHost: "" }]) {

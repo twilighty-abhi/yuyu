@@ -31,6 +31,7 @@ import { getPublicUrl, uploadFile, uploadPrivateFile } from "@/lib/storage";
 import { releaseUploads } from "@/lib/uploadCleanup";
 import { takesOnlineRegistration } from "@/lib/walkInRules";
 import { loadSponsorStaffForPortal, type SponsorStaffPortalView } from "@/lib/sponsorStaffView";
+import { loadSponsorLeadsForPortal, type SponsorLeadsPortalView } from "@/lib/sponsorLeadsView";
 
 /*
  * The sponsor's side of the portal (`/sponsor/{token}`, docs/SPONSOR_PORTAL.md).
@@ -115,6 +116,8 @@ export type SponsorPortalView = {
   shareKit: { link: string; postText: string; imagePath: string } | null;
   /** Staff passes (lib/core/sponsorStaff.ts), or null when the organisers gave none. */
   staff: SponsorStaffPortalView | null;
+  /** Leads (lib/core/sponsorLeads.ts), or null while lead capture is off and nobody shared. */
+  leads: SponsorLeadsPortalView | null;
 };
 
 /**
@@ -130,7 +133,7 @@ export async function loadSponsorPortalView(rawToken: unknown, origin: string, n
   if (!contact.lastOpenedAt || now.getTime() - contact.lastOpenedAt.getTime() > SPONSOR_PORTAL_OPEN_RECORD_MS) {
     await prisma.eventSponsorContact.updateMany({ where: { id: contact.id }, data: { lastOpenedAt: now } });
   }
-  const [pending, lastReviewed, deliverables, submissions, card, eventEntry, staff] = await Promise.all([
+  const [pending, lastReviewed, deliverables, submissions, card, eventEntry, staff, leads] = await Promise.all([
     prisma.eventSponsorRevision.findFirst({ where: { sponsorId: sponsor.id, status: SponsorRevisionStatus.PENDING }, select: { logoUrl: true, description: true, websiteUrl: true, submittedAt: true } }),
     prisma.eventSponsorRevision.findFirst({ where: { sponsorId: sponsor.id, status: { not: SponsorRevisionStatus.PENDING } }, orderBy: { reviewedAt: "desc" }, select: { status: true, reviewNote: true, reviewedAt: true } }),
     prisma.eventSponsorDeliverable.findMany({ where: { eventId: event.id }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], select: { id: true, title: true, description: true, dueOn: true, requiresFile: true, tiers: true } }),
@@ -138,6 +141,7 @@ export async function loadSponsorPortalView(rawToken: unknown, origin: string, n
     loadSponsorShareCard(sponsor.id),
     prisma.event.findUnique({ where: { id: event.id }, select: { eventGroupId: true, entryMode: true } }),
     loadSponsorStaffForPortal(sponsor.id, now),
+    loadSponsorLeadsForPortal(sponsor.id, now),
   ]);
   const byDeliverable = new Map(submissions.map((submission) => [submission.deliverableId, submission]));
   let shareKit: SponsorPortalView["shareKit"] = null;
@@ -184,6 +188,7 @@ export async function loadSponsorPortalView(rawToken: unknown, origin: string, n
       }),
     shareKit,
     staff,
+    leads,
   };
 }
 

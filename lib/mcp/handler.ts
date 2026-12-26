@@ -32,7 +32,7 @@ import { buildMcpServer, describeMcpError } from "@/lib/mcp/server";
 /** The API monitor's name for the endpoint (app/api/mcp/route.ts). */
 export const MCP_ROUTE_ID = "POST /api/mcp";
 
-/** The largest request body accepted. Read tools take a few short arguments. */
+/** The largest request body accepted: a draft email template (at most 200,000 characters of HTML, JSON-escaped) fits. */
 export const MCP_MAX_BODY_BYTES = 1024 * 1024;
 
 export type McpErrorCode = "INVALID_REQUEST" | "INVALID_CREDENTIAL" | "INSUFFICIENT_SCOPE" | "RATE_LIMITED" | "MCP_DISABLED" | "FORBIDDEN_ORIGIN" | "INTERNAL_ERROR";
@@ -130,6 +130,7 @@ export async function readMcpBody(request: Request, limit = MCP_MAX_BODY_BYTES):
 
 type PreparedRequest = {
   organisationId: string;
+  apiClientId: string;
   scopes: ReadonlySet<string>;
   toolGroups: McpSettings["toolGroups"];
   body: unknown;
@@ -164,7 +165,7 @@ async function prepareMcpRequest(request: Request): Promise<Response | PreparedR
   // JSON-RPC batches left the protocol in 2025-06-18; refusing them keeps one request to one call.
   if (Array.isArray(body.value)) return mcpHttpError("INVALID_REQUEST", 400);
 
-  return { organisationId: credential.organisationId, scopes: credential.scopes, toolGroups: settings.toolGroups, body: body.value };
+  return { organisationId: credential.organisationId, apiClientId: credential.apiClientId, scopes: credential.scopes, toolGroups: settings.toolGroups, body: body.value };
 }
 
 export async function handleMcpRequest(request: Request): Promise<Response> {
@@ -182,6 +183,7 @@ export async function handleMcpRequest(request: Request): Promise<Response> {
   let failures = 0;
   const server = buildMcpServer({
     organisationId: prepared.organisationId,
+    apiClientId: prepared.apiClientId,
     scopes: prepared.scopes,
     toolGroups: prepared.toolGroups,
     onUse: (key) => uses.set(key, (uses.get(key) ?? 0) + 1),

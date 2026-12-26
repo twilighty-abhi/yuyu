@@ -20,6 +20,9 @@ const mocks = vi.hoisted(() => ({
   emailFeedbackReceipt: vi.fn(),
   follower: vi.fn(),
   mcpUsageDay: vi.fn(),
+  mcpOAuthCode: vi.fn(),
+  mcpOAuthGrant: vi.fn(),
+  mcpOAuthClient: vi.fn(),
   sweep: vi.fn(),
 }));
 
@@ -44,6 +47,9 @@ vi.mock("@/lib/db", () => ({ prisma: {
   emailFeedbackReceipt: { deleteMany: mocks.emailFeedbackReceipt },
   organisationFollower: { deleteMany: mocks.follower },
   mcpUsageDay: { deleteMany: mocks.mcpUsageDay },
+  mcpOAuthAuthorizationCode: { deleteMany: mocks.mcpOAuthCode },
+  mcpOAuthGrant: { deleteMany: mocks.mcpOAuthGrant },
+  mcpOAuthClient: { deleteMany: mocks.mcpOAuthClient },
 } }));
 
 import { purgeExpiredOperationalData } from "@/lib/retention";
@@ -54,7 +60,7 @@ describe("operational retention", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.OUTBOX_RETENTION_DAYS = "30";
-    for (const mock of [mocks.verification, mocks.session, mocks.orgInvite, mocks.collaboratorInvite, mocks.undo, mocks.outbox, mocks.mobileSession, mocks.mobileRefreshTokenHistory, mocks.webhookDelivery, mocks.walletPass, mocks.emailSoftBounce, mocks.emailSuppression, mocks.emailDeliveryDay, mocks.emailSendRecord, mocks.emailFeedbackReceipt, mocks.follower, mocks.mcpUsageDay]) {
+    for (const mock of [mocks.verification, mocks.session, mocks.orgInvite, mocks.collaboratorInvite, mocks.undo, mocks.outbox, mocks.mobileSession, mocks.mobileRefreshTokenHistory, mocks.webhookDelivery, mocks.walletPass, mocks.emailSoftBounce, mocks.emailSuppression, mocks.emailDeliveryDay, mocks.emailSendRecord, mocks.emailFeedbackReceipt, mocks.follower, mocks.mcpUsageDay, mocks.mcpOAuthCode, mocks.mcpOAuthGrant, mocks.mcpOAuthClient]) {
       mock.mockResolvedValue({ count: 1 });
     }
     mocks.transaction.mockImplementation((operations: Array<Promise<unknown>>) => Promise.all(operations));
@@ -83,6 +89,9 @@ describe("operational retention", () => {
       bounceRecords: 5,
       unconfirmedFollows: 1,
       mcpUsageDays: 1,
+      mcpOAuthCodes: 1,
+      mcpOAuthGrants: 1,
+      mcpOAuthClients: 1,
       orphanUploads: 2,
     });
     // Bounce records (docs/EMAIL_BOUNCES.md): soft bounces after seven days, ended soft-bounce suppressions, daily counts after 90 days, bounce mailbox send records after 30 days.
@@ -110,6 +119,21 @@ describe("operational retention", () => {
     expect(mocks.follower).toHaveBeenCalledWith({ where: { confirmedAt: null, confirmExpiresAt: { lt: now } } });
     // Daily MCP call counts are kept 90 days (docs/MCP.md).
     expect(mocks.mcpUsageDay).toHaveBeenCalledWith({ where: { day: { lt: new Date("2029-12-01T00:00:00.000Z") } } });
+    // MCP OAuth (docs/MCP.md): codes a day after expiry; ended grants, and revoked ones after 30 days; unused registrations without grants or codes.
+    expect(mocks.mcpOAuthCode).toHaveBeenCalledWith({ where: { expiresAt: { lt: new Date("2030-02-28T00:00:00.000Z") } } });
+    expect(mocks.mcpOAuthGrant).toHaveBeenCalledWith({ where: { OR: [
+      { refreshExpiresAt: { lt: now } },
+      { endsAt: { lt: now } },
+      { revokedAt: { lt: new Date("2030-01-30T00:00:00.000Z") } },
+    ] } });
+    expect(mocks.mcpOAuthClient).toHaveBeenCalledWith({ where: {
+      grants: { none: {} },
+      authorizationCodes: { none: {} },
+      OR: [
+        { lastUsedAt: null, createdAt: { lt: new Date("2030-02-28T00:00:00.000Z") } },
+        { lastUsedAt: { lt: new Date("2029-12-01T00:00:00.000Z") } },
+      ],
+    } });
   });
 
   it("never fails the retention pass when the upload sweep fails", async () => {

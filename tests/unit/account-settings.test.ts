@@ -9,7 +9,7 @@ import {
 
 describe("account tabs", () => {
   it("lists the account tabs in order", () => {
-    expect(ACCOUNT_TABS.map((tab) => tab.href)).toEqual(["/account", "/account/registrations", "/account/organisations", "/account/email-preferences", "/account/security"]);
+    expect(ACCOUNT_TABS.map((tab) => tab.href)).toEqual(["/account", "/account/registrations", "/account/organisations", "/account/email-preferences", "/account/connected-apps", "/account/security"]);
   });
 
   it("matches the root tab exactly", () => {

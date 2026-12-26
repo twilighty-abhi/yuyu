@@ -137,7 +137,7 @@ describe("MCP HTTP boundary", () => {
     const unauthorised = mcpHttpError("INVALID_CREDENTIAL", 401);
     expect(unauthorised.headers.get("www-authenticate")).toBe('Bearer realm="Yuyu MCP"');
     expect(unauthorised.headers.get("cache-control")).toBe("no-store");
-    await expect(unauthorised.json()).resolves.toEqual({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "A valid API credential is required.", data: { code: "INVALID_CREDENTIAL" } } });
+    await expect(unauthorised.json()).resolves.toEqual({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "A valid API credential or access token is required.", data: { code: "INVALID_CREDENTIAL" } } });
     const scope = mcpHttpError("INSUFFICIENT_SCOPE", 403);
     expect(scope.headers.get("www-authenticate")).toMatch(/error="insufficient_scope", scope="mcp:use"/);
     const limited = mcpHttpError("RATE_LIMITED", 429, { retryAfter: 60 });
@@ -185,7 +185,9 @@ describe("MCP wiring", () => {
     expect(route).toMatch(/export const POST/);
     expect(route).toMatch(/export function GET/);
     expect(route).toMatch(/export function DELETE/);
-    expect(readdirSync(resolve(root, "app/api/mcp"))).toEqual(["route.ts"]);
+    // Besides the endpoint, only the OAuth authorization server's routes (docs/MCP.md).
+    expect(readdirSync(resolve(root, "app/api/mcp")).sort()).toEqual(["oauth", "route.ts"]);
+    expect(readdirSync(resolve(root, "app/api/mcp/oauth")).sort()).toEqual(["register", "revoke", "token"]);
   });
 
   it("documents every tool in docs/MCP.md and the help article", () => {

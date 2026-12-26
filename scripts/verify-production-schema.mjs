@@ -525,7 +525,7 @@ try {
     ...["SponsorLead_sponsorId_fkey", "SponsorLead_rsvpId_fkey"].filter((name) => !leadConstraints.some((row) => row.conname === name && row.confdeltype === "c")).map((name) => `${name}:ON DELETE CASCADE`),
     ...leadIndexNames.filter((name) => !leadIndexSet.has(name)),
   );
-  // Sponsor report (20270208070000_sponsor_report).
+  // Sponsor report (20270209100000_sponsor_report).
   const [reportTables, reportColumns, reportConstraints] = await Promise.all([
     prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'EventSponsorDailyStat'`,
     prisma.$queryRaw`

@@ -1762,7 +1762,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   COMMIT;
   ```
 
-### `20270208070000_sponsor_report`
+### `20270209100000_sponsor_report`
 
 - **What it adds.** [Sponsor portal](SPONSOR_PORTAL.md#report), part 4:
   `EventSponsor.reportShared` (boolean, default false),

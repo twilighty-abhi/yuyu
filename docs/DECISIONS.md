@@ -58,7 +58,7 @@ attendee-initiated only; recommended option accepted by the owner,
   like anyone else (once per 30 minutes).
 - **Days are UTC days**, as page visits are; the report says so.
 - **The migration name sorts after the latest migration**
-  (`20270208070000_sponsor_report`) rather than the reserved
+  (`20270209100000_sponsor_report`) rather than the reserved
   `20270204080000` prefix, which would sort before migrations already on the
   integration branch (roadmap rule 4).
 

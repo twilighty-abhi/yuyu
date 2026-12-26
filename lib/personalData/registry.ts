@@ -27,6 +27,7 @@ import {
 } from "@/lib/personalData/anonymise";
 import {
   loadCollaborations,
+  loadConnectedApps,
   loadEmailPreferences,
   loadEmailSuppressions,
   loadFeedback,
@@ -170,6 +171,37 @@ export const personalDataRegistry = {
   ApiCredential: { personal: false, reason: "A machine credential digest and its dates." },
   OrganisationMcpSettings: { personal: false, reason: "An organisation's AI assistants (MCP) switch and allowed tool groups; who changed them is in the audit log." },
   McpUsageDay: { personal: false, reason: "Daily counts of MCP calls per organisation and tool; nothing about the assistant, the credential or what was read. Deleted after 90 days." },
+  McpOAuthClient: {
+    personal: false,
+    reason: "An AI assistant's OAuth registration: the name, home page and redirect addresses the assistant declared about itself, and a client secret digest. Not about a person; contacts and logos are never stored. Who connected it is on McpOAuthGrant. Unused registrations are deleted (lib/mcp/oauth/cleanup.ts).",
+  },
+  McpOAuthAuthorizationCode: {
+    personal: true,
+    about: "A single-use, five-minute code issued when a member allows an AI assistant.",
+    fields: ["userId", "organisationId", "scopes", "codeHash"],
+    exportForUser: { excluded: "Short-lived secrets (code digests); the connection itself is in connectedApps." },
+    deleteForUser: { action: "cascade", from: "User", note: "Deleted with the account; a sign out everywhere deletes unexchanged codes." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: { action: "expires", note: "Purged a day after it expires (lib/mcp/oauth/cleanup.ts)." },
+  },
+  McpOAuthGrant: {
+    personal: true,
+    about: "An AI assistant a member connected to one organisation through OAuth, acting as them.",
+    fields: ["userId", "organisationId", "clientId", "scopes", "accessTokenHash", "refreshTokenHash", "previousRefreshTokenHash", "createdAt", "lastUsedAt", "revokedAt"],
+    exportForUser: { section: "connectedApps", load: loadConnectedApps, note: "Assistant name, organisation, scopes and dates. Never a token digest." },
+    deleteForUser: { action: "cascade", from: "User", note: "Deleted with the account; sign out everywhere, a password reset and leaving or being removed from the organisation revoke it first." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: { action: "expires", note: "Purged once it can no longer be refreshed, or 30 days after it is revoked (lib/mcp/oauth/cleanup.ts)." },
+  },
+  McpOAuthRefreshTokenHistory: {
+    personal: true,
+    about: "Rotated AI assistant refresh-token digests, kept to detect reuse.",
+    fields: ["tokenHash"],
+    exportForUser: { excluded: "Token digests." },
+    deleteForUser: { action: "cascade", from: "McpOAuthGrant", note: "Deleted with the grant, which goes with the account." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: { action: "expires", note: "Purged with its grant (lib/mcp/oauth/cleanup.ts)." },
+  },
   OrganisationInvite: {
     personal: true,
     about: "The members who created and used an organisation invite link.",

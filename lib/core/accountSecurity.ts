@@ -4,10 +4,12 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { revokeUserMobileSessions } from "@/lib/mobileAuth";
 import { revokePersonalCalendarFeed } from "@/lib/core/calendarFeeds";
+import { revokeMcpGrantsForUser } from "@/lib/core/mcpConnections";
 
 /**
  * Ends every user-bound credential inside the caller's transaction: adapter
- * sessions, mobile app sessions and the personal calendar feed link. Every
+ * sessions, mobile app sessions, the personal calendar feed link and
+ * connected AI assistants (MCP OAuth grants, docs/MCP.md). Every
  * "sign out everywhere" path (sign out everywhere, account deletion, email
  * change) calls this, so a new kind of user-bound credential is revoked in one
  * place. The caller bumps `sessionVersion` (which invalidates web JWTs) and
@@ -17,6 +19,7 @@ export async function revokeUserBoundCredentials(tx: Prisma.TransactionClient, u
   await tx.session.deleteMany({ where: { userId } });
   await revokeUserMobileSessions(tx, userId);
   await revokePersonalCalendarFeed(tx, userId);
+  await revokeMcpGrantsForUser(tx, userId);
 }
 
 /**

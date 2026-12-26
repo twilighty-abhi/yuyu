@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { sweepOrphanUploads } from "@/lib/uploadCleanup";
 import { REFRESH_TOKEN_TTL_MS } from "@/lib/mobile/tokens";
 import { mcpUsageCutoff } from "@/lib/mcp/usage";
+import { purgeMcpOAuthData } from "@/lib/mcp/oauth/cleanup";
 import { SEND_RECORD_KEEP_DAYS } from "@/lib/core/bounceMailboxReports";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -93,6 +94,11 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     console.error("[retention] expired bounce records could not be removed");
     return 0;
   });
+  // MCP OAuth codes, ended grants and unused client registrations (never fails the pass).
+  const mcpOAuth = await purgeMcpOAuthData(now).catch(() => {
+    console.error("[retention] MCP OAuth clean-up failed");
+    return { mcpOAuthCodes: 0, mcpOAuthGrants: 0, mcpOAuthClients: 0 };
+  });
   // Uploads nothing uses, more than a day old (hourly; never fails the pass).
   const orphanUploads = await sweepOrphanUploads(now).catch(() => {
     console.error("[retention] the unused-upload sweep failed");
@@ -113,6 +119,7 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     bounceRecords,
     unconfirmedFollows: unconfirmedFollows.count,
     mcpUsageDays: mcpUsageDays.count,
+    ...mcpOAuth,
     orphanUploads,
   };
 }

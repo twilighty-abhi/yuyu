@@ -64,9 +64,16 @@ export function McpSetupGuide({ organisationSlug, serverUrl, enabled, connectabl
         <div className="min-w-0">
           <h2 id="mcp-connect-title" className="text-h4 text-ink">Connect an assistant</h2>
           <p className="mt-0.5 text-body-ui text-ink-muted">
-            Any assistant or editor that supports remote MCP servers over Streamable HTTP with a custom header can connect. Assistants that only sign in with OAuth, such as Claude Desktop and web chat connectors, can&apos;t connect yet.
+            Any assistant or editor that supports remote MCP servers over Streamable HTTP can connect, in one of two ways.
           </p>
         </div>
+        <div className="flex flex-col gap-2">
+          <h3 className="text-label text-ink">Sign in (OAuth)</h3>
+          <p className="text-body-ui text-ink-secondary">
+            For hosted assistants such as Claude and ChatGPT connectors, Claude Desktop and editors that sign in by themselves. A member adds the server address below as a custom connector, signs in to Yuyu, picks this organisation and chooses what the assistant may read. The assistant then acts as that member: it reads only what their role allows, and stops if they leave. Members&apos; connections are listed under Connected members.
+          </p>
+        </div>
+        <h3 className="text-label text-ink">API credential</h3>
         <ol className="flex list-decimal flex-col gap-2 pl-5 text-body-ui text-ink-secondary">
           <li>
             On <Link className="font-semibold text-ink underline underline-offset-4" href={`/dashboard/${organisationSlug}/settings/api`}>API access</Link>, create a client for the assistant with the <span className="font-mono text-sm">mcp:use</span> scope and the scopes of the tools it should use, and copy its credential.

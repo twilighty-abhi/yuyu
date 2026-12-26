@@ -226,6 +226,16 @@ export async function loadOrganisationFollows(client: PersonalDataClient, { user
   });
 }
 
+/** AI assistants connected as the person (docs/MCP.md); never a token digest. */
+export async function loadConnectedApps(client: PersonalDataClient, { userId }: ExportContext): Promise<NonNullable<AccountExportSource["connectedApps"]>> {
+  return client.mcpOAuthGrant.findMany({
+    where: { userId },
+    orderBy: { createdAt: "desc" },
+    take,
+    select: { scopes: true, createdAt: true, lastUsedAt: true, revokedAt: true, endsAt: true, client: { select: { clientName: true } }, organisation: { select: { name: true } } },
+  });
+}
+
 /** Every section of the personal export source; `satisfies` keeps it equal to the type's keys. */
 export const ACCOUNT_EXPORT_SECTIONS = {
   user: true,
@@ -239,4 +249,5 @@ export const ACCOUNT_EXPORT_SECTIONS = {
   speakerProposals: true,
   emailSuppressions: true,
   organisationFollows: true,
+  connectedApps: true,
 } as const satisfies Record<keyof AccountExportSource, true>;

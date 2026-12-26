@@ -45,6 +45,8 @@ export type Bucket =
   | "pageVerified"
   | "pagePrefetch"
   | "apiRead"
+  | "mcpOAuthRegister"
+  | "mcpOAuthToken"
   | "apiWrite"
   | "apiMutation"
   | "apiConfirmationEmail"
@@ -203,6 +205,12 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   pageVerified: { max: 1200, windowMs: 60_000 },
   pagePrefetch: { max: 1200, windowMs: 60_000 },
   apiRead: { max: 600, windowMs: 60_000 },
+  // MCP OAuth (docs/MCP.md): dynamic client registration per client address
+  // (an assistant registers once per person, not per request; unused
+  // registrations are deleted after a day), and token and revocation
+  // requests per client address (an assistant refreshes about once an hour).
+  mcpOAuthRegister: { max: 20, windowMs: 60 * 60_000 },
+  mcpOAuthToken: { max: 60, windowMs: 60_000 },
   apiWrite: { max: 60, windowMs: 60_000 },
   // Core mutations made by a machine API client (lib/core/actor.ts), per
   // client: the same size as `apiWrite`, checked again inside lib/core so a

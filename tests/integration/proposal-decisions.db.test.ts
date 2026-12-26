@@ -394,6 +394,9 @@ describe.sequential("proposal decisions", () => {
       expect(row.status).toBe("CONFIRMED");
       expect(row.respondedAt).not.toBeNull();
       expect(row.eventSpeaker).toMatchObject({ eventId: event.id, name: "Sam Example", visibility: "DRAFT" });
+      // The speaker portal (docs/SPEAKER_PORTAL.md) can invite them at the address they used; nothing is sent yet.
+      expect(row.eventSpeaker?.email).toBe(row.submitterEmail.toLowerCase());
+      expect(row.eventSpeaker?.portalTokenHash).toBeNull();
       expect(await prisma.eventSpeaker.count({ where: { eventId: event.id } })).toBe(1);
       expect(await respondToProposal({ kind: "token", token }, { response: "DECLINE" })).toMatchObject({ ok: false, error: "You already answered." });
       const audit = await prisma.auditEvent.findFirstOrThrow({ where: { organisationId: orgAId, action: PROPOSAL_DECISION_AUDIT.confirmed, targetId: id } });

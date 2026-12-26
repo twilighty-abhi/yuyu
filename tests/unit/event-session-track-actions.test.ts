@@ -42,7 +42,7 @@ beforeEach(() => {
   mocks.sessionFindMany.mockResolvedValue([]);
   const tx = {
     eventSession: { create: mocks.sessionCreate },
-    eventSessionSpeaker: { deleteMany: mocks.speakerDeleteMany, createMany: mocks.speakerCreateMany },
+    eventSessionSpeaker: { findMany: async () => [], deleteMany: mocks.speakerDeleteMany, createMany: mocks.speakerCreateMany },
   };
   mocks.sessionCreate.mockResolvedValue({ id: "session_1" });
   mocks.transaction.mockImplementation(async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx));

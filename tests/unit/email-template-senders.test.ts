@@ -49,6 +49,7 @@ import {
 import { sendRegistrationSignInEmail } from "@/lib/email/registrationSignIn";
 import { sendFollowerConfirmEmail, sendFollowerNewEventEmail } from "@/lib/email/followers";
 import { sendSponsorPortalInviteEmail, sendSponsorShareKitEmail } from "@/lib/email/sponsorPortal";
+import { sendSpeakerPortalInviteEmail, sendSpeakerShareKitEmail } from "@/lib/email/speakerPortal";
 import { sendCrewShiftChangeEmail, sendCrewShiftScheduleEmail } from "@/lib/email/crewShifts";
 import { emailTemplateKind, isEmailTemplateKind, variableTypes } from "@/lib/emailTemplates/catalog";
 
@@ -76,6 +77,9 @@ const cases: Array<[string, string, () => Promise<void>]> = [
   ["follower new event", "follower-new-event", () => sendFollowerNewEventEmail({ ...base, organisationName: "Riverside", organisationPath: "/riverside", eventPath: "/riverside/launch", startDateTime: calendarEvent.startDateTime, endDateTime: calendarEvent.endDateTime, timezone: "UTC", location: "Hall A" })],
   ["sponsor portal", "sponsor-portal-invite", () => sendSponsorPortalInviteEmail({ ...base, sponsorName: "Acme <Robotics>", portalPath: `/sponsor/${"A".repeat(43)}`, portalClosesOn: "1 April 2031", recipientName: "Asha" })],
   ["sponsor share kit", "sponsor-share-kit", () => sendSponsorShareKitEmail({ ...base, sponsorName: "Acme", kitLink: "https://events.example.test/riverside/launch?utm_source=sponsor", postText: "We are proud partners", images: { square: "https://events.example.test/a", story: "https://events.example.test/b", landscape: "https://events.example.test/c" } })],
+  ["speaker ticket", "speaker-ticket", () => sendRSVPConfirmation({ ...base, status: RsvpStatus.CONFIRMED, checkInToken: "ticket-token", speakerTicket: true, calendarEvent })],
+  ["speaker portal", "speaker-portal-invite", () => sendSpeakerPortalInviteEmail({ ...base, portalPath: `/speaker/${"A".repeat(43)}`, portalClosesOn: "1 April 2031", recipientName: "Asha" })],
+  ["speaker share kit", "speaker-share-kit", () => sendSpeakerShareKitEmail({ ...base, kitLink: "https://events.example.test/riverside/launch?utm_source=speaker", postText: "I'm speaking", images: { square: "https://events.example.test/a", story: "https://events.example.test/b", landscape: "https://events.example.test/c" } })],
   ["shift schedule", "crew-shift-schedule", () => sendCrewShiftScheduleEmail({ ...base, recipientName: "Asha", ticketPath: "/ticket/ticket-token", shifts: [{ title: "Desk <1>", when: "Sat 9:00 AM – 1:00 PM UTC", role: "Welcome", place: "Hall A" }] })],
   ["shift change", "crew-shift-change", () => sendCrewShiftChangeEmail({ ...base, ticketPath: "/ticket/ticket-token", shift: { title: "Desk", when: "Sat 10:00 AM – 2:00 PM UTC", place: "Hall B" }, changes: ["time", "place"] })],
 ];
@@ -87,7 +91,7 @@ describe("organisation email senders", () => {
   });
 
   it("covers every kind in the catalogue", () => {
-    expect(new Set(cases.map(([, kind]) => kind))).toEqual(new Set(["registration-confirmed", "registration-waitlisted", "registration-pending", "registration-declined", "crew-ticket", "registration-sign-in", "event-invite", "attendance-check", "team-created", "team-member-added", "group-booking", "submission-received", "submission-link", "results-published", "feedback-certificate", "crew-shift-schedule", "crew-shift-change", "sponsor-portal-invite", "sponsor-share-kit", "sponsor-staff-pass", "follower-confirm", "follower-new-event"]));
+    expect(new Set(cases.map(([, kind]) => kind))).toEqual(new Set(["registration-confirmed", "registration-waitlisted", "registration-pending", "registration-declined", "crew-ticket", "registration-sign-in", "event-invite", "attendance-check", "team-created", "team-member-added", "group-booking", "submission-received", "submission-link", "results-published", "feedback-certificate", "crew-shift-schedule", "crew-shift-change", "sponsor-portal-invite", "sponsor-share-kit", "sponsor-staff-pass", "speaker-portal-invite", "speaker-share-kit", "speaker-ticket", "follower-confirm", "follower-new-event"]));
   });
 
   it.each(cases)("%s asks for its kind with every required value and sends the design", async (_label, kind, send) => {

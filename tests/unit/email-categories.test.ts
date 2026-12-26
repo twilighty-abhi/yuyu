@@ -15,6 +15,7 @@ import {
 import { ACCOUNT_OUTBOX_KINDS, BULK_OUTBOX_KINDS, OUTBOX_KINDS_ADDED_AFTER_1_0, OUTBOX_KINDS_ADDED_AFTER_1_1 } from "@/lib/outbox";
 import { FEEDBACK_CERTIFICATE_OUTBOX_KIND } from "@/lib/feedbackCertificateMail";
 import { SPONSOR_PORTAL_INVITE_KIND, SPONSOR_PORTAL_OUTBOX_KINDS, SPONSOR_SHARE_KIT_KIND } from "@/lib/sponsorPortalOutbox";
+import { SPEAKER_PORTAL_INVITE_KIND, SPEAKER_PORTAL_OUTBOX_KINDS, SPEAKER_SHARE_KIT_KIND } from "@/lib/speakerPortalOutbox";
 import { RETENTION_NOTICE_OUTBOX_KIND } from "@/lib/email/retentionNotice";
 import { CREW_SHIFT_CHANGE_KIND, CREW_SHIFT_OUTBOX_KINDS, CREW_SHIFT_SCHEDULE_KIND } from "@/lib/crewShiftEmails";
 import { DECISION_OUTBOX_KIND_LIST } from "@/lib/proposalDecisions";
@@ -35,7 +36,7 @@ function sources(directory: string): Array<{ file: string; text: string }> {
     .map((file) => ({ file: `${directory}/${file}`, text: readFileSync(join(root, directory, file), "utf8") }));
 }
 
-const CONSTANTS: Record<string, string> = { FEEDBACK_CERTIFICATE_OUTBOX_KIND, RETENTION_NOTICE_OUTBOX_KIND, CREW_SHIFT_SCHEDULE_KIND, CREW_SHIFT_CHANGE_KIND, SPONSOR_PORTAL_INVITE_KIND, SPONSOR_SHARE_KIT_KIND };
+const CONSTANTS: Record<string, string> = { FEEDBACK_CERTIFICATE_OUTBOX_KIND, RETENTION_NOTICE_OUTBOX_KIND, CREW_SHIFT_SCHEDULE_KIND, CREW_SHIFT_CHANGE_KIND, SPONSOR_PORTAL_INVITE_KIND, SPONSOR_SHARE_KIT_KIND, SPEAKER_PORTAL_INVITE_KIND, SPEAKER_SHARE_KIT_KIND };
 
 /** Kind values written next to an outbox insert: string literals or a known constant. */
 function queuedKinds(): Set<string> {
@@ -59,6 +60,7 @@ function deliveredKinds(): Set<string> {
   const kinds = new Set([...text.matchAll(/message\.kind === "([a-z][a-z-]*)"/g)].map((match) => match[1]!));
   if (text.includes("message.kind === FEEDBACK_CERTIFICATE_OUTBOX_KIND")) kinds.add(FEEDBACK_CERTIFICATE_OUTBOX_KIND);
   if (text.includes("isSponsorPortalOutboxKind(message.kind)")) for (const kind of SPONSOR_PORTAL_OUTBOX_KINDS) kinds.add(kind);
+  if (text.includes("isSpeakerPortalOutboxKind(message.kind)")) for (const kind of SPEAKER_PORTAL_OUTBOX_KINDS) kinds.add(kind);
   if (text.includes("message.kind === RETENTION_NOTICE_OUTBOX_KIND")) kinds.add(RETENTION_NOTICE_OUTBOX_KIND);
   if (text.includes("CREW_SHIFT_OUTBOX_KINDS.includes(message.kind)")) for (const kind of CREW_SHIFT_OUTBOX_KINDS) kinds.add(kind);
   if (text.includes("isProposalDecisionKind(message.kind)")) for (const kind of DECISION_OUTBOX_KIND_LIST) kinds.add(kind);

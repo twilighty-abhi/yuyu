@@ -80,9 +80,9 @@ the recommended option. Choices made where the plan left room:
   longer be refreshed, revoked ones after 30 days.
 - **The reserved migration prefix was not used.** The orchestrator reserved
   `20270206060000`, but `feat/roadmap-2027` already holds migrations up to
-  `20270208190000`, and `scripts/check-migration-order.mjs` refuses a new
+  `20270209070000`, and `scripts/check-migration-order.mjs` refuses a new
   migration that sorts before the newest one. The migration is
-  `20270209060000_mcp_oauth` instead.
+  `20270209080000_mcp_oauth` instead.
 
 Revisit if an organisation needs assistants for co-organisers who are not
 members (per-event scopes), if write tools ship (their scopes need rows in the

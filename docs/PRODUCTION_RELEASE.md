@@ -2092,7 +2092,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   `DROP TABLE "EmailSendRecord", "EmailBounceMailboxState";` and
   `ALTER TABLE "InstanceSetting" DROP CONSTRAINT "InstanceSetting_bounce_imap_port", DROP CONSTRAINT "InstanceSetting_bounce_mailbox_complete", DROP COLUMN "bounceMailboxEnabled", DROP COLUMN "bounceMailboxAddress", DROP COLUMN "bounceImapHost", DROP COLUMN "bounceImapPort", DROP COLUMN "bounceImapSecure", DROP COLUMN "bounceImapUser", DROP COLUMN "bounceImapPasswordEncrypted", DROP COLUMN "bounceImapFolder", DROP COLUMN "bounceMailboxDeleteReports";`.
 
-### `20270209060000_mcp_oauth`
+### `20270209080000_mcp_oauth`
 
 - **What it adds.** [OAuth for hosted AI assistants](MCP.md#oauth-for-hosted-assistants-part-c)
   (roadmap 8.2, part C): four new tables. `McpOAuthClient` (dynamically
@@ -2118,6 +2118,15 @@ if they really are invalid. A cleared image simply disappears from its page.
   `/.well-known/oauth-protected-resource/api/mcp`,
   `/.well-known/oauth-authorization-server`, `/oauth/authorize` and
   `/api/mcp/oauth/*` through unchanged.
+- **Before deploying: an organisation with the slug `oauth`.** This release
+  adds `oauth` to the reserved slugs and a top-level `/oauth/authorize` page.
+  The reserved list only stops new organisations, and the `/oauth` route
+  takes precedence over organisation pages, so an existing organisation with
+  that slug would lose its public pages. Check first:
+  `SELECT "id", "name" FROM "Organisation" WHERE lower("slug") = 'oauth';`.
+  If a row comes back, agree a new slug with its owner, change it with an
+  `UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "id" = '<id>';`
+  before deploying, and tell the owner that old links change.
 - **Rollback.** No enum values, so an image-only rollback keeps working: the
   previous release has no OAuth routes (they answer 404), ignores the four
   tables and refuses OAuth access tokens at `/api/mcp` with its usual `401`;

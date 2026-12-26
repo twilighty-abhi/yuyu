@@ -77,6 +77,10 @@ export const OUTBOX_KIND_CATEGORIES = {
   // carries the contact's portal link.
   "sponsor-portal-invite": "essential",
   "sponsor-share-kit": "essential",
+  // Speaker portal (docs/SPEAKER_PORTAL.md): business mail an organiser
+  // presses for one programme speaker. The invite carries the portal link.
+  "speaker-portal-invite": "essential",
+  "speaker-share-kit": "essential",
   // Sent by an organiser to an event's audience.
   "event-broadcast": "event_messages",
   "event-invite": "event_messages",

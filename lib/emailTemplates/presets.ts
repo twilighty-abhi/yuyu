@@ -1055,6 +1055,74 @@ export const CONTENT_PRESETS: KindPresets = {
       html: lines(p("{{greeting}} {{sponsor}} named you as their staff for <strong>{{event}}</strong>."), button("ticketUrl", "Staff pass"), linkLine("ticketUrl"), "{{walletButtons}}"),
     },
   ],
+  // Speaker portal (docs/SPEAKER_PORTAL.md). The built-in senders are in
+  // lib/email/speakerPortal.ts; the ticket's in lib/email/index.ts.
+  "speaker-portal-invite": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's wording with the private portal link.",
+      subject: "Your speaker portal for {{event}}",
+      html: lines(
+        h2("Your speaker portal"),
+        p("{{greeting}}<br><br>The organisers of <strong>{{event}}</strong> invited you to the speaker portal. Use it to update your profile, confirm your sessions, upload your slides and answer the organisers' questions."),
+        p("Keep this link to yourself: anyone with it can change your speaker profile. It works until {{portalClosesOn}}, and a new invitation replaces it."),
+        button("portalUrl", "Open the speaker portal"),
+        small("{{portalUrl}}"),
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "The link and a privacy reminder.",
+      subject: "Speaker portal: {{event}}",
+      html: lines(
+        p("{{greeting}} here is your private link to the speaker portal for {{event}}."),
+        button("portalUrl", "Open the portal"),
+        small("Please don't forward it: anyone with the link can change your speaker profile."),
+      ),
+    },
+  ],
+  "speaker-share-kit": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's wording with the images, post and tracked link.",
+      subject: "Your speaker share kit for {{event}}",
+      html: lines(
+        h2("Your share kit"),
+        p("{{greeting}}<br><br>Thank you for speaking at <strong>{{event}}</strong>. Here is a ready-made image and post to tell people about your session."),
+        p("<strong>Suggested post</strong><br>{{postText}}"),
+        button("squareImageUrl", "Download the square image"),
+        p(`Other sizes: <a href="{{storyImageUrl}}" style="color: #18181B;">story</a> · <a href="{{landscapeImageUrl}}" style="color: #18181B;">landscape</a>`),
+        small(`Share this link so the organisers can see the sign-ups you bring: <a href="{{kitLink}}" style="color: #18181B;">{{kitLink}}</a>`),
+      ),
+    },
+  ],
+  "speaker-ticket": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's speaker ticket wording with details and the ticket.",
+      subject: "Your speaker ticket for {{event}}",
+      html: lines(
+        h2("Your speaker ticket"),
+        p(`{{greeting}}<br><br>Thank you for speaking at <strong>{{event}}</strong>. This is your speaker ticket — show it at check-in.`),
+        "{{eventDetails}}",
+        `{{#if calendarUrl}}<div style="text-align: center; margin: 24px 0;">${solid("calendarUrl", "Add to Google Calendar")}</div>{{/if}}`,
+        `<div style="text-align: center; margin: 32px 0 8px;">${solid("ticketUrl", "View Your Ticket &amp; QR Code")}</div>`,
+        `<p style="font-size: 14px; text-align: center; color: #79747e; overflow-wrap: anywhere;">Or copy and paste this link:<br><a href="{{ticketUrl}}" style="color: #18181B;">{{ticketUrl}}</a></p>`,
+        "{{walletButtons}}",
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "The ticket, nothing else.",
+      subject: "Speaker ticket: {{event}}",
+      html: lines(p("{{greeting}} here is your speaker ticket for <strong>{{event}}</strong>."), button("ticketUrl", "Speaker ticket"), linkLine("ticketUrl"), "{{walletButtons}}"),
+    },
+  ],
 };
 
 export function contentPresets(kind: EmailTemplateKindId): EmailTemplatePreset[] {

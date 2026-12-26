@@ -235,7 +235,9 @@ export default async function TicketPage({ params }: Props) {
   // A sponsor staff pass (docs/SPONSOR_PORTAL.md) is issued and removed by its
   // sponsor or the organisers: no self-cancel, team or project either.
   const staffSponsor = rsvp.sponsor?.name ?? null;
-  const issued = isCrew || staffSponsor !== null;
+  // A speaker ticket (docs/SPEAKER_PORTAL.md) is issued and removed by the organisers.
+  const speakerTicket = rsvp.speakerId !== null;
+  const issued = isCrew || staffSponsor !== null || speakerTicket;
   const name = displayName(rsvp);
   const eventPageHref = eventSlug ? `/${orgSlug}/${eventSlug}` : `/${orgSlug}`;
 
@@ -482,6 +484,7 @@ export default async function TicketPage({ params }: Props) {
             {isCheckedIn ? <Chip tone="success" icon={<Check />}>Checked in</Chip> : <LiveCheckedInChip />}
             {isCrew ? <Chip tone="ink" icon={<Users />}>Crew</Chip> : null}
             {staffSponsor ? <Chip tone="ink" icon={<BadgeCheck />}>Staff · {staffSponsor}</Chip> : null}
+            {speakerTicket ? <Chip tone="ink" icon={<BadgeCheck />}>Speaker</Chip> : null}
             <Chip tone={status.tone} icon={confirmed ? <Check /> : undefined}>{status.label}</Chip>
           </div>
         </div>

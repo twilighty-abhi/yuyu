@@ -81,6 +81,9 @@ export type Bucket =
   | "ticketDownload"
   | "walletPass"
   | "walletImage"
+  | "slidesDownload"
+  | "speakerPortalUpload"
+  | "speakerPortalUploadIp"
   | "walletService"
   | "ogImage"
   | "certificateMail"
@@ -297,6 +300,16 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // client address; the PNG renditions Google Wallet fetches miss the cache rarely.
   walletPass: { max: 60, windowMs: 60_000 },
   walletImage: { max: 120, windowMs: 60_000 },
+  // Public session slides downloads (docs/SPEAKER_PORTAL.md), per client
+  // address: each one reads a whole PDF (up to 25 MB) from storage.
+  slidesDownload: { max: 30, windowMs: 60_000 },
+  // Speaker portal link uploads (photo and slides chunks), per portal link.
+  // A 25 MB slides file is 7 chunks, so this leaves room for several
+  // replacements an hour.
+  speakerPortalUpload: { max: 120, windowMs: 60 * 60_000 },
+  // The same uploads per client address: speakers behind one venue or
+  // company network share it, while each link keeps its own budget above.
+  speakerPortalUploadIp: { max: 1200, windowMs: 60 * 60_000 },
   // The PassKit web service Apple devices call for live pass updates
   // (docs/WALLET_PASSES.md, "Live updates"): registrations, update checks and
   // pass downloads, per client address. Phones on one venue network share it.

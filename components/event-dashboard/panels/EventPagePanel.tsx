@@ -20,6 +20,7 @@ import { shareKitBackground } from "@/lib/shareKits";
 import { takesOnlineRegistration, takesStandaloneWalkIns } from "@/lib/walkInRules";
 import type { ShareKitContext } from "../event-page/ShareKits";
 import { SponsorPortalPanel } from "../sponsors/SponsorPortalPanel";
+import { SpeakerPortalPanel } from "../speakers/SpeakerPortalPanel";
 
 export async function EventPagePanel({ ctx }: { ctx: EventDashboardContext }) {
   const { event, permissions, organisation, now } = ctx;
@@ -109,6 +110,12 @@ export async function EventPagePanel({ ctx }: { ctx: EventDashboardContext }) {
               <NoPermission>You do not have permission to edit the event page.</NoPermission>
             </div>
           ),
+        },
+        {
+          // Speaker portal (docs/SPEAKER_PORTAL.md): MANAGE_SPEAKERS.
+          value: "speakers",
+          label: "Speakers",
+          content: <SpeakerPortalPanel ctx={ctx} />,
         },
         {
           // Sponsor portal (docs/SPONSOR_PORTAL.md): MANAGE_SPONSORS.

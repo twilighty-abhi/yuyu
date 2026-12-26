@@ -36,6 +36,9 @@ export const EMAIL_TEMPLATE_KIND_IDS = [
   "sponsor-portal-invite",
   "sponsor-share-kit",
   "sponsor-staff-pass",
+  "speaker-portal-invite",
+  "speaker-share-kit",
+  "speaker-ticket",
   "crew-shift-schedule",
   "crew-shift-change",
 ] as const;
@@ -62,9 +65,9 @@ export type TemplateVariableDef = {
   sample: TemplateValue;
 };
 
-export type EmailTemplateGroup = "Registration" | "Invitations and attendance" | "Teams" | "Event groups" | "Hackathons and certificates" | "Sponsors" | "Crew" | "Call for speakers" | "Followers";
+export type EmailTemplateGroup = "Registration" | "Invitations and attendance" | "Teams" | "Event groups" | "Hackathons and certificates" | "Sponsors" | "Speakers" | "Crew" | "Call for speakers" | "Followers";
 
-export const EMAIL_TEMPLATE_GROUPS: readonly EmailTemplateGroup[] = ["Registration", "Invitations and attendance", "Teams", "Event groups", "Hackathons and certificates", "Sponsors", "Crew", "Call for speakers", "Followers"];
+export const EMAIL_TEMPLATE_GROUPS: readonly EmailTemplateGroup[] = ["Registration", "Invitations and attendance", "Teams", "Event groups", "Hackathons and certificates", "Sponsors", "Speakers", "Crew", "Call for speakers", "Followers"];
 
 export type EmailTemplateKindDef = {
   id: EmailTemplateKindId;
@@ -460,6 +463,47 @@ export const EMAIL_TEMPLATE_KINDS: readonly EmailTemplateKindDef[] = [
     required: ["ticketUrl"],
     defaultSubject: "Your staff pass for {{event}}",
     variables: [event, sponsor, startsAt, endsAt, location, eventDetails, calendarUrl, ticketUrl, walletButtons],
+  },
+  // Speaker portal (docs/SPEAKER_PORTAL.md): the link and the share kit are
+  // sent only when an organiser presses a button; the ticket answers the
+  // speaker confirming a session (or an organiser sending it).
+  {
+    id: "speaker-portal-invite",
+    label: "Speaker portal link",
+    group: "Speakers",
+    description: "Sent to a speaker when an organiser invites them to the speaker portal or sends them a new link.",
+    required: ["portalUrl"],
+    defaultSubject: "Your speaker portal for {{event}}",
+    variables: [
+      event,
+      { name: "portalUrl", label: "Portal link", description: "The speaker's private portal. Anyone with it can change the speaker's profile", type: "secretUrl", sample: `${SAMPLE_BASE}/speaker/sample` },
+      { name: "portalClosesOn", label: "Link works until", description: "The last day the link works (some time after the event ends)", type: "text", sample: "13 April 2026" },
+    ],
+  },
+  {
+    id: "speaker-share-kit",
+    label: "Speaker share kit",
+    group: "Speakers",
+    description: "Sent to a speaker when an organiser emails them their share kit: images, a suggested post and a tracked link.",
+    required: ["kitLink"],
+    defaultSubject: "Your speaker share kit for {{event}}",
+    variables: [
+      event,
+      { name: "kitLink", label: "Tracked event link", description: "The public event page with the speaker's tracking values, so sign-ups they bring are counted", type: "url", sample: `${SAMPLE_BASE}/riverside-makers/community-tech-meetup?utm_source=speaker&utm_medium=social&utm_campaign=sp-sample` },
+      { name: "postText", label: "Suggested post", description: "Ready-to-copy post text with the tracked link", type: "text", sample: "I’m speaking at Community Tech Meetup about “Building with open data” on Saturday, 14 March 2026. Come along, it’s free to register: https://events.example.org/riverside-makers/community-tech-meetup" },
+      { name: "squareImageUrl", label: "Square image link", description: "Downloads the 1080 × 1080 image", type: "url", sample: `${SAMPLE_BASE}/api/share-kit/speaker/sample?format=square&download=1` },
+      { name: "storyImageUrl", label: "Story image link", description: "Downloads the 1080 × 1920 image", type: "url", sample: `${SAMPLE_BASE}/api/share-kit/speaker/sample?format=story&download=1` },
+      { name: "landscapeImageUrl", label: "Landscape image link", description: "Downloads the 1200 × 627 image", type: "url", sample: `${SAMPLE_BASE}/api/share-kit/speaker/sample?format=landscape&download=1` },
+    ],
+  },
+  {
+    id: "speaker-ticket",
+    label: "Speaker ticket",
+    group: "Speakers",
+    description: "Sent to a speaker when they confirm a session in the speaker portal, or when an organiser sends them a ticket. A ticket that does not take a guest place.",
+    required: ["ticketUrl"],
+    defaultSubject: "Your speaker ticket for {{event}}",
+    variables: [event, startsAt, endsAt, location, eventDetails, calendarUrl, ticketUrl, walletButtons],
   },
   {
     id: "follower-confirm",

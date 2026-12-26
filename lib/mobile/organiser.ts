@@ -64,8 +64,8 @@ export async function resolveEventContext(userId: string, orgSlug: string, event
   // MANAGE_SPONSORS-only grant the web sponsor portal): the
   // organiser routes treat it as no access, and the judging routes resolve
   // judges separately (lib/mobile/judging.ts, docs/HACKATHON.md). A grant of
-  // only web-only permissions (MANAGE_VOLUNTEERS, MANAGE_SPONSORS) is no
-  // access here either.
+  // only web-only permissions (MANAGE_VOLUNTEERS, MANAGE_SPONSORS,
+  // MANAGE_SPEAKERS) is no access here either.
   if (!access.membership && !(grant && hasMobileOrganiserPermission(grant.permissions))) return null;
   return {
     organisation: access.organisation,

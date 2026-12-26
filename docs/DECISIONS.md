@@ -4,6 +4,70 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Speaker portal: speakers are not accounts, tickets outside capacity, slides in parts, review by default
+
+Roadmap item 4.5 (`feat/speaker-portal`; [Speaker portal](SPEAKER_PORTAL.md)).
+It relies on one owner decision: **confirmed speakers get a ticket outside
+capacity, like crew** (open question 5, recommended option accepted by the
+owner, 2026-12-25). Choices made where the plan left room:
+
+- **A new `MANAGE_SPEAKERS` grant, not `EDIT_DETAILS`.** The portal adds
+  speakers' private addresses and answers to the organisers' private
+  questions (travel, AV, dietary needs), which `EDIT_DETAILS` holders (page
+  editors) should not see by default, and it issues tickets. It follows
+  `MANAGE_SPONSORS`: one-off events only, web-only, covered by
+  `events.manage`. Page & programme stays with `EDIT_DETAILS`.
+- **The speaker is not an account.** The `/speaker/{token}` link (256 bits,
+  digest only, like the sponsor portal) is the credential. Account →
+  Speaking matches a **verified** address equal to the speaker's private
+  address, and only while that link is on, so turning the link off removes
+  every way in, and an address someone typed at sign-up reaches nothing. For
+  the same reason the personal export and account deletion do not treat
+  speaker rows as the account's (matching is not ownership); the organiser
+  removes a speaker, and the portal shows the speaker their own data.
+- **Links work for 30 days after the event** (sponsors: 90). Speakers often
+  share slides afterwards; nothing else needs longer.
+- **Profile changes wait for approval by default.** "The organiser chooses
+  whether edits go live at once or wait for review": off (wait) is the safer
+  default for public content. A newer change replaces a waiting one under
+  the speaker row lock, as for sponsors. The slug never changes from the
+  portal, so links to the speaker's page keep working.
+- **Confirmation is per session.** `EventSessionSpeaker.confirmedAt`; a
+  schedule save keeps it for speakers who stay on the session. Only a new
+  confirmation sends a ticket, so a ticket an organiser removed is not
+  re-sent by tapping Confirm again.
+- **Tickets are their own registration kind.** `RSVP.speakerId` with the key
+  `speaker:<speakerId>` (at most one per speaker, never colliding with the
+  person's own registration), excluded through `takesCapacity` and
+  `isIssuedTicket` exactly where crew and staff passes are. Reusing crew
+  (`isCrew`) would have put speakers on the crew list and crew emails. The
+  event setting **Give confirmed speakers a ticket** is on by default (the
+  owner's decision); nothing happens until a speaker is invited, so an
+  organisation that never uses the portal sees no change. Organisers can also
+  **Send ticket** by hand and remove it; a speaker's address can't change
+  while they hold one, and a speaker with a ticket can't be deleted in Page &
+  programme.
+- **Slides: 25 MB PDFs in 4 MB parts.** The plan's 25 MB is above the 6 MB
+  Server Action limit and the 7 MB body the proxy buffers, which keep one
+  request from making the server hold more. Raising those limits would apply
+  to every route; skipping the proxy for an upload route would lose its
+  limits and headers. Instead the browser sends parts as ordinary Server
+  Actions; the server stores them privately, joins and re-checks them, and
+  the orphan sweep removes parts of an unfinished upload. Slides are a
+  session resource (`EventResource` with `speakerId`, `eventId` null so the
+  event page's own list never shows them), private until an organiser shows
+  them, and always served as sandboxed attachments.
+- **Private questions reuse the registration question builder** and answer
+  validation (as the call for speakers does), so organisers get the same
+  question types and conditions without a second form engine.
+- **The proposal's address becomes the speaker's private address** when a
+  speaker confirms an accepted talk (`createDraftSpeaker`), so organisers can
+  invite them without typing it. Nothing is sent until they do.
+- **Both emails are organiser-pressed and `essential`.** The invitation and
+  the share kit go to one named speaker because an organiser pressed a
+  button (roadmap rule 6), like the sponsor portal's. The ticket is an
+  `rsvp-confirmation` worded for speakers (template kind `speaker-ticket`).
+
 ## 2026-12-25: MCP server part B: write tools over the API writes, separate "changes data" groups, drafts that a person activates
 
 Roadmap item 8.2, second pull request (`feat/mcp-write-tools`; [MCP](MCP.md#tools-part-b-changes-data)).

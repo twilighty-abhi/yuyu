@@ -12,7 +12,7 @@ export type AccountHeaderData = {
 };
 
 /** Account area frame: a summary header card, the account tabs, then the page. */
-export function AccountSettingsLayout({ account, children }: { account: AccountHeaderData; children: React.ReactNode }) {
+export function AccountSettingsLayout({ account, speaking = false, children }: { account: AccountHeaderData; speaking?: boolean; children: React.ReactNode }) {
   const displayName = account.name?.trim() || account.email || "Your account";
   return (
     <div className="flex w-full min-w-0 flex-col gap-6 wrap-anywhere">
@@ -39,7 +39,7 @@ export function AccountSettingsLayout({ account, children }: { account: AccountH
           </div>
         </div>
       </header>
-      <AccountNavTabs />
+      <AccountNavTabs speaking={speaking} />
       {children}
     </div>
   );

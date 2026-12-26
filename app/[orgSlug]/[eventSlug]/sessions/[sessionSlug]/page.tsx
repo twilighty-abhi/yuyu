@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, ArrowUpRight, FileDown } from "lucide-react";
 import { ContentVisibility } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { effectiveEventProgram } from "@/lib/eventProgram";
@@ -19,6 +19,9 @@ import { eventPageEmitsStructuredData, sessionJsonLd } from "@/lib/structuredDat
 import { richTextSummarySource } from "@/lib/structuredDataPages";
 import { AgendaError, ProgrammeAgendaProvider, SessionStar } from "@/components/agenda/ProgrammeAgenda";
 import { programmeAgendaState } from "@/lib/agendaPage";
+import { sessionResourcePath } from "@/lib/core/speakerSlidesPublic";
+import { safeHttpUrl } from "@/lib/safeHttpUrl";
+import { formatFileSize } from "@/lib/sponsorPortal";
 
 export const metadata: Metadata = { title: "Event session" };
 
@@ -31,7 +34,7 @@ export default async function SessionPage({ params }: { params: Promise<{ orgSlu
   const access = await resolvePublicEventAccess({ organisationId: org.id, eventId: event.id, status: event.status, privacyType: event.privacyType, websiteReleased: event.page?.isPublished ?? false });
   if (!access.allowed) notFound();
   const [session, programme] = await Promise.all([
-    prisma.eventSession.findFirst({ where: { eventId: event.id, slug: sessionSlug, visibility: ContentVisibility.PUBLISHED }, include: { track: true, speakers: { include: { speaker: true }, orderBy: { sortOrder: "asc" } }, resources: { where: { visibility: ContentVisibility.PUBLISHED } } } }),
+    prisma.eventSession.findFirst({ where: { eventId: event.id, slug: sessionSlug, visibility: ContentVisibility.PUBLISHED }, include: { track: true, speakers: { include: { speaker: { select: { id: true, slug: true, name: true, photoUrl: true, headline: true, organisation: true, visibility: true } } }, orderBy: { sortOrder: "asc" } }, resources: { where: { visibility: ContentVisibility.PUBLISHED }, orderBy: [{ sortOrder: "asc" }, { id: "asc" }], select: { id: true, title: true, description: true, externalUrl: true, assetKey: true, speakerId: true, fileName: true, fileSize: true } } } }),
     prisma.eventSession.findMany({ where: { eventId: event.id, visibility: ContentVisibility.PUBLISHED }, select: { id: true, slug: true, title: true, trackId: true, track: { select: { name: true } }, startDateTime: true, endDateTime: true, sortOrder: true, delayMinutes: true, speakers: { where: { speaker: { visibility: ContentVisibility.PUBLISHED } }, select: { speaker: { select: { name: true } } }, orderBy: { sortOrder: "asc" } } } }),
   ]);
   if (!session) notFound();
@@ -40,6 +43,17 @@ export default async function SessionPage({ params }: { params: Promise<{ orgSlu
   if (!effective) notFound();
 
   const speakers = session.speakers.filter((item) => item.speaker.visibility === ContentVisibility.PUBLISHED).map((item) => item.speaker);
+  // Session resources: slides a speaker sent through the speaker portal once an
+  // organiser shows them (downloaded through the slides route, docs/SPEAKER_PORTAL.md),
+  // and any web link. Nothing else is linked.
+  type SessionResourceLink = { id: string; title: string; description: string; href: string; detail: string | null; download: boolean };
+  const resources = session.resources.flatMap((resource): SessionResourceLink[] => {
+    if (resource.speakerId && resource.assetKey && resource.fileName) {
+      return [{ id: resource.id, title: resource.title, description: resource.description, href: sessionResourcePath(resource.id), detail: resource.fileSize ? `PDF · ${formatFileSize(resource.fileSize)}` : "PDF", download: true }];
+    }
+    const href = safeHttpUrl(resource.externalUrl);
+    return href ? [{ id: resource.id, title: resource.title, description: resource.description, href, detail: null, download: false }] : [];
+  });
   // Navigation helpers from the published programme: the next session on this track and others starting at the same time.
   const nextOnTrack = effectiveProgramme.filter((item) => item.trackId === session.trackId && item.effectiveStartDateTime > effective.effectiveStartDateTime)[0];
   const alsoNow = effectiveProgramme.filter((item) => item.id !== session.id && item.trackId !== session.trackId && item.effectiveStartDateTime.getTime() === effective.effectiveStartDateTime.getTime());
@@ -115,6 +129,28 @@ export default async function SessionPage({ params }: { params: Promise<{ orgSlu
                     </span>
                     <ArrowRight aria-hidden className="size-4 text-ink-muted" />
                   </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+        {resources.length > 0 ? (
+          <section aria-labelledby="session-resources" className="mt-3">
+            <h2 id="session-resources" className="mb-3 text-h3 text-ink">Resources</h2>
+            <ul className="grid max-w-[560px] gap-2.5">
+              {resources.map((resource) => (
+                <li key={resource.id}>
+                  <a
+                    href={resource.href}
+                    {...(resource.download ? { download: true } : { target: "_blank", rel: "noopener noreferrer" })}
+                    className="flex items-center gap-3.5 rounded-lg border border-line bg-canvas p-4 transition-colors hover:bg-subtle"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block wrap-anywhere text-[16px] font-bold text-ink">{resource.title}</span>
+                      {resource.detail || resource.description ? <span className="block text-sm text-ink-muted">{[resource.detail, resource.description].filter(Boolean).join(" · ")}</span> : null}
+                    </span>
+                    {resource.download ? <FileDown aria-hidden className="size-4 text-ink-muted" /> : <ArrowUpRight aria-hidden className="size-4 text-ink-muted" />}
+                  </a>
                 </li>
               ))}
             </ul>

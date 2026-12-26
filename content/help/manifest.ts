@@ -130,6 +130,7 @@ export const helpSections = [
       { slug: "event-page/proposal-decisions", title: "Decisions and confirmations", summary: "Accept, waitlist or decline call-for-speakers proposals, email everyone at once, and put confirmed talks in your schedule." },
       { slug: "event-page/share-kits", title: "Share kits for speakers and sponsors", summary: "Ready-made images, posts and tracked links your speakers, sponsors and guests can share." },
       { slug: "event-page/sponsor-portal", title: "The sponsor portal", summary: "Give sponsors a private page to update their profile, send what you need from them, name their booth staff, collect leads and see their report." },
+      { slug: "event-page/speaker-portal", title: "The speaker portal", summary: "Give speakers a private page to update their profile, confirm sessions, upload slides and answer your questions, and give them tickets." },
     ],
   },
   {

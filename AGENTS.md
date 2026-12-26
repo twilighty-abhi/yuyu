@@ -239,6 +239,21 @@ field, constraint, or cascade from a component alone.
   (one plain 404 otherwise), clicks and booth scans follow the page visit
   rules through `lib/sponsorStats.ts`, and the sponsor sees the report only
   once an organiser sets `EventSponsor.reportShared`.
+- The speaker portal (`lib/core/speakerPortal.ts`, `lib/core/speakerPortalPublic.ts`,
+  `lib/core/speakerTickets.ts`, `docs/SPEAKER_PORTAL.md`) needs `MANAGE_SPEAKERS`
+  on the organiser side. On the speaker side the `/speaker/:token` link
+  (stored only as a SHA-256 digest, open until 30 days after the event) or,
+  for a verified address equal to `EventSpeaker.email` while that link is on,
+  Account → Speaking is the credential, re-checked on every action and
+  reaching only that speaker's own row. Never select `EventSpeaker.email` or
+  `portalTokenHash` into a public page, webhook, machine API or MCP DTO.
+  Slides are private PDFs served only as sandboxed attachments; never route
+  them through `/api/uploads`. Speaker tickets (`RSVP.speakerId`, key
+  `speaker:<speakerId>`) are left out of capacity and the guest flows by
+  `takesCapacity`/`isIssuedTicket`, like crew and staff passes, and are issued
+  only through `issueSpeakerTicket` under the `EventSpeaker` row lock. A
+  path that rewrites `EventSessionSpeaker` rows keeps `confirmedAt` for
+  speakers who stay on the session.
 - Raw SQL that writes or compares timestamps uses `lib/sqlTimestamp.ts` so
   the database TimeZone cannot shift it. Build `Intl.DateTimeFormat`/number
   formatters through `lib/format/intlCache.ts`, never per row: large-event

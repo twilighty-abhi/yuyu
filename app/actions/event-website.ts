@@ -744,12 +744,29 @@ export async function saveSession(
     return sessionFail("Session not found.");
   // Starred sessions that move notify their guests' push devices (docs/PUSH_NOTIFICATIONS.md).
   const startsBefore = parsed.data.id ? effectiveStarts(await loadProgrammeSessions(prisma, c.event.id)) : null;
-  const savedSession = await prisma.$transaction(async (tx) => {
+  const { session: savedSession, releasedSlides } = await prisma.$transaction(async (tx) => {
+    const before = parsed.data.id
+      ? await tx.eventSession.findUnique({ where: { id: parsed.data.id }, select: { startDateTime: true, endDateTime: true, trackId: true } })
+      : null;
     const session = parsed.data.id
       ? await tx.eventSession.update({ where: { id: parsed.data.id }, data })
       : await tx.eventSession.create({
           data: { eventId: c.event.id, ...data },
         });
+    // Speaker portal (docs/SPEAKER_PORTAL.md): a speaker who stays on the
+    // session keeps their confirmation while its room (track) and time stay
+    // the same; a moved session asks them to confirm again. One taken off it
+    // loses their slides for it. Live delays (delayMinutes) are not a move.
+    const sameSlot =
+      before !== null &&
+      before.startDateTime.getTime() === session.startDateTime.getTime() &&
+      before.endDateTime.getTime() === session.endDateTime.getTime() &&
+      before.trackId === session.trackId;
+    const previous = await tx.eventSessionSpeaker.findMany({
+      where: { eventSessionId: session.id },
+      select: { speakerId: true, confirmedAt: true },
+    });
+    const confirmedAt = new Map(previous.map((link) => [link.speakerId, link.confirmedAt]));
     await tx.eventSessionSpeaker.deleteMany({
       where: { eventSessionId: session.id },
     });
@@ -759,11 +776,18 @@ export async function saveSession(
           eventSessionId: session.id,
           speakerId,
           sortOrder,
+          confirmedAt: sameSlot ? (confirmedAt.get(speakerId) ?? null) : null,
       })),
     });
+    const removedSpeakers = previous.map((link) => link.speakerId).filter((speakerId) => !parsed.data.speakerIds.includes(speakerId));
+    const orphanSlides = removedSpeakers.length
+      ? await tx.eventResource.findMany({ where: { eventSessionId: session.id, speakerId: { in: removedSpeakers } }, select: { id: true, assetKey: true } })
+      : [];
+    if (orphanSlides.length) await tx.eventResource.deleteMany({ where: { id: { in: orphanSlides.map((slide) => slide.id) } } });
     if (startsBefore) await queueStarredSessionsMovedPush(tx, c.event.id, startsBefore, await loadProgrammeSessions(tx, c.event.id));
-    return session;
+    return { session, releasedSlides: orphanSlides.map((slide) => slide.assetKey) };
   });
+  await releaseUploads(releasedSlides);
   const conflicts = await prisma.eventSession.findMany({
     where: {
       eventId: c.event.id,
@@ -823,9 +847,21 @@ export async function deleteWebsiteContent(
   if (parsed.data.kind === "highlight")
     await prisma.eventHighlight.deleteMany({ where });
   if (parsed.data.kind === "speaker") {
-    const removed = await prisma.eventSpeaker.findFirst({ where, select: { photoUrl: true } });
-    await prisma.eventSpeaker.deleteMany({ where });
-    await releaseUploads([removed?.photoUrl]);
+    // The speaker portal's pending photos and slides go with it (docs/SPEAKER_PORTAL.md).
+    const removed = await prisma.eventSpeaker.findFirst({ where, select: { id: true, photoUrl: true, revisions: { select: { photoUrl: true } }, slides: { select: { assetKey: true } } } });
+    // A speaker ticket is a ticket: it is removed in Event page → Speakers
+    // (MANAGE_SPEAKERS), never as a side effect of deleting page content.
+    // Checked under the speaker row lock the ticket paths take.
+    const tickets = removed
+      ? await prisma.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT "id" FROM "EventSpeaker" WHERE "id" = ${removed.id} FOR UPDATE`;
+          const count = await tx.rSVP.count({ where: { speakerId: removed.id } });
+          if (count === 0) await tx.eventSpeaker.deleteMany({ where });
+          return count;
+        })
+      : 0;
+    if (tickets > 0) return fail("This speaker has a ticket. Remove it in Event page → Speakers first.");
+    await releaseUploads([removed?.photoUrl, ...(removed?.revisions.map((revision) => revision.photoUrl) ?? []), ...(removed?.slides.map((slide) => slide.assetKey) ?? [])]);
   }
   if (parsed.data.kind === "sponsor") {
     // The sponsor portal's pending logos and deliverable files go with it (docs/SPONSOR_PORTAL.md).
@@ -847,8 +883,12 @@ export async function deleteWebsiteContent(
   if (parsed.data.kind === "resource")
     await prisma.eventResource.deleteMany({ where });
   if (parsed.data.kind === "faq") await prisma.eventFaq.deleteMany({ where });
-  if (parsed.data.kind === "session")
+  if (parsed.data.kind === "session") {
+    // Speaker slides on the session (docs/SPEAKER_PORTAL.md) go with it.
+    const slides = await prisma.eventResource.findMany({ where: { eventSessionId: parsed.data.id, session: { eventId: c.event.id }, speakerId: { not: null } }, select: { assetKey: true } });
     await prisma.eventSession.deleteMany({ where });
+    await releaseUploads(slides.map((slide) => slide.assetKey));
+  }
   await recordAuditEvent({
     action: "EVENT_PAGE_CONTENT_DELETED",
     actorUserId: c.session.user.id,

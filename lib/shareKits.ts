@@ -176,10 +176,11 @@ export function sharePostText({ kind, eventTitle, dateLine, link, sessionTitle, 
 /**
  * Who a kit is emailed to. Sponsors are emailed through their sponsor
  * portal contacts (roadmap 6.2, docs/SPONSOR_PORTAL.md: Event page →
- * Sponsors → **Email share kit**, organiser-pressed, outbox kind
- * `sponsor-share-kit`). Speakers get a private email address with the
- * speaker portal (roadmap 4.5); until then no speaker has one, so this
- * returns null for them and the dashboard shows no email button.
+ * Sponsors → **Email share kit**, outbox kind `sponsor-share-kit`), speakers
+ * at their private address from the speaker portal (roadmap 4.5,
+ * docs/SPEAKER_PORTAL.md: Event page → Speakers → **Email share kit**,
+ * outbox kind `speaker-share-kit`); both organiser-pressed. Null without an
+ * address, and the dashboard then disables the button.
  */
 export function shareKitEmailRecipient(record: { kind: ShareKitKind; id: string; email?: string | null }): string | null {
   const email = record.email?.trim();

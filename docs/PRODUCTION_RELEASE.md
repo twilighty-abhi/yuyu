@@ -2320,3 +2320,76 @@ if they really are invalid. A cleared image simply disappears from its page.
   scopes and group names as unknown (they grant nothing). Drafts are not
   sent by either release. To remove the feature's data:
   `DROP TABLE "OrganisationEmailTemplateDraft";`.
+
+### `20270210050000_speaker_portal`
+
+- **What it adds.** [Speaker portal](SPEAKER_PORTAL.md) (roadmap 4.5): the
+  `EventPermission` value `MANAGE_SPEAKERS`, the enum type
+  `SpeakerRevisionStatus`, the tables `EventSpeakerRevision` (CHECK
+  `EventSpeakerRevision_review_shape`; partial unique index
+  `EventSpeakerRevision_one_pending`), `EventSpeakerQuestion` (unique
+  `(eventId, key)`) and `EventSpeakerAnswer` (unique `(speakerId,
+  questionId)`), and nullable columns `EventSpeaker.email`, `portalTokenHash`
+  (unique), `invitedAt`, `lastOpenedAt` (CHECKs `EventSpeaker_email_lower`
+  and `EventSpeaker_portal_token_hash_shape`; index on `email`),
+  `EventSessionSpeaker.confirmedAt`, `EventResource.speakerId`, `fileName`,
+  `fileSize` (CHECK `EventResource_speaker_slides_shape`; unique
+  `(eventSessionId, speakerId)`; `ON DELETE CASCADE` to `EventSpeaker`) and
+  `RSVP.speakerId` (CHECKs `RSVP_speaker_ticket_shape` and `RSVP_speaker_key`;
+  index; `ON DELETE CASCADE` to `EventSpeaker`), and `EventPage.speakerEditsLive`
+  (`NOT NULL DEFAULT false`) and `EventPage.speakerTickets` (`NOT NULL DEFAULT
+  true`). No backfill: every speaker keeps a null address and no link, so
+  nothing changes until an organiser invites one. New outbox kinds
+  `speaker-portal-invite` and `speaker-share-kit` (listed for the once-only
+  requeue).
+- **Locks.** Prisma applies the file in one transaction. The `ADD COLUMN`s on
+  `EventPage`, `EventResource`, `EventSessionSpeaker`, `EventSpeaker` and
+  `RSVP` are catalogue-only (nullable, or a constant default) but take ACCESS
+  EXCLUSIVE on each table until commit, so the CHECK validations (one scan of
+  `EventSpeaker`, `EventResource` and `RSVP` each), the foreign key
+  validations and the new indexes (one scan each) run while reads and writes
+  of those tables wait. Registration and check-in wait for the migration:
+  run it in a quiet window on large instances. `ALTER TYPE "EventPermission"
+  ADD VALUE` takes a brief lock on the type; the value is not used inside the
+  migration, so it runs in the migration transaction on PostgreSQL 12 and
+  later.
+- **Rollback.** The previous release ignores the new tables and columns, but
+  its Prisma client cannot read `MANAGE_SPEAKERS`: once that grant is saved on
+  any co-organiser or pending invitation, the previous release's dashboards
+  and invitation pages fail for them. Before an image-only rollback, check
+  `SELECT count(*) FROM "EventCollaborator" WHERE 'MANAGE_SPEAKERS' =
+  ANY(permissions);` and the same for `"EventCollaboratorInvite"`. If either
+  is not 0, remove the value (co-organisers keep their other grants; one whose
+  only grant it was loses access):
+
+  ```sql
+  BEGIN;
+  DELETE FROM "EventCollaborator" WHERE permissions = ARRAY['MANAGE_SPEAKERS']::"EventPermission"[];
+  UPDATE "EventCollaborator" SET permissions = array_remove(permissions, 'MANAGE_SPEAKERS'::"EventPermission") WHERE 'MANAGE_SPEAKERS' = ANY(permissions);
+  DELETE FROM "EventCollaboratorInvite" WHERE permissions = ARRAY['MANAGE_SPEAKERS']::"EventPermission"[];
+  UPDATE "EventCollaboratorInvite" SET permissions = array_remove(permissions, 'MANAGE_SPEAKERS'::"EventPermission") WHERE 'MANAGE_SPEAKERS' = ANY(permissions);
+  COMMIT;
+  ```
+
+  While the previous release runs, portal links and Account → Speaking answer
+  404 (it has no routes for them), and speaker tickets are ordinary confirmed
+  registrations it counts against capacity and lets the speaker cancel; they
+  are left out of capacity again after the roll-forward. A queued portal or
+  share kit email the previous worker fails is requeued once by this
+  release. To remove the schema: drop the three tables, the new columns
+  (removing speaker tickets first: `DELETE FROM "RSVP" WHERE "speakerId" IS
+  NOT NULL;`) and the enum type (the enum value itself cannot be dropped in
+  place; it is harmless once no row uses it); delete the objects under
+  `organisations/*/speaker-slides/` as well.
+- **Before deploying.** The new `/speaker/{token}` route takes over the path
+  `/speaker/…`: an organisation whose slug is exactly `speaker` loses its
+  event pages there (they answer "not found"); its `/speaker` home page keeps
+  working. New slugs can't be `speaker` any more, but check existing data
+  first and, if a row comes back, agree a new slug with the organisation's
+  owner and rename it before deploying:
+
+  ```sql
+  SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'speaker';
+  -- Only if a row came back, with the agreed slug:
+  -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'speaker';
+  ```

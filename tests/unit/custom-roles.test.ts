@@ -143,7 +143,7 @@ describe("event dashboard capabilities for custom roles", () => {
   it("gives guests.manage the guest controls and nothing organisation-level", () => {
     const can = eventCapabilities(set("guests.manage"), []);
     expect(can).toMatchObject({ isAdmin: false, canManageRegistrations: true, canManageInvitations: true, canCheckIn: true, canCheckInToLists: true, canViewAnalytics: true });
-    expect(can).toMatchObject({ canExportAttendees: false, canEditPageContent: false, canManageSchedule: false, canPublish: false, canSendEmails: false, canManageCollaborators: false, canJudge: false, isJudgeOnly: false, canManageSponsors: false });
+    expect(can).toMatchObject({ canExportAttendees: false, canEditPageContent: false, canManageSchedule: false, canPublish: false, canSendEmails: false, canManageCollaborators: false, canJudge: false, isJudgeOnly: false, canManageSponsors: false, canManageSpeakers: false });
   });
 
   it("opens CSV downloads with exports.attendees or the real grant only", () => {
@@ -154,7 +154,7 @@ describe("event dashboard capabilities for custom roles", () => {
 
   it("gives events.manage every grant-driven control but not publishing, emails, reports or co-organisers", () => {
     const can = eventCapabilities(set("events.manage"), []);
-    expect(can).toMatchObject({ isAdmin: true, canEditPageContent: true, canManageSchedule: true, canCheckIn: true, canEditEventDetails: true, canManageFeedback: true, canJudge: true, canManageJudging: true, canManageSponsors: true });
+    expect(can).toMatchObject({ isAdmin: true, canEditPageContent: true, canManageSchedule: true, canCheckIn: true, canEditEventDetails: true, canManageFeedback: true, canJudge: true, canManageJudging: true, canManageSponsors: true, canManageSpeakers: true });
     expect(can).toMatchObject({ canPublish: false, canSendEmails: false, canDownloadReports: false, canCompareEvents: false, canCloneEvent: false, canManageCollaborators: false });
     expect(eventCapabilities(set("events.manage", "events.create"), []).canCloneEvent).toBe(true);
   });

@@ -81,6 +81,8 @@ export type GuestRegistrationFacts = {
   isCrew: boolean;
   /** A sponsor staff pass (`RSVP.sponsorId`): issued by the sponsor, like a crew place. */
   sponsorStaff?: boolean;
+  /** A speaker ticket (`RSVP.speakerId`): issued through the speaker portal, like a crew place. */
+  speakerTicket?: boolean;
   /** The event (or series date) end. */
   endsAt: Date;
 };
@@ -95,15 +97,17 @@ export type GuestRegistrationFacts = {
  *   numbers and the person is anonymised through the personal data registry.
  * - otherwise a reason the page explains: a crew place or declined
  *   registration is the organiser's to change, a sponsor staff pass is the
- *   sponsor's (or the organiser's), and a checked-in registration can have
+ *   sponsor's (or the organiser's), a speaker ticket the organiser's, and a
+ *   checked-in registration can have
  *   its details removed once the event ends.
  */
-export type GuestRegistrationAction = "cancel" | "remove" | "crew" | "staff_pass" | "declined" | "checked_in";
+export type GuestRegistrationAction = "cancel" | "remove" | "crew" | "staff_pass" | "speaker_ticket" | "declined" | "checked_in";
 
 export function guestRegistrationAction(facts: GuestRegistrationFacts, now: Date): GuestRegistrationAction {
   if (facts.endsAt.getTime() <= now.getTime()) return "remove";
   if (facts.isCrew) return "crew";
   if (facts.sponsorStaff) return "staff_pass";
+  if (facts.speakerTicket) return "speaker_ticket";
   if (facts.status === RsvpStatus.REJECTED) return "declined";
   if (facts.checkedInAt) return "checked_in";
   return "cancel";

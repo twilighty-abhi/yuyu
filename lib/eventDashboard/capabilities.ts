@@ -66,6 +66,8 @@ export type EventCapabilities = {
   canJudge: boolean;
   /** Event page · Sponsors: the sponsor portal (`MANAGE_SPONSORS`, docs/SPONSOR_PORTAL.md). */
   canManageSponsors: boolean;
+  /** Event page · Speakers: the speaker portal (`MANAGE_SPEAKERS`, docs/SPEAKER_PORTAL.md). */
+  canManageSpeakers: boolean;
   /** Judging settings, rubric, assignments, awards, and results: org owner/admin only. */
   canManageJudging: boolean;
   /**
@@ -162,6 +164,7 @@ export function eventCapabilities(
     canManageVolunteers: has(EventPermission.MANAGE_VOLUNTEERS),
     canJudge: judging.canJudge,
     canManageSponsors: has(EventPermission.MANAGE_SPONSORS),
+    canManageSpeakers: has(EventPermission.MANAGE_SPEAKERS),
     canManageJudging: judging.canManageJudging,
     isJudgeOnly: judging.isJudgeOnly,
     canReviewProposals: has(EventPermission.REVIEW_PROPOSALS),

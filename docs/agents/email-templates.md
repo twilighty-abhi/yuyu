@@ -102,7 +102,7 @@ More placement rules:
 ## 4. Private links (`secretUrl`)
 
 A `secretUrl` value opens one person's ticket, registration, team page,
-booking, answer page, submission page, certificate, sponsor portal, follow
+booking, answer page, submission page, certificate, sponsor or speaker portal, follow
 confirmation or email preferences.
 Anyone holding it can act as that person. That is why:
 
@@ -207,7 +207,7 @@ The check is not enough here; read your draft for it
 
 <!-- BEGIN:generated:kinds -->
 
-26 content kinds and the layout (`layout`). "Opt-out" kinds can be unsubscribed from and offer `{{unsubscribeUrl}}`.
+29 content kinds and the layout (`layout`). "Opt-out" kinds can be unsubscribed from and offer `{{unsubscribeUrl}}`.
 
 | Kind | Label | Group | Required value | Opt-out | Default subject |
 | --- | --- | --- | --- | --- | --- |
@@ -233,6 +233,9 @@ The check is not enough here; read your draft for it
 | `sponsor-portal-invite` | Sponsor portal link | Sponsors | `{{portalUrl}}` | no | `Your sponsor portal for {{event}}` |
 | `sponsor-share-kit` | Sponsor share kit | Sponsors | `{{kitLink}}` | no | `Your share kit for {{event}}` |
 | `sponsor-staff-pass` | Sponsor staff pass | Sponsors | `{{ticketUrl}}` | no | `Your staff pass for {{event}}` |
+| `speaker-portal-invite` | Speaker portal link | Speakers | `{{portalUrl}}` | no | `Your speaker portal for {{event}}` |
+| `speaker-share-kit` | Speaker share kit | Speakers | `{{kitLink}}` | no | `Your speaker share kit for {{event}}` |
+| `speaker-ticket` | Speaker ticket | Speakers | `{{ticketUrl}}` | no | `Your speaker ticket for {{event}}` |
 | `follower-confirm` | Confirm following | Followers | `{{confirmUrl}}` | no | `Confirm you want news from {{organisation}}` |
 | `follower-new-event` | New event for followers | Followers | `{{eventUrl}}` | yes | `New event from {{organisation}}: {{event}}` |
 | `crew-shift-schedule` | Shift schedule | Crew | `{{shifts}}` | yes | `Your shifts for {{event}}` |
@@ -600,6 +603,61 @@ Sent to a person a sponsor named as their staff in the sponsor portal. Carries t
 | --- | --- | --- | --- |
 | `{{event}}` | text | The event's title | `Community Tech Meetup` |
 | `{{sponsor}}` | text | The sponsor's name as the event page shows it | `Acme Robotics` |
+| `{{startsAt}}` | text | Start date and time in the event's time zone | `Sat, Mar 14, 2026, 10:00 AM GMT` |
+| `{{endsAt}}` | text | End date and time in the event's time zone | `Sat, Mar 14, 2026, 4:00 PM GMT` |
+| `{{location}}` | text | The venue, or “Online”; empty when not set | `Riverside Library, Hall B` |
+| `{{eventDetails}}` | html (block) | A ready-made box with start, end and location | a block built by Yuyu |
+| `{{calendarUrl}}` | url | Adds the event to Google Calendar (an .ics invite is attached as well) | `https://calendar.google.com/calendar/render?action=TEMPLATE&text=Community+Tech+Meetup` |
+| `{{ticketUrl}}` | secretUrl (private) | The recipient's private ticket and QR code. Only for a link (href) or shown as text | `https://events.example.org/ticket/sample-ticket` |
+| `{{walletButtons}}` | html (block) | Add to Apple Wallet and Save to Google Wallet buttons for the ticket; empty when this site hasn't set up wallet passes | a block built by Yuyu |
+
+### Speakers
+
+#### `speaker-portal-invite`: Speaker portal link
+
+Sent to a speaker when an organiser invites them to the speaker portal or sends them a new link.
+
+- Required: `{{portalUrl}}`
+- Default subject: `Your speaker portal for {{event}}`
+- Opt-out: no, `{{unsubscribeUrl}}` is not available
+- Also available: the common values
+
+| Value | Type | What it holds | Sample |
+| --- | --- | --- | --- |
+| `{{event}}` | text | The event's title | `Community Tech Meetup` |
+| `{{portalUrl}}` | secretUrl (private) | The speaker's private portal. Anyone with it can change the speaker's profile | `https://events.example.org/speaker/sample` |
+| `{{portalClosesOn}}` | text | The last day the link works (some time after the event ends) | `13 April 2026` |
+
+#### `speaker-share-kit`: Speaker share kit
+
+Sent to a speaker when an organiser emails them their share kit: images, a suggested post and a tracked link.
+
+- Required: `{{kitLink}}`
+- Default subject: `Your speaker share kit for {{event}}`
+- Opt-out: no, `{{unsubscribeUrl}}` is not available
+- Also available: the common values
+
+| Value | Type | What it holds | Sample |
+| --- | --- | --- | --- |
+| `{{event}}` | text | The event's title | `Community Tech Meetup` |
+| `{{kitLink}}` | url | The public event page with the speaker's tracking values, so sign-ups they bring are counted | `https://events.example.org/riverside-makers/community-tech-meetup?utm_source=speaker&utm_medium=social&utm_campaign=sp-sample` |
+| `{{postText}}` | text | Ready-to-copy post text with the tracked link | `I’m speaking at Community Tech Meetup about “Building with open data” on Saturday, 14 March 2026. Come along, it’s free to register: https://events.example.org/riverside-makers/community-tech-meetup` |
+| `{{squareImageUrl}}` | url | Downloads the 1080 × 1080 image | `https://events.example.org/api/share-kit/speaker/sample?format=square&download=1` |
+| `{{storyImageUrl}}` | url | Downloads the 1080 × 1920 image | `https://events.example.org/api/share-kit/speaker/sample?format=story&download=1` |
+| `{{landscapeImageUrl}}` | url | Downloads the 1200 × 627 image | `https://events.example.org/api/share-kit/speaker/sample?format=landscape&download=1` |
+
+#### `speaker-ticket`: Speaker ticket
+
+Sent to a speaker when they confirm a session in the speaker portal, or when an organiser sends them a ticket. A ticket that does not take a guest place.
+
+- Required: `{{ticketUrl}}`
+- Default subject: `Your speaker ticket for {{event}}`
+- Opt-out: no, `{{unsubscribeUrl}}` is not available
+- Also available: the common values
+
+| Value | Type | What it holds | Sample |
+| --- | --- | --- | --- |
+| `{{event}}` | text | The event's title | `Community Tech Meetup` |
 | `{{startsAt}}` | text | Start date and time in the event's time zone | `Sat, Mar 14, 2026, 10:00 AM GMT` |
 | `{{endsAt}}` | text | End date and time in the event's time zone | `Sat, Mar 14, 2026, 4:00 PM GMT` |
 | `{{location}}` | text | The venue, or “Online”; empty when not set | `Riverside Library, Hall B` |
@@ -1054,6 +1112,28 @@ forward it and an optional closing date.
 <p style="margin: 0 0 16px;">The link is private: anyone with it can make changes for {{sponsor}}, so don't forward this email.{{#if portalClosesOn}} It works until {{portalClosesOn}}.{{/if}}</p>
 <p style="margin: 0 0 16px; font-size: 13px; color: #6b6a70; overflow-wrap: anywhere;">Or copy this link: <a href="{{portalUrl}}" style="color: #18181B;">{{portalUrl}}</a></p>
 <p style="margin: 16px 0 0;">Thanks,<br>{{organisation}}</p>
+```
+
+### Speakers: `speaker-portal-invite`
+
+A speaker's private portal link as a button and as copyable text, with a
+warning not to forward it and the closing date.
+
+**Check:** kind `speaker-portal-invite` · subject `Your speaker portal for {{event}}` · expect `ok`
+
+```html
+<p style="margin: 0 0 16px;">{{greeting}}</p>
+<p style="margin: 0 0 16px;">Thank you for speaking at <strong>{{event}}</strong>. Your speaker portal is ready: update your profile, confirm your session and upload your slides there.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 24px 0;">
+  <tr>
+    <td bgcolor="{{accentColor}}" style="border-radius: 999px; background-color: {{accentColor}};">
+      <a href="{{portalUrl}}" style="display: inline-block; padding: 14px 26px; font-size: 16px; font-weight: 600; color: {{accentTextColor}}; text-decoration: none;">Open the speaker portal</a>
+    </td>
+  </tr>
+</table>
+<p style="margin: 0 0 16px;">The link is private: anyone with it can change your speaker profile, so don't forward this email. It works until {{portalClosesOn}}.</p>
+<p style="margin: 0 0 16px; font-size: 13px; color: #6b6a70; overflow-wrap: anywhere;">Or copy this link: <a href="{{portalUrl}}" style="color: #18181B;">{{portalUrl}}</a></p>
+<p style="margin: 16px 0 0;">See you there,<br>{{organisation}}</p>
 ```
 
 ### Followers: `follower-new-event`

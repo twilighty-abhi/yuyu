@@ -529,6 +529,36 @@ try {
     ...["SponsorLead_sponsorId_fkey", "SponsorLead_rsvpId_fkey"].filter((name) => !leadConstraints.some((row) => row.conname === name && row.confdeltype === "c")).map((name) => `${name}:ON DELETE CASCADE`),
     ...leadIndexNames.filter((name) => !leadIndexSet.has(name)),
   );
+  // Speaker portal (20270209110000_speaker_portal).
+  const speakerPortalTables = ["EventSpeakerRevision", "EventSpeakerQuestion", "EventSpeakerAnswer"];
+  const speakerPortalColumns = ["EventSpeaker.email", "EventSpeaker.portalTokenHash", "EventSpeaker.invitedAt", "EventSpeaker.lastOpenedAt", "EventSessionSpeaker.confirmedAt", "EventResource.speakerId", "EventResource.fileName", "EventResource.fileSize", "EventPage.speakerEditsLive", "EventPage.speakerTickets", "RSVP.speakerId"];
+  const speakerPortalChecks = ["EventSpeakerRevision_review_shape", "EventSpeaker_email_lower", "EventSpeaker_portal_token_hash_shape", "EventResource_speaker_slides_shape", "RSVP_speaker_ticket_shape", "RSVP_speaker_key"];
+  const speakerPortalIndexes = ["EventSpeakerRevision_one_pending", "EventSpeaker_portalTokenHash_key", "EventSpeaker_email_idx", "EventResource_eventSessionId_speakerId_key", "RSVP_speakerId_idx", "EventSpeakerAnswer_speakerId_questionId_key"];
+  const [speakerTables, speakerColumns, speakerConstraints, speakerIndexes, speakerPermission] = await Promise.all([
+    prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ANY(${speakerPortalTables}::text[])`,
+    prisma.$queryRaw`
+      SELECT table_name, column_name FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name IN ('EventSpeaker', 'EventSessionSpeaker', 'EventResource', 'EventPage', 'RSVP')
+    `,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype FROM pg_constraint
+      WHERE (conname = ANY(${speakerPortalChecks}::text[]) OR conname IN ('RSVP_speakerId_fkey', 'EventResource_speakerId_fkey')) AND convalidated
+    `,
+    prisma.$queryRaw`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname = ANY(${speakerPortalIndexes}::text[])`,
+    prisma.$queryRaw`SELECT 1 FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid WHERE t.typname = 'EventPermission' AND e.enumlabel = 'MANAGE_SPEAKERS'`,
+  ]);
+  const speakerTableNames = new Set(speakerTables.map((row) => row.table_name));
+  const speakerColumnNames = new Set(speakerColumns.map((row) => `${row.table_name}.${row.column_name}`));
+  const speakerConstraintNames = new Set(speakerConstraints.map((row) => row.conname));
+  const speakerIndexSet = new Set(speakerIndexes.map((row) => row.indexname));
+  missing.push(
+    ...speakerPortalTables.filter((table) => !speakerTableNames.has(table)),
+    ...speakerPortalColumns.filter((name) => !speakerColumnNames.has(name)),
+    ...speakerPortalChecks.filter((name) => !speakerConstraintNames.has(name)),
+    ...["RSVP_speakerId_fkey", "EventResource_speakerId_fkey"].filter((name) => !speakerConstraints.some((row) => row.conname === name && row.confdeltype === "c")).map((name) => `${name}:ON DELETE CASCADE`),
+    ...speakerPortalIndexes.filter((name) => !speakerIndexSet.has(name)),
+    ...(speakerPermission.length > 0 ? [] : ["EventPermission.MANAGE_SPEAKERS"]),
+  );
   // Bulk badge print runs (20270204120100_badge_print_runs).
   const badgePrintTableNames = ["BadgePrint", "BadgePrintItem"];
   const badgePrintCheckNames = ["BadgePrint_badge_count_range", "BadgePrint_known_layout", "BadgePrint_known_sort", "BadgePrintItem_position_range"];

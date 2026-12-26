@@ -34,6 +34,11 @@ enum EventPermission {
   /// workspace ships (roadmap 4.4, part 2). Rollback note in
   /// docs/PRODUCTION_RELEASE.md.
   REVIEW_PROPOSALS
+  /// The speaker portal (docs/SPEAKER_PORTAL.md): speakers' private email
+  /// addresses and portal links, profile change approval, private questions
+  /// and answers, slides, speaker tickets and share kit emails. One-off events
+  /// only. Web only: the mobile API never lists it.
+  MANAGE_SPEAKERS
 }
 
 /// One crew member's place on a volunteer shift (docs/VOLUNTEER_SHIFTS.md).
@@ -83,6 +88,13 @@ enum SponsorTier {
 
 /// A sponsor's proposed profile change (docs/SPONSOR_PORTAL.md).
 enum SponsorRevisionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/// A speaker's profile change sent through the speaker portal (docs/SPEAKER_PORTAL.md).
+enum SpeakerRevisionStatus {
   PENDING
   APPROVED
   REJECTED
@@ -334,6 +346,7 @@ model User {
   organisationsFollowed        OrganisationFollower[]
   sponsorRevisionsReviewed     EventSponsorRevision[]              @relation("SponsorRevisionReviewedBy")
   sponsorSubmissionsReviewed   EventSponsorDeliverableSubmission[] @relation("SponsorSubmissionReviewedBy")
+  speakerRevisionsReviewed     EventSpeakerRevision[]              @relation("SpeakerRevisionReviewedBy")
   badgePrints                  BadgePrint[]                        @relation("BadgePrintPrintedBy")
   calendarFeed                 PersonalCalendarFeed?
 
@@ -811,6 +824,8 @@ model Event {
   badgeDesign         EventBadgeDesign?
   integrationSyncs    IntegrationSync[]
   speakerCall         SpeakerCall?
+  /// Speaker portal private questions (docs/SPEAKER_PORTAL.md).
+  speakerQuestions    EventSpeakerQuestion[]
   retentionState      RetentionState?
   badgePrints         BadgePrint[]
   /// Door registration link (docs/FEATURES.md, "On-the-spot registration"); null when off.
@@ -1193,6 +1208,14 @@ model EventPage {
   /// programme and session pages and My agenda on tickets and in the
   /// account. Off by default; an organiser turns them on for the event.
   agendaEnabled      Boolean  @default(false)
+  /// Speaker portal (docs/SPEAKER_PORTAL.md): profile changes a speaker sends
+  /// go live at once (true) or wait for an organiser's approval (false, the
+  /// default).
+  speakerEditsLive   Boolean  @default(false)
+  /// Speaker portal: a speaker who confirms a session gets a ticket outside
+  /// capacity, like crew (true, the default). Nothing happens until an
+  /// organiser invites a speaker to the portal.
+  speakerTickets     Boolean  @default(true)
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
@@ -1308,39 +1331,141 @@ model EventSession {
 }
 
 model EventSpeaker {
-  id           String            @id @default(cuid())
-  eventId      String
-  name         String
-  slug         String
-  photoUrl     String?
-  headline     String            @default("")
-  organisation String            @default("")
-  bioHtml      String            @default("")
-  websiteUrl   String?
-  linkedinUrl  String?
-  xUrl         String?
-  visibility   ContentVisibility @default(DRAFT)
-  sortOrder    Int               @default(0)
+  id              String            @id @default(cuid())
+  eventId         String
+  name            String
+  slug            String
+  photoUrl        String?
+  headline        String            @default("")
+  organisation    String            @default("")
+  bioHtml         String            @default("")
+  websiteUrl      String?
+  linkedinUrl     String?
+  xUrl            String?
+  visibility      ContentVisibility @default(DRAFT)
+  sortOrder       Int               @default(0)
+  /// Speaker portal (docs/SPEAKER_PORTAL.md): the speaker's private address,
+  /// lower case (CHECK EventSpeaker_email_lower). Never on a public page, in a
+  /// webhook or in the machine API. Set by an organiser, or from the proposal
+  /// when a speaker confirms an accepted talk.
+  email           String?
+  /// Hex SHA-256 of the `/speaker/{token}` link (256 random bits, emailed
+  /// once). Null until the first invitation and after access is turned off;
+  /// every new invitation replaces it. CHECK EventSpeaker_portal_token_hash_shape.
+  portalTokenHash String?           @unique
+  invitedAt       DateTime?
+  lastOpenedAt    DateTime?
 
-  event     Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  event     Event                  @relation(fields: [eventId], references: [id], onDelete: Cascade)
   sessions  EventSessionSpeaker[]
   /// Confirmed proposals this programme entry came from (one submitter's talks share it).
   proposals SpeakerProposal[]
+  /// Profile changes sent through the speaker portal.
+  revisions EventSpeakerRevision[]
+  /// Answers to the event's private speaker questions.
+  answers   EventSpeakerAnswer[]
+  /// The speaker's ticket: a confirmed registration outside capacity (`RSVP.speakerId`).
+  tickets   RSVP[]
+  /// Slides the speaker sent for their sessions (session resources).
+  slides    EventResource[]
 
   @@unique([eventId, slug])
   @@index([eventId, sortOrder])
+  /// Account → Speaking finds a signed-in speaker by their verified address.
+  @@index([email])
 }
 
 model EventSessionSpeaker {
   eventSessionId String
   speakerId      String
-  sortOrder      Int    @default(0)
+  sortOrder      Int       @default(0)
+  /// When the speaker confirmed this session (room and time) in the speaker
+  /// portal (docs/SPEAKER_PORTAL.md); null until then.
+  confirmedAt    DateTime?
 
   session EventSession @relation(fields: [eventSessionId], references: [id], onDelete: Cascade)
   speaker EventSpeaker @relation(fields: [speakerId], references: [id], onDelete: Cascade)
 
   @@id([eventSessionId, speakerId])
   @@index([speakerId, sortOrder])
+}
+
+/// A profile change a speaker sent through the speaker portal
+/// (docs/SPEAKER_PORTAL.md). Used only while the event's speaker edits wait
+/// for review (`EventPage.speakerEditsLive` false): nothing on the public
+/// page changes until an organiser approves it. At most one is PENDING per
+/// speaker (partial unique index `EventSpeakerRevision_one_pending`); a newer
+/// submission replaces it.
+model EventSpeakerRevision {
+  id               String                @id @default(cuid())
+  speakerId        String
+  status           SpeakerRevisionStatus @default(PENDING)
+  name             String
+  headline         String                @default("")
+  organisation     String                @default("")
+  /// Sanitised rich text (lib/richText.ts).
+  bioHtml          String                @default("")
+  /// A new photo (an `event-speakers` upload), or null to keep the current one.
+  photoUrl         String?
+  websiteUrl       String?
+  linkedinUrl      String?
+  xUrl             String?
+  submittedAt      DateTime              @default(now())
+  reviewedAt       DateTime?
+  reviewedByUserId String?
+  reviewNote       String                @default("")
+
+  speaker    EventSpeaker @relation(fields: [speakerId], references: [id], onDelete: Cascade)
+  reviewedBy User?        @relation("SpeakerRevisionReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([speakerId, submittedAt])
+  @@index([reviewedByUserId])
+}
+
+/// A private question an event asks its speakers in the speaker portal, such
+/// as travel, AV needs or dietary needs (docs/SPEAKER_PORTAL.md). Same columns
+/// and settings as `EventRegistrationField`, edited with the registration
+/// question builder. Answers are seen by organisers with MANAGE_SPEAKERS only.
+model EventSpeakerQuestion {
+  id          String                @id @default(cuid())
+  eventId     String
+  key         String
+  label       String
+  type        RegistrationFieldType
+  required    Boolean               @default(false)
+  sortOrder   Int                   @default(0)
+  options     Json?
+  helpText    String                @default("")
+  placeholder String                @default("")
+  /// FieldSettings JSON (lib/registrationFields.ts).
+  settings    Json?
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+
+  event   Event                @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  answers EventSpeakerAnswer[]
+
+  @@unique([eventId, key])
+  @@index([eventId, sortOrder])
+}
+
+/// A speaker's answer to one of the event's private speaker questions.
+model EventSpeakerAnswer {
+  id          String    @id @default(cuid())
+  speakerId   String
+  questionId  String
+  valueText   String?
+  valueBool   Boolean?
+  valueNumber Float?
+  valueDate   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  speaker  EventSpeaker         @relation(fields: [speakerId], references: [id], onDelete: Cascade)
+  question EventSpeakerQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([speakerId, questionId])
+  @@index([questionId])
 }
 
 /// A session a registration starred: the guest's personal agenda
@@ -1662,12 +1787,23 @@ model EventResource {
   assetKey       String?
   visibility     ContentVisibility @default(DRAFT)
   sortOrder      Int               @default(0)
+  /// Speaker slides (docs/SPEAKER_PORTAL.md): the speaker who sent the file.
+  /// Null for every other resource. With it, `assetKey` is a private PDF key
+  /// (`organisations/<id>/speaker-slides/<uuid>`), served only as a sandboxed
+  /// attachment, and `fileName`/`fileSize` describe it.
+  speakerId      String?
+  fileName       String?
+  fileSize       Int?
 
   event   Event?        @relation(fields: [eventId], references: [id], onDelete: Cascade)
   session EventSession? @relation(fields: [eventSessionId], references: [id], onDelete: Cascade)
+  speaker EventSpeaker? @relation(fields: [speakerId], references: [id], onDelete: Cascade)
 
+  /// One slides file per speaker and session.
+  @@unique([eventSessionId, speakerId])
   @@index([eventId, sortOrder])
   @@index([eventSessionId, sortOrder])
+  @@index([speakerId])
 }
 
 model SeriesInvite {
@@ -1754,6 +1890,13 @@ model RSVP {
   /// `sponsor:<sponsorId>:<email>` (CHECK RSVP_sponsor_staff_shape), so it
   /// never collides with the person's own registration. Deleted with the sponsor.
   sponsorId              String?
+  /// A speaker ticket (docs/SPEAKER_PORTAL.md, "Speaker tickets"): given when a
+  /// speaker confirms a session in the portal, or by an organiser. Always
+  /// CONFIRMED and never counted against Event.capacity, like crew. The
+  /// attendeeKey is `speaker:<speakerId>` (CHECK RSVP_speaker_ticket_shape), so
+  /// a speaker has at most one and it never collides with their own
+  /// registration. Deleted with the speaker.
+  speakerId              String?
   createdAt              DateTime   @default(now())
 
   event              Event?                  @relation(fields: [eventId], references: [id], onDelete: Cascade)
@@ -1783,6 +1926,7 @@ model RSVP {
   guardianRsvp       RSVP?                   @relation("ChildRegistrations", fields: [guardianRsvpId], references: [id], onDelete: SetNull)
   childRsvps         RSVP[]                  @relation("ChildRegistrations")
   sponsor            EventSponsor?           @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
+  speaker            EventSpeaker?           @relation(fields: [speakerId], references: [id], onDelete: Cascade)
 
   @@unique([eventId, passId])
   @@index([eventId])
@@ -1790,6 +1934,7 @@ model RSVP {
   @@index([passId])
   @@index([guardianRsvpId])
   @@index([sponsorId])
+  @@index([speakerId])
   /// "Your registrations" and the personal data export look RSVPs up by user.
   @@index([userId, createdAt])
   @@index([eventId, status, checkedInAt, createdAt(sort: Desc), id(sort: Desc)], map: "RSVP_eventId_status_checkedInAt_createdAt_id_idx")

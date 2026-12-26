@@ -2,18 +2,21 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { requireOrgPermission } from "@/lib/permissions";
-import { PageHeader } from "@/components/ui/display";
+import { Callout, PageHeader } from "@/components/ui/display";
 import { HelpLink } from "@/components/help/HelpLink";
 import { IntegrationSettings } from "@/components/integrations/IntegrationSettings";
 import { listSyncableEvents, loadIntegrationSettings } from "@/lib/integrations/queries";
 import { integrationConnectPaths } from "@/lib/integrations/adapters";
 import { formatDate, formatRelativeTime } from "@/lib/format/datetime";
 import { MAX_INTEGRATION_CONNECTIONS_PER_ORGANISATION } from "@/lib/integrations/providers";
+import { googleConnectNotice } from "@/lib/integrations/google/connectResults";
 
 export const metadata: Metadata = { title: "Integrations", description: "Copy event registrations to Google Sheets or Notion." };
 
-export default async function IntegrationsPage({ params }: { params: Promise<{ orgSlug: string }> }) {
+export default async function IntegrationsPage({ params, searchParams }: PageProps<"/dashboard/[orgSlug]/settings/integrations">) {
   const { orgSlug } = await params;
+  // The result of a Google Sheets connection attempt: a fixed code with fixed text.
+  const notice = googleConnectNotice((await searchParams).google);
   // Owners and admins (`integrations.manage`, never part of a custom role);
   // members and co-organisers are redirected away. The layout checks it too.
   const { organisation } = await requireOrgPermission(orgSlug, "integrations.manage");
@@ -35,6 +38,19 @@ export default async function IntegrationsPage({ params }: { params: Promise<{ o
           description="Keep a spreadsheet or a Notion database of an event's registrations up to date. You choose every column that is copied."
         />
       </div>
+      {notice ? (
+        <Callout tone={notice.tone} title={notice.title} role="status">
+          {notice.body}
+          {notice.signInAgain ? (
+            <>
+              {" "}
+              <Link href={`/login?callbackUrl=${encodeURIComponent(`/dashboard/${organisation.slug}/settings/integrations`)}`} className="font-semibold underline underline-offset-4">
+                Sign in again
+              </Link>
+            </>
+          ) : null}
+        </Callout>
+      ) : null}
       <IntegrationSettings
         organisationSlug={organisation.slug}
         availableProviders={settings.availableProviders}

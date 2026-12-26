@@ -26,7 +26,7 @@ import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { markOrganisationsServed } from "@/lib/deliveryTurn";
 import { deliveryPreference } from "@/lib/email/preferences";
 import { isAnonymisedEmail } from "@/lib/personalData/placeholder";
-import { ACCOUNT_DELETION_SCHEDULED_KIND, ACCOUNT_LIFECYCLE_CAPABILITY_KINDS, ACCOUNT_LIFECYCLE_OUTBOX_KINDS, deliverAccountLifecycleMessage, EMAIL_CHANGE_VERIFICATION_KIND } from "@/lib/accountLifecycleMail";
+import { ACCOUNT_DELETION_SCHEDULED_KIND, ACCOUNT_LIFECYCLE_CAPABILITY_KINDS, ACCOUNT_LIFECYCLE_OUTBOX_KINDS, deliverAccountLifecycleMessage, EMAIL_CHANGE_VERIFICATION_KIND, GUEST_DATA_LINK_KIND } from "@/lib/accountLifecycleMail";
 import { hashProposalManageToken, isProposalTokenShape, proposalManagePath } from "@/lib/speakerCallTokens";
 import { speakerCallPath } from "@/lib/speakerCall";
 import { classifySmtpRejection, HARD_BOUNCE_LAST_ERROR_PREFIX, hardBounceLastError } from "@/lib/email/bounceClassification";
@@ -530,7 +530,7 @@ function retryDelayMs(kind: string, attempts: number) {
   // Verification and reset capabilities expire after one hour. Retrying them
   // on the normal 32/60-minute cadence can leave most of the configured
   // attempts unusable, so keep their retries within the capability lifetime.
-  const maximumDelay = kind === "password-reset" || kind === "email-verification" || kind === EMAIL_CHANGE_VERIFICATION_KIND
+  const maximumDelay = kind === "password-reset" || kind === "email-verification" || kind === EMAIL_CHANGE_VERIFICATION_KIND || kind === GUEST_DATA_LINK_KIND
     ? 8 * 60_000
     : 60 * 60_000;
   return Math.min(maximumDelay, exponentialDelay);
@@ -984,13 +984,14 @@ export const BULK_OUTBOX_KINDS: readonly string[] = ["event-broadcast", "attenda
 /**
  * Kinds that let someone into their account or a dashboard: password reset,
  * email verification, collaborator invitations, a new address's confirmation
- * link and the Keep my account link of a pending deletion (lib/accountLifecycleMail.ts).
+ * link, the Keep my account link of a pending deletion and the one-hour link
+ * a guest asks for at /my-data (lib/accountLifecycleMail.ts).
  * They go before every other
  * kind, so a burst of sign-up confirmations (a full venue registering at once)
  * can never hold back someone trying to sign in. Reset and verification links
  * also expire within the hour.
  */
-export const ACCOUNT_OUTBOX_KINDS: readonly string[] = ["password-reset", "email-verification", "collaborator-invite", EMAIL_CHANGE_VERIFICATION_KIND, ACCOUNT_DELETION_SCHEDULED_KIND];
+export const ACCOUNT_OUTBOX_KINDS: readonly string[] = ["password-reset", "email-verification", "collaborator-invite", EMAIL_CHANGE_VERIFICATION_KIND, ACCOUNT_DELETION_SCHEDULED_KIND, GUEST_DATA_LINK_KIND];
 
 /**
  * Due messages. Account access kinds go first, oldest first. Everything else
@@ -1464,8 +1465,8 @@ async function deliverBatch(limit: number, options: OutboxBatchOptions): Promise
           messageId: stableMessageId,
           organisationId: message.organisationId,
         });
-      } else if (message.kind === "account-deletion-scheduled" || message.kind === "email-change-verification" || message.kind === "email-changed-notice" || message.kind === "crew-removed-notice") {
-        // Account deletion and email change (lib/accountLifecycleMail.ts).
+      } else if (message.kind === "account-deletion-scheduled" || message.kind === "email-change-verification" || message.kind === "email-changed-notice" || message.kind === "crew-removed-notice" || message.kind === "guest-data-link") {
+        // Account deletion, email change and guests' data links (lib/accountLifecycleMail.ts).
         const outcome = await deliverAccountLifecycleMessage(message.kind, message.payload, stableMessageId);
         if (outcome === "invalid") throw new PermanentOutboxError();
         if (outcome === "drop") {

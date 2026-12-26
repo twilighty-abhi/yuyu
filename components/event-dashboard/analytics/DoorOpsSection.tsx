@@ -36,7 +36,7 @@ export async function DoorOpsSection({ ctx }: { ctx: EventDashboardContext }) {
     loadDoorOps(event, permissions.isAdmin),
     live ? loadLiveDoor(event, now) : null,
     live
-      ? prisma.checkInList.findMany({ where: { eventId: event.id, archived: false }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], select: { id: true, name: true } })
+      ? prisma.checkInList.findMany({ where: { eventId: event.id, archived: false, sessionId: null }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], select: { id: true, name: true } })
       : [],
   ]);
   if (!ops && !liveDoor) return null;

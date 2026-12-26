@@ -27,6 +27,8 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/help/**": ["./content/help/**/*.mdx"],
     "/api/help/**": ["./content/help/**/*.mdx"],
+    // The MCP server serves the agent email template guide as a resource (lib/mcp/resources.ts).
+    "/api/mcp": ["./docs/agents/email-templates.md"],
   },
   poweredByHeader: false,
   allowedDevOrigins,
@@ -162,6 +164,12 @@ const nextConfig: NextConfig = {
       // Follow confirmation links (docs/FOLLOWERS.md) carry their token in the path.
       {
         source: "/follow/confirm/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      // Guests' data request links (docs/ACCOUNT_DELETION.md#guests-without-an-account)
+      // carry their token in the path.
+      {
+        source: "/my-data/:token",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
       // "Now and next" display links (docs/FEATURES.md) carry their token in

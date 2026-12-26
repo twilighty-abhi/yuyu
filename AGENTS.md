@@ -201,6 +201,14 @@ field, constraint, or cascade from a component alone.
   only for `Event.dailyCheckIn` events (resolve it with `resolveCheckInDay`),
   keep `RSVP.checkedInAt` as the earliest remaining day, and never accept a
   day from the public venue station.
+- Session check-in (`lib/core/sessionCheckIn.ts`, `docs/SESSION_CHECK_IN.md`)
+  is opt-in per event. Session lists are `CheckInList` rows with `sessionId`,
+  written only by `syncSessionCheckInLists` under the `Event` row lock; a new
+  path that creates, renames, publishes or hides a session calls
+  `syncSessionCheckInListsAfterProgrammeChange`. Room mode picks the session
+  on the server for every scan. The PIN station reaches lists only through
+  `/api/check-in/station/lists`, scanned codes only, and only lists an
+  `events.manage` admin allowed.
 - Event groups (`lib/core/eventGroups.ts`, `docs/EVENT_GROUPS.md`) are
   owner/admin only and organisation-scoped. A grouped event registers only
   through its group: keep the `eventGroupId` checks in `reserveRsvp`,
@@ -281,6 +289,14 @@ field, constraint, or cascade from a component alone.
   wrappers unchanged, authorise an API client by its organisation plus one
   write scope (never a membership), audit it as `actorApiClientId`, and never
   hand it a ticket or pass code.
+- The MCP server (`POST /api/mcp`, `lib/mcp/*`, `docs/MCP.md`) is a machine
+  API surface: `mcp:use` plus each tool's own API scope, the organisation's
+  owner switch (`OrganisationMcpSettings`, off by default, read on every
+  request) and allowed tool groups. Tools wrap `lib/api/v1` reads with the
+  same DTOs, never take an organisation argument, never return bearer links,
+  and answer failures with a fixed message and an API code (never an
+  exception's text). A new tool goes in `lib/mcp/tools.ts` with its group and
+  scope, and in `docs/MCP.md` and the help article.
 - Operational changes must preserve `/api/health` as dependency-free liveness
   and protect `/api/health/db` and `/api/internal/outbox` with their respective
   bearer secrets and generic unauthorized responses.

@@ -60,7 +60,9 @@ export type ActionErrorCode =
   | "CONFIRMATION_EMAIL_LIMIT"
   | "DRAFT_ONLY"
   /** Add walk-in: the email already holds a registration for the event (docs/FEATURES.md, "On-the-spot registration"). */
-  | "ALREADY_REGISTERED";
+  | "ALREADY_REGISTERED"
+  /** Room mode: nothing is open for check-in in the room right now (docs/SESSION_CHECK_IN.md). */
+  | "NO_SESSION";
 
 export async function createOrganisation(
   input: unknown,

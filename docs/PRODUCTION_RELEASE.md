@@ -1120,6 +1120,53 @@ if they really are invalid. A cleared image simply disappears from its page.
   columns (this deletes saved wallet credentials, organisations' choices and
   venue coordinates).
 
+### `20270208180000_session_check_in`
+
+- **What it adds.** Session check-in ([Session check-in](SESSION_CHECK_IN.md)):
+  `Event.sessionCheckIn` and `Event.stationSessionCheckIn` (`BOOLEAN NOT
+  NULL DEFAULT false`), `CheckInList.sessionId` (nullable, unique, foreign
+  key `ON DELETE CASCADE` to `EventSession`) and `CheckInList.stationEnabled`
+  (`BOOLEAN NOT NULL DEFAULT false`); the `CheckInList_station_custom_only`
+  CHECK; the two list source CHECKs widened to accept `venue-station`; and
+  `CheckInList_eventId_active_name_key` re-created for organisers' own lists
+  only (`... AND "sessionId" IS NULL`). No enum value, no backfill, no
+  existing row change.
+- **Locks.** `ADD COLUMN` with constant defaults is catalogue-only but takes
+  ACCESS EXCLUSIVE on `Event` and `CheckInList` until the file commits. The
+  CHECKs are added `NOT VALID`, so nothing scans `CheckInListRecord`,
+  `CheckInListEvent` or `CheckInList` under that lock. The two index builds
+  and the foreign key validation read `CheckInList` only (at most 30 open
+  lists per event). Sub-second on a normal installation; like every
+  migration touching `Event`, run it outside doors-open hours.
+- **Mixed releases.** The previous release never reads the new columns and
+  never writes `venue-station`. While both run, the old release would show
+  session lists as ordinary lists on its desk (named after their sessions,
+  allowing rename and archive there), and its station has no list access.
+  Its list cap counts every list of the event, session lists included, so it
+  refuses new organiser lists on an event with 30 or more lists in all. Its
+  undo of a removed registration fails ("Could not restore this RSVP
+  safely.") when the guest has a `venue-station` list check-in or more than
+  30 list check-ins. Keep session check-in and station list access off until
+  the old release is gone.
+- **Rollback.** An image-only rollback is safe while no event has turned
+  session check-in on: `SELECT count(*) FROM "Event" WHERE "sessionCheckIn";`
+  and `SELECT count(*) FROM "CheckInList" WHERE "sessionId" IS NOT NULL;`. With
+  session lists in place the old release still works but shows them among
+  the organiser's lists; turn tracking off first (which archives them) to
+  hide them from its desk. Archived session lists still count towards its
+  30-list cap, so it may refuse new organiser lists on those events. Its undo
+  snapshots accept only the old sources and at most 30 list check-ins, so
+  Undo fails for a removed registration with a `venue-station` list check-in
+  or more than 30 list check-ins (the snapshot holds the source as it was);
+  restore such registrations before rolling back. To remove the change: drop the
+  foreign key, the `sessionId` unique index and the four columns, restore the
+  two source CHECKs without `venue-station` (after deleting or relabelling
+  those rows), and re-create the active-name index without the `sessionId`
+  condition (it fails while two open lists of one event share a name).
+- **Check.** `npm run db:verify` reports the columns, the station CHECK, the
+  cascading foreign key, the `sessionId` index, the narrowed name index and
+  the `venue-station` source.
+
 ### `20270207160100_agenda_switch`
 
 - **What it adds.** The organiser's personal agenda switch
@@ -1266,6 +1313,30 @@ if they really are invalid. A cleared image simply disappears from its page.
   -- Only if a row came back, with the agreed slug:
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'display';
   ```
+
+### `20270208070000_google_sheets_sync`
+
+- **What it adds.** Google Sheets sync ([Integrations](INTEGRATIONS.md#google-sheets);
+  roadmap 7.2, second PR): the column
+  `InstanceSetting.googleSheetsSyncEnabled BOOLEAN NOT NULL DEFAULT false`,
+  the super admin's switch. No enum change, no new table, no new outbox kind;
+  existing instances keep Google Sheets sync off. `npm run db:verify` checks
+  the column.
+- **Locks.** Adding a column with a constant default changes only the
+  catalogue (no rewrite); it takes a brief ACCESS EXCLUSIVE lock on the
+  single-row `InstanceSetting` table.
+- **Operator steps (only to turn it on).** Enable the Google Sheets API (and
+  optionally the Google Drive API) on the Google client's project, add
+  `<NEXT_PUBLIC_BASE_URL>/api/integrations/google-sheets/callback` as an
+  authorised redirect URI, publish the project's OAuth consent screen
+  (**In production**; in **Testing** Google expires refresh tokens after
+  7 days, so connections would need connecting again weekly), then turn on
+  **Super admin → Settings → Google Sheets sync**.
+- **Rollback.** An image-only rollback ignores the column: Google Sheets
+  connections and syncs stay in the integrations tables and simply wait (the
+  previous image ships no Google adapter), resuming after the roll-forward.
+  To remove the column: `ALTER TABLE "InstanceSetting" DROP COLUMN
+  "googleSheetsSyncEnabled";`.
 
 ### `20270206180000_integrations_framework`
 
@@ -1912,6 +1983,31 @@ if they really are invalid. A cleared image simply disappears from its page.
   triggers, the two functions, the three tables and the column (this forgets
   which passes were live; they stay static on guests' phones).
 
+### Guests' data requests (no migration)
+
+- **What it adds.** `/my-data` and `/my-data/:token`
+  ([Account deletion](ACCOUNT_DELETION.md#guests-without-an-account)): guests
+  who registered without an account get a one-hour link to cancel or remove
+  their registrations. No schema change: links are `VerificationToken` rows
+  (`guest-data:<address>`, purged hourly like the others). New outbox kind
+  `guest-data-link` (essential, account-access tier), listed in
+  `OUTBOX_KINDS_ADDED_AFTER_1_1`.
+- **Configuration.** None. The link needs `NEXT_PUBLIC_BASE_URL`, already
+  required, and the rate limits use the shared Redis like the others.
+- **Rollback.** Image-only rollback is safe. The previous release ignores the
+  `guest-data:` rows (they expire within the hour) and its worker fails a
+  queued `guest-data-link` once; this release requeues it after the
+  roll-forward, and the delivery check drops it if the link has expired by
+  then. Registrations already cancelled or anonymised stay so.
+- **Before deploying.** The new route takes over `/my-data` and
+  `/my-data/…`: an organisation whose slug is exactly `my-data` would lose its
+  home and event pages. New slugs can't be `my-data` any more; check existing
+  data first and rename such an organisation before deploying:
+
+  ```sql
+  SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'my-data';
+  ```
+
 ### `20270207200300_account_deletion`
 
 - **What it adds.** Self-service account deletion and email change
@@ -2038,3 +2134,26 @@ if they really are invalid. A cleared image simply disappears from its page.
   rolling back for good:
   `DROP TABLE "EmailSendRecord", "EmailBounceMailboxState";` and
   `ALTER TABLE "InstanceSetting" DROP CONSTRAINT "InstanceSetting_bounce_imap_port", DROP CONSTRAINT "InstanceSetting_bounce_mailbox_complete", DROP COLUMN "bounceMailboxEnabled", DROP COLUMN "bounceMailboxAddress", DROP COLUMN "bounceImapHost", DROP COLUMN "bounceImapPort", DROP COLUMN "bounceImapSecure", DROP COLUMN "bounceImapUser", DROP COLUMN "bounceImapPasswordEncrypted", DROP COLUMN "bounceImapFolder", DROP COLUMN "bounceMailboxDeleteReports";`.
+
+### `20270208190000_mcp_server`
+
+- **What it adds.** The [MCP server](MCP.md) for AI assistants (roadmap 8.2,
+  part A): the table `OrganisationMcpSettings` (organisation id as primary
+  key, `enabled` default false, `toolGroups` text array with a CHECK of at
+  most 16 entries) and the table `McpUsageDay` (organisation, UTC day, tool
+  name, call count; primary key on the three, CHECKs on the tool name's shape
+  and a non-negative count, an index on `day`), both with `ON DELETE CASCADE`
+  foreign keys to `Organisation`. No enum values, no backfill, no change to an
+  existing table. MCP stays off for every organisation until its owner turns
+  it on.
+- **Locks.** The tables are empty; the two foreign keys take a brief SHARE
+  ROW EXCLUSIVE lock on `Organisation` for the catalogue change only.
+- **Configuration.** None. The standalone build ships
+  `docs/agents/email-templates.md` for the MCP guide resource
+  (`outputFileTracingIncludes` in `next.config.ts`); a custom image that
+  copies only `.next/standalone` keeps it.
+- **Rollback.** No enum values, so an image-only rollback keeps working: the
+  previous release has no `/api/mcp` route and ignores both tables (MCP calls
+  then answer 404). The `mcp:use` scope stays on API clients and grants
+  nothing on the previous release. To remove the feature's data:
+  `DROP TABLE "McpUsageDay"; DROP TABLE "OrganisationMcpSettings";`.

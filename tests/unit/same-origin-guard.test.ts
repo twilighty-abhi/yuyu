@@ -192,13 +192,15 @@ describe("other guarded route handlers", () => {
  * or with the reason it does not need the guard.
  */
 describe("inventory of state-changing route handlers", () => {
-  const DECISIONS: Record<string, "guarded" | "same-origin" | "authjs" | "bearer-secret" | "unsubscribe-token" | "provider-signature" | "wallet-service"> = {
+  const DECISIONS: Record<string, "guarded" | "same-origin" | "authjs" | "bearer-secret" | "unsubscribe-token" | "provider-signature" | "wallet-service" | "machine-bearer"> = {
     // Optional Auth.js session cookie; public form, mobile apps use /api/mobile/v1/rsvp.
     "app/api/rsvp/route.ts": "guarded",
     // Door registration (docs/FEATURES.md, "On-the-spot registration"): signed-out, but registrations only from Yuyu's own form.
     "app/api/door-registration/route.ts": "guarded",
     // Station proof cookie; also called by the mobile apps, which send no Origin.
     "app/api/check-in/station/route.ts": "guarded",
+    // Station lists and room mode (docs/SESSION_CHECK_IN.md): the same station proof cookie.
+    "app/api/check-in/station/lists/route.ts": "guarded",
     // Anonymous; called by the feedback page and the mobile apps (JSON, no Origin).
     "app/api/feedback/route.ts": "guarded",
     "app/api/feedback/certificate/claim/route.ts": "guarded",
@@ -228,6 +230,10 @@ describe("inventory of state-changing route handlers", () => {
     // endpoint takes no credential and changes nothing.
     "app/api/wallet/apple/v1/devices/[deviceId]/registrations/[passTypeId]/[serial]/route.ts": "wallet-service",
     "app/api/wallet/apple/v1/log/route.ts": "wallet-service",
+    // MCP server (docs/MCP.md): a machine API bearer credential, never a
+    // cookie; a browser Origin other than the instance's is refused in
+    // lib/mcp/handler.ts (the transport's DNS-rebinding rule).
+    "app/api/mcp/route.ts": "machine-bearer",
   };
   const MUTATION_EXPORT = /export\s+(?:const|async\s+function|function)\s+(?:POST|PUT|PATCH|DELETE)\b|export\s+const\s+\{[^}]*\b(?:POST|PUT|PATCH|DELETE)\b[^}]*\}/;
   const root = process.cwd();
@@ -265,6 +271,14 @@ describe("inventory of state-changing route handlers", () => {
       if (decision === "bearer-secret") {
         expect(source, file).toContain("bearerSecretMatches(request.headers.get(\"authorization\")");
         expect(source, file).not.toMatch(/@\/lib\/auth"|next\/headers/);
+      }
+      if (decision === "machine-bearer") {
+        expect(source, file).toContain("handleMcpRequest(request)");
+        expect(source, file).not.toMatch(/@\/lib\/auth"|next\/headers/);
+        const handler = readFileSync(join(root, "lib/mcp/handler.ts"), "utf8");
+        expect(handler).toContain('authenticateApiCredential(request.headers.get("authorization"))');
+        expect(handler).toContain('isAllowedMcpOrigin(request.headers.get("origin"), request.url)');
+        expect(handler).not.toMatch(/from "@\/lib\/auth"|from "next\/headers"|cookies\(/);
       }
       if (decision === "wallet-service") {
         expect(source, file).toContain('from "@/lib/wallet/webService"');

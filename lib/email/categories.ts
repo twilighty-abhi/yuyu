@@ -63,6 +63,8 @@ export const OUTBOX_KIND_CATEGORIES = {
   "account-deletion-scheduled": "essential",
   "email-change-verification": "essential",
   "email-changed-notice": "essential",
+  // The one-hour link a guest without an account asked for at /my-data.
+  "guest-data-link": "essential",
   // Told to an organisation's owners and admins when a crew member deletes their account.
   "crew-removed-notice": "essential",
   // Notices to an organisation's owners about their own organisation's data.

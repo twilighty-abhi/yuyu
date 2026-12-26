@@ -47,6 +47,7 @@ import { cancelEventCollaboratorInvite } from "@/app/actions/event-collaborators
 import { deleteWebhookEndpoint } from "@/app/actions/webhooks";
 import { resetEmailTemplate } from "@/app/actions/email-templates";
 import { revokeApiCredential } from "@/app/actions/api-clients";
+import { updateMcpSettingsAction } from "@/app/actions/mcp-settings";
 import { requestIntegrationResyncAction } from "@/app/actions/integrations";
 import { updateOrganisationRetentionAction } from "@/app/actions/retention";
 import { GET as exportAttendees } from "@/app/api/exports/events/[eventId]/attendees/route";
@@ -176,6 +177,13 @@ const PROBES: Record<Exclude<OrgPermission, "org.transferOwnership">, (userId: s
       await revokeApiCredential({ organisationSlug: orgSlug, apiClientId: `missing-${suffix}`, credentialId: `missing-${suffix}` }),
       "Only the organisation owner can manage API access.",
       "For security, sign in again before changing API access.",
+    ),
+  // With the stale sign-in mocked above, turning MCP on stops at the fresh sign-in check and changes nothing.
+  "mcp.manage": async () =>
+    decide(
+      await updateMcpSettingsAction({ organisationSlug: orgSlug, enabled: true, toolGroups: ["events"] }),
+      "Only the organisation owner can change AI assistant settings.",
+      "For security, sign in again before giving AI assistants more access.",
     ),
   "emailTemplates.manage": async () =>
     decide(await resetEmailTemplate({ organisationSlug: orgSlug, kind: "layout" }), "You do not have permission to change email templates.", "ok"),

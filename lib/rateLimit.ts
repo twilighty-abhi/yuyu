@@ -99,7 +99,11 @@ export type Bucket =
   | "followRequestEmail"
   | "follow"
   | "followConfirm"
-  | "followerAnnouncement";
+  | "followerAnnouncement"
+  | "guestDataRequestIp"
+  | "guestDataRequestEmail"
+  | "guestDataAction"
+  | "guestDataActionIp";
 
 const limits: Record<Bucket, { max: number; windowMs: number }> = {
   global: { max: 300, windowMs: 60_000 },
@@ -335,6 +339,14 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   followConfirm: { max: 30, windowMs: 60_000 },
   // "Email N followers": at most once per event anyway; per organiser.
   followerAnnouncement: { max: 10, windowMs: 60 * 60_000 },
+  // Guests' data requests (/my-data, docs/ACCOUNT_DELETION.md#guests-without-an-account).
+  // A request may send a link, so it is limited per client address and per
+  // mailbox (and a repeat within five minutes sends nothing new).
+  guestDataRequestIp: { max: 20, windowMs: 60 * 60_000 },
+  guestDataRequestEmail: { max: 5, windowMs: 60 * 60_000 },
+  // Cancel and remove on the linked page: per link, and a wider cap per client address.
+  guestDataAction: { max: 30, windowMs: 60_000 },
+  guestDataActionIp: { max: 120, windowMs: 60_000 },
 };
 
 // Local fallback store

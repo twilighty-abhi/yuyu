@@ -22,6 +22,7 @@ import { cancelRsvpForUser } from "@/lib/core/rsvpCancel";
 import { approveRsvpForUser } from "@/lib/core/rsvpLifecycle";
 import { deleteRsvpForUser, restoreRsvpForUser } from "@/lib/core/rsvpAdmin";
 import { countConfirmedUnits } from "@/lib/teamUnits";
+import { MAX_CHECK_IN_LISTS } from "@/lib/checkInLists";
 import { countConfirmedForEvent } from "@/lib/rsvpCapacity";
 import { loadRsvpCounts } from "@/lib/dashboardHome";
 import { lookupAttendeesForCheckInForUser } from "@/lib/core/checkin";
@@ -995,6 +996,24 @@ describe.sequential("team registration integration", () => {
     expect(payloads).not.toContain("@example.test");
     expect(payloads).not.toContain(a.leader.ticketToken);
     await prisma.webhookEndpoint.deleteMany({ where: { organisationId } });
+  });
+
+  it("restores a team member checked in to more lists than the organiser's own cap", async () => {
+    const event = await createEvent({ capacity: 5 });
+    const ctx = await organiser(event);
+    const { leader, team } = await createTeam(event, "Busy crew");
+    const listCount = MAX_CHECK_IN_LISTS + 5;
+    await prisma.checkInList.createMany({ data: Array.from({ length: listCount }, (_, index) => ({ eventId: event.id, name: `Room ${index}`, sortOrder: index })) });
+    const lists = await prisma.checkInList.findMany({ where: { eventId: event.id }, select: { id: true } });
+    const at = new Date("2035-01-01T11:00:00.000Z");
+    await prisma.checkInListRecord.createMany({ data: lists.map((list) => ({ listId: list.id, rsvpId: leader.rsvpId, source: "venue-station", checkedInAt: at })) });
+
+    const deleted = await organiserDeleteTeam(ctx, team.id);
+    if (!deleted.ok || !deleted.data) throw new Error("team delete failed");
+    await expect(prisma.checkInListRecord.count({ where: { list: { eventId: event.id } } })).resolves.toBe(0);
+    await expect(restoreRsvpForUser(organiserId, { organisationSlug: orgSlug, undoId: deleted.data.undoId })).resolves.toEqual({ ok: true });
+    await expect(prisma.checkInListRecord.count({ where: { list: { eventId: event.id } } })).resolves.toBe(listCount);
+    await expectTeamInvariants(event);
   });
 
   it("restores members' custom check-in list records when a team deletion is undone", async () => {

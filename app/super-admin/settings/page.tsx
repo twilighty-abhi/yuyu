@@ -13,6 +13,8 @@ import { appleWebServiceUrl } from "@/lib/wallet/live";
 import { HostingCreditSettingsForm } from "@/components/super-admin/HostingCreditSettingsForm";
 import { PrivacySettingsForm } from "@/components/super-admin/PrivacySettingsForm";
 import { PageAnalyticsControl } from "@/components/super-admin/PageAnalyticsControl";
+import { GoogleSheetsSyncControl } from "@/components/super-admin/GoogleSheetsSyncControl";
+import { googleSheetsRedirectUri } from "@/lib/integrations/google/config";
 import { RetentionSettingsForm } from "@/components/super-admin/RetentionSettingsForm";
 import { InstanceBrandingSettingsForm } from "@/components/super-admin/InstanceBrandingSettingsForm";
 import { instanceLogoFromKey } from "@/lib/instanceBranding";
@@ -94,7 +96,7 @@ export default async function SuperAdminSettingsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Instance settings" description="Configure branding and the home page, email delivery, Google sign-in, backup status, wallet passes, the Notion app, operational alerts, the public hosting credit, retention, the privacy page and the legal pages for this instance. Secrets are encrypted and never displayed." actions={<HelpLink article="instance/settings" />} />
+      <PageHeader title="Instance settings" description="Configure branding and the home page, email delivery, Google sign-in, Google Sheets sync, backup status, wallet passes, the Notion app, operational alerts, the public hosting credit, retention, the privacy page and the legal pages for this instance. Secrets are encrypted and never displayed." actions={<HelpLink article="instance/settings" />} />
       {/* Saved values only; blank fields keep Yuyu's own branding (lib/instanceBranding.ts). */}
       <InstanceBrandingSettingsForm
         initial={{ name: settings?.instanceName ?? "", homePath: settings?.instanceHomePath ?? "" }}
@@ -117,6 +119,14 @@ export default async function SuperAdminSettingsPage() {
           backupRetentionDays: settings?.backupRetentionDays ? String(settings.backupRetentionDays) : "",
           hasSmtpPassword: Boolean(settings?.smtpPasswordEncrypted),
           hasGoogleClientSecret: Boolean(settings?.googleClientSecretEncrypted),
+        }}
+      />
+      {/* Off by default (docs/INTEGRATIONS.md, "Google Sheets"); uses the Google client above. */}
+      <GoogleSheetsSyncControl
+        initial={{
+          enabled: settings?.googleSheetsSyncEnabled ?? false,
+          googleClientConfigured: Boolean(google.clientId && google.hasSecret && !google.secretUnreadable),
+          redirectUri: googleSheetsRedirectUri(),
         }}
       />
       {/* Write-only: identifiers and the certificate expiry only (lib/wallet/settings.ts). */}

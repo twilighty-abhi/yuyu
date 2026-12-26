@@ -688,6 +688,14 @@ try {
     ...["PushSubscription_userId_fkey", "PushSubscription_rsvpId_fkey", "PushSubscription_mobileSessionId_fkey", "PushMessage_subscriptionId_fkey"].filter((name) => !pushConstraints.some((row) => row.conname === name && row.confdeltype === "c")).map((name) => `${name}:ON DELETE CASCADE`),
     ...["PushSubscription_endpointHash_userId_key", "PushSubscription_endpointHash_rsvpId_key", "PushMessage_subscriptionId_dedupeKey_key", "PushMessage_status_availableAt_idx"].filter((name) => !pushIndexNames.has(name)),
   );
+  // Push notifications, part 2 (20270210180000_push_app_channels): the FCM
+  // and APNs settings on the instance row.
+  const appPushColumnNames = ["fcmEnabled", "fcmProjectId", "fcmServiceAccountEncrypted", "apnsEnabled", "apnsTeamId", "apnsKeyId", "apnsBundleId", "apnsPrivateKeyEncrypted", "apnsSandbox"];
+  const appPushColumns = new Set((await prisma.$queryRaw`
+    SELECT column_name FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'InstanceSetting' AND column_name = ANY(${appPushColumnNames})
+  `).map((row) => row.column_name));
+  missing.push(...appPushColumnNames.filter((column) => !appPushColumns.has(column)).map((column) => `InstanceSetting.${column}`));
   // Session check-in (20270208180000_session_check_in): the two Event
   // switches, the session link and station flag on "CheckInList", the
   // cascading foreign key, the narrowed active-name index, and the

@@ -231,7 +231,7 @@ export const helpSections = [
       { slug: "instance/email-delivery", title: "Email delivery", summary: "How the outbox sends email, how bounces are handled (including a bounce mailbox), and what to do when it fails." },
       { slug: "instance/email-provider-webhooks", title: "Bounce reports from email providers", summary: "Let SES, Postmark, SendGrid, Mailgun or Brevo report bounces and spam complaints as they happen." },
       { slug: "instance/wallet-passes", title: "Wallet passes", summary: "Let guests add confirmed tickets to Apple Wallet and Google Wallet, and keep those passes up to date." },
-      { slug: "instance/push-notifications", title: "Push notifications", summary: "Generate the key pair, turn browser notifications on, and what the server needs to send them." },
+      { slug: "instance/push-notifications", title: "Push notifications", summary: "Turn on notifications for browsers and for the Android and iOS apps, and what the server needs to send them." },
       { slug: "instance/security-and-audit", title: "Security and the audit log", summary: "MFA adoption, API clients and the searchable record of important actions." },
       { slug: "instance/personal-data", title: "Personal data in Yuyu", summary: "What Yuyu stores about people, what people can download, and what goes away on its own." },
     ],

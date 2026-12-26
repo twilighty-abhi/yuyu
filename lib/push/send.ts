@@ -21,9 +21,13 @@ export type WebPushOutcome =
   /** The subscription is gone (unsubscribed or expired): delete it. */
   | { result: "gone"; status: number }
   /** Try again later (rate limited, the service is down, no answer). */
-  | { result: "retry"; reason: string; retryAfterMs?: number }
-  /** This message can never be delivered (refused as too large or malformed). */
-  | { result: "failed"; reason: string };
+  | { result: "retry"; reason: string; retryAfterMs?: number; channelFault?: boolean }
+  /**
+   * This message can never be delivered (refused as too large or malformed).
+   * `channelFault`: the push service refused our credentials or settings, not
+   * the device, so the failure does not count toward deleting the device.
+   */
+  | { result: "failed"; reason: string; channelFault?: boolean };
 
 export type WebPushRequest = {
   subscription: StoredWebPushSubscription;

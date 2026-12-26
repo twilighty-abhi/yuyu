@@ -1,13 +1,16 @@
 # Push notifications
 
-[Documentation index](README.md) · [Roadmap 2027, item 5.4](ROADMAP_2027.md#54-push-notifications--l) · [Features](FEATURES.md#push-notifications)
+[Documentation index](README.md) · [Features](FEATURES.md#push-notifications) · [Mobile API](MOBILE_API.md)
 
-People can turn on notifications on their browser or the installed web app
-and hear at once when something changes for them. This page is the design
-contract for roadmap item 5.4. Part 1 (`feat/push-web`) built the data, the
-queue, the per-device choices, web push and every notification; part 2
-(`feat/push-mobile`) adds the Android (FCM HTTP v1) and iOS (APNs) apps and
-the mobile API's device registration. The user guides are the help articles
+People can turn on notifications on their browser, the installed web app or
+the Yuyu apps and hear at once when something changes for them. This page
+is the design contract for roadmap item 5.4. Part 1 (`feat/push-web`) built
+the data, the queue, the per-device choices, web push and every
+notification; part 2 (`feat/push-mobile`) added the Android app channel
+(Firebase Cloud Messaging, HTTP v1), the iOS app channel (APNs with token
+authentication) and the mobile API's device registration
+([below](#the-yuyu-apps)). The Android and iOS app changes are planned in
+their own repositories. The user guides are the help articles
 `attending/push-notifications`, `guests/send-push` and
 `instance/push-notifications`.
 
@@ -40,9 +43,43 @@ once (people turn notifications on again). Every change is audited as
 `WEB_PUSH_SETTINGS_UPDATED` with what changed and how many devices were
 removed, never a key.
 
+### The app channels
+
+Each app channel is off by default and separate from web push, in the same
+settings section (`components/super-admin/AppPushSettingsForm.tsx`):
+
+- **Android app (Firebase Cloud Messaging).** The super admin pastes the
+  service account key file of the Firebase project the app is built with.
+  Yuyu keeps its `project_id` (shown) and the account's address and RSA
+  key, as AES-GCM ciphertext with a purpose prefix (never shown again).
+  The file's `token_uri` is ignored.
+- **iOS app (APNs).** The super admin enters the Team ID, the signing key's
+  Key ID and the app's bundle ID (shown), pastes the `.p8` signing key (a
+  P-256 key; never shown again; a blank key on a later save keeps the saved
+  one, but only while the Team ID and Key ID stay the same, because the key
+  belongs to them), and can choose **Apple's development service** for builds installed
+  from Xcode.
+- Each has its own switch, which needs saved credentials. Turning a channel
+  off keeps its phones; nothing is queued for them or sent until it is on
+  again.
+- A device token belongs to one Firebase project, or to one bundle ID and
+  APNs environment. Saving a different project, bundle ID or environment,
+  or removing the credentials, deletes that platform's phones (the app
+  registers again the next time it opens); a new key for the same project
+  or app keeps them.
+- Every change is audited as `APP_PUSH_SETTINGS_UPDATED` with the channel,
+  what changed, the identifiers and how many devices were removed, never a
+  key or the service account.
+
+Push is **on** when any channel is: notices are queued (only for devices of
+channels that are on), Account → Notifications opens, and organisers see
+**Send push**. Browsers can turn notifications on only while web push is on.
+
 ## Data
 
-Migration `20270209080000_push_notifications`.
+Migrations `20270209080000_push_notifications` (the tables and web push
+settings) and `20270210180000_push_app_channels` (the FCM and APNs settings
+on `InstanceSetting`; no enum values).
 
 ### `PushSubscription`
 
@@ -52,13 +89,13 @@ One browser or app with exactly one owner (CHECK `PushSubscription_one_owner`):
 | --- | --- |
 | `userId` | The account it belongs to (cascades with the account). |
 | `rsvpId` | Or one registration of a guest without an account, who turned notifications on from the ticket page (cascades with the registration). |
-| `mobileSessionId` | The app session that registered a device (part 2). Cascades, so deleting the session deletes the device; only for app platforms and accounts (CHECK). |
-| `platform` | `web`, `android` or `ios` (CHECK). Only `web` can be registered in part 1. |
-| `endpointEncrypted` | The endpoint URL with its `p256dh` and `auth` keys (web) or the device token (apps), as AES-GCM ciphertext with a purpose prefix. A bearer value: whoever holds it can send that browser notifications. |
-| `endpointHash` | Hex SHA-256 of the endpoint or token (CHECK on the shape). Finds a re-subscription of the same browser; unique per owner (`endpointHash, userId` and `endpointHash, rsvpId`). |
+| `mobileSessionId` | The app session that registered a phone. Cascades, so deleting the session deletes the device; only for app platforms and accounts (CHECK). Signing the app out, **Sign out everywhere**, a password change or a refresh-token reuse deletes the phone at once; a phone whose session was revoked or can no longer be refreshed gets nothing and is purged hourly. |
+| `platform` | `web`, `android` or `ios` (CHECK). Browsers register `web`; the apps register `android` or `ios` through the mobile API. |
+| `endpointEncrypted` | The endpoint URL with its `p256dh` and `auth` keys (web) or the FCM or APNs device token (apps, bound to its platform inside the ciphertext), as AES-GCM ciphertext with a purpose prefix. A bearer value: whoever holds it can send that browser or phone notifications. |
+| `endpointHash` | Hex SHA-256 of the endpoint, or of `<platform>:<token>` for a phone (CHECK on the shape). Finds a re-subscription of the same browser or phone; unique per owner (`endpointHash, userId` and `endpointHash, rsvpId`). |
 | `sessionVersion` | The account's `sessionVersion` when a browser subscribed. After **Sign out everywhere**, a password change or reset, MFA turned on or off, an email change or anything else that bumps it, the device is off: nothing more is sent to it and Account → Notifications does not list it. When someone signs in to the account in that browser again and opens Account → Notifications, the browser (which still holds the subscription) turns it back on. Stale account devices are deleted after 30 days. |
 | `mutedCategories` | Categories this device turned off (CHECK: known categories only). |
-| `label` | "Firefox on Android": browser family and system from the user agent, never the version string. |
+| `label` | "Firefox on Android": browser family and system from the user agent, never the version string. For a phone, the app's device name and the app ("Pixel 8 (Android app)"). |
 | `lastSuccessAt`, `failureCount` | Last delivery, and messages in a row that finally failed. |
 
 Limits: 20 devices per account and 5 per ticket (the oldest go first).
@@ -155,7 +192,9 @@ on (`components/push/SendPushCard.tsx`, `lib/core/push.ts`):
 - At delivery a message is **dropped** when its device has since turned the
   category off, the account signed out everywhere or asked to be deleted,
   and **failed** when it expired.
-- Each message is encrypted to the browser's own key (RFC 8291, `aes128gcm`)
+- Only rows of devices whose channel is on are claimed; the others stay
+  queued, and expire. Each message goes out on its device's channel.
+- **Web push.** Each message is encrypted to the browser's own key (RFC 8291, `aes128gcm`)
   with a fresh key pair and salt, and signed with VAPID (RFC 8292, ES256,
   12-hour tokens), on Node's crypto only (`lib/push/webPushCrypto.ts`,
   checked against RFC 8291's published example). `TTL` is the time left
@@ -168,11 +207,41 @@ on (`components/push/SendPushCard.tsx`, `lib/core/push.ts`):
   already deletes every web device), so it must not wipe devices. Five messages in a row
   that finally fail delete the device. A batch whose every message had to be
   retried ends the pass.
+- **Android (FCM HTTP v1, `lib/push/fcm.ts`).** The service account signs a
+  JWT for an OAuth access token from `oauth2.googleapis.com` (scope
+  `firebase.messaging`, cached until a minute before it expires; a refused
+  account is asked again after a minute), and each message is one `POST` to
+  `fcm.googleapis.com/v1/projects/<project>/messages:send` with the title,
+  body, `data` (`url`, `kind`, `tag`), `android.priority` (`HIGH` for
+  `essential`) and `android.ttl`. Only those two Google hosts are called,
+  with no redirects and a 10-second timeout. `404`/`UNREGISTERED` deletes
+  the phone; `401` forgets the access token and retries; `403` and
+  `THIRD_PARTY_AUTH_ERROR` fail the message as the channel's fault;
+  `SENDER_ID_MISMATCH` (one phone with a token from another Firebase
+  project, such as a debug build) fails it against that phone, like
+  `INVALID_ARGUMENT`; `429`/`5xx` retry. Concurrent sends share one access
+  token request.
+- **iOS (APNs token auth, `lib/push/apns.ts`).** One HTTP/2 connection per
+  pass to `api.push.apple.com` (or `api.sandbox.push.apple.com`), an ES256
+  provider token (`kid`, `iss`) reused for 50 minutes, and per message
+  `apns-topic` (the bundle ID), `apns-push-type: alert`, `apns-priority` (10
+  for `essential`, else 5), `apns-expiration` (the notice's expiry) and a
+  body of `aps.alert` (title, body), `sound` and `url`, `kind`, `tag`. `410`
+  deletes the phone; `400 BadDeviceToken` or `DeviceTokenNotForTopic` fails
+  the message and counts toward the phone (so a wrong environment setting
+  never wipes every phone at once); `403` (a refused provider token, or a
+  disallowed topic) is the channel's fault, `ExpiredProviderToken` signs a
+  new token and retries; `429`/`5xx` retry.
+- A failure the service blames on our credentials or settings
+  (`channelFault`) never counts toward deleting a device. Only FCM's error
+  code or Apple's `reason` is kept in `lastError`, from a fixed shape; the
+  token goes only into the request to Google or Apple.
 - Ten sends at a time, 100 per batch, at most 30 seconds per pass.
 
 Clean-up (hourly, `lib/retention.ts`): sent and failed rows after 7 days,
 pending rows past their expiry, ticket-page devices 7 days after their
-event ends, and account devices left stale by a session change for 30 days.
+event ends, account devices left stale by a session change for 30 days,
+and phones whose app session was revoked or can no longer be refreshed.
 
 ## Where people turn it on
 
@@ -195,6 +264,30 @@ The service worker (`/sw.js`, registered for scope `/`) shows the
 notification and opens its link. It accepts only a path on this site:
 anything else opens the home page.
 
+## The Yuyu apps
+
+Contract 1.10.0 of the mobile API (`docs/mobile-api.openapi.yaml`), through
+the same core as Account → Notifications (`lib/core/push.ts`):
+
+| Route | What it does |
+| --- | --- |
+| `GET /api/mobile/v1/me/push-devices` | Which app channels are on (`available.android`, `available.ios`), the categories with their wording, and the account's devices (browsers too) with `thisApp` marking the phone this app session registered. Never an endpoint or token. |
+| `POST /api/mobile/v1/me/push-devices` | Registers this phone: `platform` (`android` or `ios`), `token` (the FCM registration token, or the APNs device token in hex) and an optional `deviceName`. Idempotent for the same token; a new token from the same app session replaces the old one; a token another account registered becomes this account's (the other account's row is deleted). Keeps the device's categories. `409 CONFLICT` when the platform's channel is off. |
+| `PATCH /api/mobile/v1/me/push-devices/{deviceId}` | Sets the categories a device turned off. |
+| `DELETE /api/mobile/v1/me/push-devices/{deviceId}` | Removes a device. |
+
+Each acts on the caller's own devices only; anyone else's device is
+`NOT_FOUND`. A phone is tied to the app session that registered it and to
+the account's `sessionVersion`, so the app registers again after each
+sign-in, and whenever the platform gives it a new token. Changes use the
+`pushDevice` limit (30 a minute per account) beside the mobile API's own,
+and are personal preferences, not audited.
+
+A notification's tap target is `data.url` on Android and the top-level
+`url` on iOS: a path on this site, which the app opens in its own screens
+or the browser. `tag` is the notification's id, so a repeat replaces
+rather than stacks. Payloads never carry a token.
+
 ## Security
 
 - **Endpoints are input.** A subscription comes from the page, so the endpoint
@@ -206,10 +299,19 @@ anything else opens the home page.
   send; redirects are not followed; requests time out after 10 seconds and
   the response body is never read. The browser's `p256dh` key must be a
   point on P-256.
-- **Endpoints are bearer values**: encrypted at rest, never returned to a
-  browser (devices are named by id; "this browser" is found by the browser
-  re-sending its own endpoint, which only it holds), never logged, audited or
-  put in errors or exports.
+- **Endpoints and device tokens are bearer values**: encrypted at rest,
+  never returned to a browser or an app (devices are named by id; "this
+  browser" is found by the browser re-sending its own endpoint, which only
+  it holds), never logged, audited or put in errors or exports. App tokens
+  are checked for their platform's shape (FCM: letters, digits, `-`, `_`,
+  `:`; APNs: hex) before they are stored or placed in a request path.
+- **App channel credentials** (the FCM service account, the APNs signing
+  key) are write-only in Settings, AES-GCM ciphertext with a purpose prefix
+  under the domain-separated instance key, decrypted only by the worker to
+  send, and never in logs, audits, errors or the page.
+- **App devices follow the app session**: a phone registers only through a
+  live mobile session of its own account, and signing out, **Sign out
+  everywhere**, a password change or a refresh-token reuse deletes it.
 - **Ownership**: account actions act on the signed-in person's own devices;
   a browser another account had subscribed becomes the new account's (the
   old row is deleted), so a shared computer never shows one person's
@@ -230,10 +332,11 @@ anything else opens the home page.
 Both tables are in the [personal data registry](PERSONAL_DATA.md):
 
 - `PushSubscription`: the personal export's `pushDevices` section lists the
-  account's devices (description, platform, when added, last delivery,
-  categories turned off), never the endpoint, token or digest. Account
-  devices are deleted with the account; ticket-page devices when the
-  registration is anonymised (account deletion, retention) and 7 days after
-  the event.
+  account's devices, phones included (description, platform, when added,
+  last delivery, categories turned off), never the endpoint, token or
+  digest. Account devices are deleted with the account; ticket-page devices
+  when the registration is anonymised (account deletion, retention) and 7
+  days after the event; phones when their app session signs out or can no
+  longer be refreshed.
 - `PushMessage`: a transient queue, not exported, deleted with its device and
   purged after 7 days.

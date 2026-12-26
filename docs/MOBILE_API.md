@@ -245,6 +245,38 @@ The organisations the caller follows ([Followers](FOLLOWERS.md)): `{ organisatio
 
 Follow or unfollow an organisation by its public slug. `PUT` answers `{ status: "following" }` for an account with a verified address and `{ status: "confirmation_sent" }` otherwise (a confirmation link goes to the account's address; nothing changes until it is opened). `DELETE` answers `null`. Both are idempotent, `NOT_FOUND` for an unknown organisation, and rate limited per user (`follow`, shared with the website).
 
+### `GET /me/push-devices` and `POST /me/push-devices` (auth)
+
+Contract 1.10.0 ([Push notifications](PUSH_NOTIFICATIONS.md#the-yuyu-apps)).
+`GET` answers `{ available: { android, ios }, categories: [{ key, label, description }], devices: [PushDevice] }`:
+which app channels the server has on, every push category with its wording,
+and the account's devices (browsers too) with `thisApp` marking the phone
+this session registered. Never an endpoint or token.
+
+`POST` registers this phone: `{ "platform": "android" | "ios", "token": "…", "deviceName"?: "…" }`
+with the FCM registration token (Android) or the APNs device token in hex
+(iOS) → `{ device: PushDevice }`. Call it after every sign-in and whenever
+the platform hands the app a new token. Idempotent for the same token; a
+new token from the same session replaces the old one; a token another
+account registered moves to this one. The device's categories are kept.
+`409 CONFLICT` when the platform's channel is off (check `available`
+first); `400` for a token of the wrong shape. The phone lasts as long as
+this session: logout, logout-all, a password change or refresh-token reuse
+deletes it. Rate limited per user (`pushDevice`, 30 a minute, shared with
+the website). Never log the token.
+
+Notifications arrive with a title and a body. Android gets `data` with
+`url`, `kind` and `tag`; iOS gets `url`, `kind` and `tag` beside `aps`.
+`url` is a path on this instance to open; `tag` identifies the notification
+so a repeat replaces it. No payload carries a token.
+
+### `PATCH /me/push-devices/:deviceId` and `DELETE /me/push-devices/:deviceId` (auth)
+
+`PATCH { "mutedCategories": [PushCategory] }` sets the categories a device
+turned off → `{ device: PushDevice }`. `DELETE` removes it → `null`. Both
+act on the caller's own devices only (browsers included); anyone else's,
+and a device already removed, is `NOT_FOUND`.
+
 ### `GET /me/registrations` (auth)
 
 Built from the same records as the account Registrations page

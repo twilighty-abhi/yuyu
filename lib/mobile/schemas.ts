@@ -190,6 +190,30 @@ export const followResultDtoSchema = z.object({
   status: z.enum(["following", "confirmation_sent"]),
 }).strict();
 
+/** Push notification categories a device can turn off (docs/PUSH_NOTIFICATIONS.md; lib/push/categories.ts). */
+export const pushCategorySchema = z.enum(["essential", "event_messages", "org_announcements", "organiser"]);
+
+/** One of the caller's push devices: a browser or a phone. Never the endpoint or token (contract 1.10.0). */
+export const pushDeviceDtoSchema = z.object({
+  id: z.string(),
+  platform: z.enum(["web", "android", "ios"]),
+  label: z.string().nullable(),
+  createdAt: iso,
+  lastSuccessAt: iso.nullable(),
+  mutedCategories: z.array(pushCategorySchema),
+  /** Registered by the app session making this request. */
+  thisApp: z.boolean(),
+}).strict();
+
+/** The caller's push devices, which app channels this server has on, and the categories with their wording. */
+export const pushDevicesDtoSchema = z.object({
+  available: z.object({ android: z.boolean(), ios: z.boolean() }).strict(),
+  categories: z.array(z.object({ key: pushCategorySchema, label: z.string(), description: z.string() }).strict()),
+  devices: z.array(pushDeviceDtoSchema),
+}).strict();
+
+export const pushDeviceResultDtoSchema = z.object({ device: pushDeviceDtoSchema }).strict();
+
 export const registrationsDtoSchema = z.object({
   upcoming: z.array(registrationDtoSchema),
   past: z.array(registrationDtoSchema),

@@ -2929,6 +2929,25 @@ model InstanceSetting {
   /// The VAPID contact (`mailto:` or `https:`) push services may use to reach
   /// the operator. Null uses the instance's public address.
   webPushSubject              String?
+  /// Android app push through Firebase Cloud Messaging (HTTP v1,
+  /// docs/PUSH_NOTIFICATIONS.md, part 2). The Firebase project id is not a
+  /// secret; the service account's address and private key are kept only as
+  /// AES-GCM ciphertext and never leave the server. Off until a super admin
+  /// saves the service account and turns it on.
+  fcmEnabled                  Boolean   @default(false)
+  fcmProjectId                String?
+  fcmServiceAccountEncrypted  String?
+  /// iOS app push through the Apple Push Notification service with token
+  /// authentication (a .p8 signing key). Team id, key id and bundle id are
+  /// identifiers, not secrets; the signing key is kept only as AES-GCM
+  /// ciphertext. `apnsSandbox` sends to Apple's development service (apps
+  /// built from Xcode). Off until a super admin saves a key and turns it on.
+  apnsEnabled                 Boolean   @default(false)
+  apnsTeamId                  String?
+  apnsKeyId                   String?
+  apnsBundleId                String?
+  apnsPrivateKeyEncrypted     String?
+  apnsSandbox                 Boolean   @default(false)
   updatedAt                   DateTime  @updatedAt
 }
 

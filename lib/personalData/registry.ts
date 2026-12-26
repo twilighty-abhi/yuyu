@@ -889,7 +889,7 @@ export const personalDataRegistry = {
     exportForUser: { section: "pushDevices", load: loadPushDevices, note: "The account's devices: description, platform, when added, last delivery and the categories turned off. Never the endpoint, token or its digest." },
     deleteForUser: { action: "cascade", from: "User", note: "The account's devices are deleted with it; ticket-page devices of its registrations go when those are anonymised (the anonymise rule)." },
     anonymise: { target: "registration", run: deletePushSubscriptions, note: "Ticket-page devices of the registration are deleted, with their queued notifications." },
-    retention: { action: "expires", note: "Ticket-page devices are deleted 7 days after their event ends (lib/retention.ts) or when the registration is anonymised; any device after five failed notifications in a row, when its push service says it is gone, or when its owner turns notifications off." },
+    retention: { action: "expires", note: "Ticket-page devices are deleted 7 days after their event ends (lib/retention.ts) or when the registration is anonymised; any device after five failed notifications in a row, when its push service says it is gone, or when its owner turns notifications off; an app's phone when the app session that registered it signs out or can no longer be refreshed." },
   },
   PushMessage: {
     personal: true,

@@ -37,7 +37,8 @@ function deviceName(device: AccountPushDevice) {
   return device.platform === "web" ? "A browser" : device.platform === "ios" ? "iPhone or iPad app" : "Android app";
 }
 
-export function AccountPushSettings({ publicKey, devices }: { publicKey: string; devices: AccountPushDevice[] }) {
+/** `publicKey` is null when web push is off and only the app channels are on: browsers then can't turn it on. */
+export function AccountPushSettings({ publicKey, devices }: { publicKey: string | null; devices: AccountPushDevice[] }) {
   const router = useRouter();
   const { showToast } = useToast();
   const detected = useBrowserPushSupport();
@@ -47,7 +48,7 @@ export function AccountPushSettings({ publicKey, devices }: { publicKey: string;
   const [pending, startTransition] = useTransition();
 
   useEffect(() => {
-    if (detected !== "supported") return;
+    if (detected !== "supported" || !publicKey) return;
     let current = true;
     void (async () => {
       const subscription = await currentBrowserSubscription().catch(() => null);
@@ -62,10 +63,11 @@ export function AccountPushSettings({ publicKey, devices }: { publicKey: string;
     return () => {
       current = false;
     };
-  }, [detected, router]);
+  }, [detected, publicKey, router]);
 
   const turnOn = () =>
     startTransition(async () => {
+      if (!publicKey) return;
       const outcome = await subscribeThisBrowser(publicKey);
       if (!outcome.ok) {
         if (outcome.reason === "denied") setDenied(true);
@@ -108,7 +110,9 @@ export function AccountPushSettings({ publicKey, devices }: { publicKey: string;
           title={<span id="push-this-browser">This browser</span>}
           description="Get a notification on this device when something changes for you: you're in, an event is cancelled or moved, a session you starred moves, and messages from organisers. Email keeps arriving as before."
         />
-        {support === null ? null : support !== "supported" ? (
+        {!publicKey ? (
+          <Callout tone="info">Notifications in the browser are not available on this site. Turn them on in the Yuyu app instead.</Callout>
+        ) : support === null ? null : support !== "supported" ? (
           <Callout tone="info">{UNSUPPORTED[support]}</Callout>
         ) : thisDeviceId ? (
           <div className="flex flex-wrap items-center justify-between gap-3">

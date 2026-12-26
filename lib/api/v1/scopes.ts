@@ -18,13 +18,13 @@ export const API_SCOPES = [
   "participants:contact:read",
   "participants:answers:read",
   "checkins:read",
+  "mcp:use",
   // Writes (roadmap 7.1): each one is also listed in API_WRITE_SCOPES below.
   "registrations:write",
   "registrations:manage",
   "checkins:write",
   "events:write",
   "events:publish",
-  "mcp:use",
 ] as const;
 
 export type ApiScope = (typeof API_SCOPES)[number];
@@ -48,12 +48,12 @@ export const API_SCOPE_DESCRIPTIONS: Record<ApiScope, string> = {
   "participants:contact:read": "Personal data: with registrations:read, email addresses and a child's parent.",
   "participants:answers:read": "Personal data: registration questions and each person's answers.",
   "checkins:read": "Personal data: check-ins and undos as they happen, since a cursor.",
+  "mcp:use": "Connect an AI assistant through MCP. It can use only the tools your other scopes and the AI assistants settings allow.",
   "registrations:write": "Changes data: register people for events, with their name, email and answers.",
   "registrations:manage": "Changes data: cancel, approve, decline and promote registrations from the waitlist.",
   "checkins:write": "Changes data: check people in and undo check-ins.",
   "events:write": "Changes data: create draft events and edit drafts.",
   "events:publish": "Changes data: publish events, which puts them live.",
-  "mcp:use": "Connect an AI assistant through MCP. It can use only the tools your other scopes and the AI assistants settings allow.",
 };
 
 /*

@@ -33,12 +33,12 @@ Invalid, expired, revoked, and disabled credentials all receive the same generic
 | `participants:contact:read` | With `registrations:read`, add contact details with `include=contact`: the registration's email, and a child's parent |
 | `participants:answers:read` | Read an event's registration questions, and with `registrations:read` add answers by question key with `include=answers` |
 | `checkins:read` | Read an event's check-in changes since a cursor |
+| `mcp:use` | Connect an AI assistant to `POST /api/mcp` ([MCP](MCP.md)). Grants no `/api/v1` route and no data by itself: each MCP tool also needs its own scope above, and the organisation's owner must turn MCP on and allow the tool's group |
 | `registrations:write` | Register people for an event ([writes](#writes)) |
 | `registrations:manage` | Approve, decline, promote from the waitlist and cancel registrations |
 | `checkins:write` | Check registrations in and undo check-ins |
 | `events:write` | Create draft events and edit drafts |
 | `events:publish` | Publish an event |
-| `mcp:use` | Connect an AI assistant to `POST /api/mcp` ([MCP](MCP.md)). Grants no `/api/v1` route and no data by itself: each MCP tool also needs its own scope above, and the organisation's owner must turn MCP on and allow the tool's group |
 
 `participants:attendance:read` does not grant roster access by itself; it adds attendance to `participants:read` or `registrations:read`. Participant access does not include email, user IDs, registration answers, invitation data, feedback linkage, or ticket/check-in/certificate tokens.
 

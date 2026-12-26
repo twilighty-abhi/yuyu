@@ -17,6 +17,7 @@ import {
 import {
   MAX_REDIRECT_URIS,
   buildAuthorizationRedirect,
+  redirectDestinationLabel,
   checkRedirectUri,
   matchRegisteredRedirectUri,
 } from "@/lib/mcp/oauth/redirectUris";
@@ -239,14 +240,24 @@ export type ValidAuthorizationRequest = {
 export type AuthorizationCheck =
   /** Shown on Yuyu's page: the client or redirect URI cannot be trusted, so nothing is sent back. */
   | { kind: "invalid"; message: string }
-  /** Sent back to the client's redirect URI (RFC 6749 section 4.1.2.1). */
-  | { kind: "redirect"; redirectTo: string }
+  /**
+   * Belongs back at the client's redirect URI (RFC 6749 section 4.1.2.1).
+   * The page decides whether to send it (authorizationErrorDisposition):
+   * `clientHasConsented` says whether this client has ever completed a
+   * consent, and `destination` labels the redirect URI for a manual link.
+   */
+  | { kind: "redirect"; redirectTo: string; destination: string; clientHasConsented: boolean }
   | { kind: "ok"; request: ValidAuthorizationRequest };
 
 const STATE_PATTERN = /^[\x20-\x7e]+$/;
 
-function errorRedirect(redirectUri: string, origin: string, error: string, description: string, state: string | undefined): AuthorizationCheck {
-  return { kind: "redirect", redirectTo: buildAuthorizationRedirect(redirectUri, { error, error_description: description, state, iss: origin }) };
+function errorRedirect(redirectUri: string, origin: string, error: string, description: string, state: string | undefined, clientHasConsented: boolean): AuthorizationCheck {
+  return {
+    kind: "redirect",
+    redirectTo: buildAuthorizationRedirect(redirectUri, { error, error_description: description, state, iss: origin }),
+    destination: redirectDestinationLabel(redirectUri),
+    clientHasConsented,
+  };
 }
 
 /**
@@ -259,22 +270,24 @@ export async function checkAuthorizationRequest(params: AuthorizationRequestPara
   if (!isMcpClientIdShape(params.client_id)) return { kind: "invalid", message: "This assistant is not registered with Yuyu. Start connecting again from your assistant." };
   const client = await prisma.mcpOAuthClient.findUnique({
     where: { clientId: params.client_id },
-    select: { id: true, clientId: true, clientName: true, clientUri: true, redirectUris: true },
+    select: { id: true, clientId: true, clientName: true, clientUri: true, redirectUris: true, lastUsedAt: true },
   });
   if (!client) return { kind: "invalid", message: "This assistant is not registered with Yuyu, or its registration has expired. Start connecting again from your assistant." };
   if (!params.redirect_uri || !matchRegisteredRedirectUri(client.redirectUris, params.redirect_uri)) {
     return { kind: "invalid", message: "This sign-in link sends you to an address the assistant did not register. Nothing was shared." };
   }
   const redirectUri = params.redirect_uri;
+  // lastUsedAt is set only by a completed consent or a token exchange.
+  const consented = client.lastUsedAt !== null;
   const state = params.state && STATE_PATTERN.test(params.state) ? params.state : undefined;
-  if (params.state && !state) return errorRedirect(redirectUri, origin, "invalid_request", "The state parameter is invalid.", undefined);
-  if (params.response_type !== "code") return errorRedirect(redirectUri, origin, "unsupported_response_type", "Only the code response type is supported.", state);
+  if (params.state && !state) return errorRedirect(redirectUri, origin, "invalid_request", "The state parameter is invalid.", undefined, consented);
+  if (params.response_type !== "code") return errorRedirect(redirectUri, origin, "unsupported_response_type", "Only the code response type is supported.", state, consented);
   if (!params.code_challenge || params.code_challenge_method !== "S256" || !PKCE_CHALLENGE_PATTERN.test(params.code_challenge)) {
-    return errorRedirect(redirectUri, origin, "invalid_request", "PKCE with code_challenge_method S256 is required.", state);
+    return errorRedirect(redirectUri, origin, "invalid_request", "PKCE with code_challenge_method S256 is required.", state, consented);
   }
-  if (!isMcpResource(params.resource, origin)) return errorRedirect(redirectUri, origin, "invalid_target", "The resource must be this server's MCP endpoint.", state);
+  if (!isMcpResource(params.resource, origin)) return errorRedirect(redirectUri, origin, "invalid_target", "The resource must be this server's MCP endpoint.", state, consented);
   const scopes = parseRequestedMcpScopes(params.scope);
-  if (!scopes) return errorRedirect(redirectUri, origin, "invalid_scope", "The scope parameter is invalid.", state);
+  if (!scopes) return errorRedirect(redirectUri, origin, "invalid_scope", "The scope parameter is invalid.", state, consented);
   return {
     kind: "ok",
     request: {

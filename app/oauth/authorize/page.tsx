@@ -8,7 +8,7 @@ import { hasRecentAuthentication } from "@/lib/reauth";
 import { YuyuWordmark } from "@/components/chrome/SiteHeader";
 import { McpConsentForm } from "@/components/mcp/McpConsentForm";
 import { MCP_AUTHORIZE_PATH, mcpOAuthOrigin } from "@/lib/mcp/oauth/metadata";
-import { redirectDestinationLabel } from "@/lib/mcp/oauth/redirectUris";
+import { authorizationErrorDisposition, redirectDestinationLabel } from "@/lib/mcp/oauth/redirectUris";
 import { authorizationParamsFrom, checkAuthorizationRequest, loadConnectableOrganisations } from "@/lib/core/mcpOAuth";
 import { MCP_TOOL_GROUP_DEFINITIONS, allowedMcpToolGroups } from "@/lib/mcp/tools";
 
@@ -16,9 +16,13 @@ export const metadata: Metadata = { title: "Connect an AI assistant", robots: { 
 
 /**
  * The MCP OAuth consent screen (docs/MCP.md, "Consent"). An unknown client
- * or an unregistered redirect URI is shown here and never sent anywhere;
- * other request errors go back to the assistant (RFC 6749 section
- * 4.1.2.1). Signed-out people sign in first and come back. The member then
+ * or an unregistered redirect URI is shown here and never sent anywhere.
+ * Signed-out people sign in first and come back, before anything is sent
+ * anywhere, so this page is never an open redirector for strangers (RFC 9700
+ * section 4.11.2). Other request errors then go back to the assistant (RFC
+ * 6749 section 4.1.2.1) when it has completed a consent before; for a client
+ * that never has, the error is shown here with a link the member may follow
+ * (authorizationErrorDisposition). The member then
  * picks one organisation where MCP is on and what the assistant may read;
  * the Server Action re-checks everything.
  */
@@ -31,14 +35,24 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
   const params = authorizationParamsFrom(search);
   const check = await checkAuthorizationRequest(params, origin);
   if (check.kind === "invalid") return <Shell><Problem title="This link can't be used" message={check.message} /></Shell>;
-  if (check.kind === "redirect") redirect(check.redirectTo);
-  const request = check.request;
   const requestParams = params!;
   // Back to this exact request after signing in (lib/authRedirect.ts keeps it on this site).
   const here = `${MCP_AUTHORIZE_PATH}?${new URLSearchParams(requestParams).toString()}`;
 
   const session = await auth();
+  // Signed-out visitors sign in before anything is sent to the client's address.
   if (!session?.user?.id) redirect(`/login?callbackUrl=${encodeURIComponent(here)}`);
+  if (check.kind === "redirect") {
+    if (authorizationErrorDisposition({ signedIn: true, clientHasConsented: check.clientHasConsented }) === "redirect") redirect(check.redirectTo);
+    return (
+      <Shell>
+        <Problem title="This link can't be used" message="The assistant sent a request Yuyu cannot accept. Nothing was shared. Start connecting again from your assistant.">
+          <a href={check.redirectTo} rel="noopener noreferrer" className="text-body-ui text-ink underline underline-offset-2">Return to {check.destination}</a>
+        </Problem>
+      </Shell>
+    );
+  }
+  const request = check.request;
   const userId = session.user.id;
   const [organisations, user, recentSignIn] = await Promise.all([
     loadConnectableOrganisations(userId),
@@ -82,11 +96,12 @@ function Shell({ children }: { children: React.ReactNode }) {
   );
 }
 
-function Problem({ title, message }: { title: string; message: string }) {
+function Problem({ title, message, children }: { title: string; message: string; children?: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-2 rounded-2xl border border-line bg-canvas p-6 text-center shadow-raised sm:p-8">
       <h1 className="text-h1 text-ink">{title}</h1>
       <p className="text-body-ui text-ink-secondary">{message}</p>
+      {children}
     </div>
   );
 }

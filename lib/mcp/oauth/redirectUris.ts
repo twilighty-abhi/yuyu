@@ -114,3 +114,21 @@ export function buildAuthorizationRedirect(redirectUri: string, params: Record<s
   }
   return url.toString();
 }
+
+/**
+ * What the consent page does with a request error that RFC 6749 section
+ * 4.1.2.1 would send back to the client's registered redirect URI. Dynamic
+ * registration is open, so until a request comes from a signed-in member the
+ * page must not bounce anyone to an address a stranger registered (an open
+ * redirector, RFC 9700 section 4.11.2):
+ * - signed out: sign in first, never redirect;
+ * - signed in, and the client has completed a consent before: redirect;
+ * - signed in, and the client never has: show the error on Yuyu's page with
+ *   a link the member chooses to follow.
+ */
+export type AuthorizationErrorDisposition = "sign-in" | "redirect" | "show";
+
+export function authorizationErrorDisposition(input: { signedIn: boolean; clientHasConsented: boolean }): AuthorizationErrorDisposition {
+  if (!input.signedIn) return "sign-in";
+  return input.clientHasConsented ? "redirect" : "show";
+}

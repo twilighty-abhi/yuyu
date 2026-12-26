@@ -337,6 +337,8 @@ export const ORG_PERMISSIONS_COVERING_GRANT: Readonly<Record<EventPermission, re
   // Proposal review (docs/SPEAKER_CALL.md): owners and admins run the call and see every review.
   REVIEW_PROPOSALS: ["events.manage"],
   MANAGE_SPONSORS: ["events.manage"],
+  // Speaker portal (docs/SPEAKER_PORTAL.md): speakers' private addresses, answers, slides and tickets.
+  MANAGE_SPEAKERS: ["events.manage"],
   // Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): the shift rota, not the guest list.
   MANAGE_VOLUNTEERS: ["events.manage"],
 });

@@ -63,6 +63,10 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "sponsorStaffPasses", label: "Sponsor staff passes", group: "Organising", where: { sponsors: { some: { staffPasses: { some: {} } } } } },
   // Sponsor leads (docs/SPONSOR_PORTAL.md, "Leads"): lead capture is on for a sponsor, or a guest shared with one.
   { key: "sponsorLeads", label: "Sponsor lead capture", group: "Organising", where: { sponsors: { some: { OR: [{ boothCode: { not: null } }, { leads: { some: {} } }] } } } },
+  // Speaker portal (docs/SPEAKER_PORTAL.md): a speaker was invited to the portal.
+  { key: "speakerPortal", label: "Speaker portal", group: "Organising", where: { speakers: { some: { invitedAt: { not: null } } } } },
+  // Speaker tickets (docs/SPEAKER_PORTAL.md, "Speaker tickets"): a speaker holds a ticket outside capacity.
+  { key: "speakerTickets", label: "Speaker tickets", group: "Organising", where: { speakers: { some: { tickets: { some: {} } } } } },
   { key: "station", label: "Door station", group: "On the day", where: { checkInStationPinHash: { not: null } } },
   // Organisers' own lists; session lists (docs/SESSION_CHECK_IN.md) count under "sessionCheckIn".
   { key: "lists", label: "Custom check-in lists", group: "On the day", where: { checkInLists: { some: { sessionId: null } } } },

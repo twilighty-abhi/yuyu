@@ -128,9 +128,9 @@ export function ShareKitDialog({ target, context, onClose }: { target: ShareKitT
                 link={link}
               />
               {/*
-                Email hook (roadmap 4.5 and 6.2): once speakers and sponsors have a
-                private email address, pass it to shareKitEmailRecipient() and show
-                an organiser-pressed "Email kit" button here when it returns one.
+                Emailing a kit (roadmap 4.5 and 6.2) lives with the people who may
+                see the address: Event page → Speakers (MANAGE_SPEAKERS) and Event
+                page → Sponsors (MANAGE_SPONSORS) each have "Email share kit".
               */}
             </>
           ) : null}

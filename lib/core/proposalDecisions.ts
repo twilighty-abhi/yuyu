@@ -291,11 +291,17 @@ async function confirmedSpeakerOfSubmitter(tx: Prisma.TransactionClient, proposa
   return earlier?.eventSpeakerId ? { id: earlier.eventSpeakerId } : null;
 }
 
-/** A draft programme entry named as on the proposal; organisers complete and publish it. */
-async function createDraftSpeaker(tx: Prisma.TransactionClient, eventId: string, name: string): Promise<{ id: string }> {
+/**
+ * A draft programme entry named as on the proposal; organisers complete and
+ * publish it. It keeps the submitter's address as the speaker's private
+ * address, so organisers can invite them to the speaker portal
+ * (docs/SPEAKER_PORTAL.md) without typing it; nothing is sent until they do.
+ */
+async function createDraftSpeaker(tx: Prisma.TransactionClient, eventId: string, name: string, email: string): Promise<{ id: string }> {
   const max = await tx.eventSpeaker.aggregate({ where: { eventId }, _max: { sortOrder: true } });
+  const address = email.trim().toLowerCase();
   return tx.eventSpeaker.create({
-    data: { eventId, name, slug: await uniqueSpeakerSlug(tx, eventId, name), visibility: "DRAFT", sortOrder: (max._max.sortOrder ?? 0) + 1 },
+    data: { eventId, name, slug: await uniqueSpeakerSlug(tx, eventId, name), visibility: "DRAFT", sortOrder: (max._max.sortOrder ?? 0) + 1, email: address.length >= 3 && address.length <= 254 ? address : null },
     select: { id: true },
   });
 }
@@ -330,7 +336,7 @@ export async function respondToProposal(handle: ProposalHandle, input: unknown, 
           await tx.speakerProposal.update({ where: { id: proposal.id }, data: { status: "DECLINED", respondedAt: now } });
           return;
         }
-        const speaker = (await confirmedSpeakerOfSubmitter(tx, proposal)) ?? (await createDraftSpeaker(tx, target.eventId, proposal.submitterName));
+        const speaker = (await confirmedSpeakerOfSubmitter(tx, proposal)) ?? (await createDraftSpeaker(tx, target.eventId, proposal.submitterName, proposal.submitterEmail));
         if (proposal.eventSessionId) {
           await tx.eventSessionSpeaker.create({ data: { eventSessionId: proposal.eventSessionId, speakerId: speaker.id, sortOrder: 0 } });
         }

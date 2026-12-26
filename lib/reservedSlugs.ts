@@ -43,6 +43,7 @@ export const APP_ROUTE_SEGMENTS = [
   "proposal",
   "reset-password",
   "search",
+  "speaker",
   "sponsor",
   "styles",
   "submit",

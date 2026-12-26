@@ -125,7 +125,7 @@ export default async function EventPage({ params }: Props) {
         track: true,
         speakers: {
           where: { speaker: { visibility: ContentVisibility.PUBLISHED } },
-          include: { speaker: true },
+          include: { speaker: { select: { slug: true, name: true } } },
         },
       },
       orderBy: [{ startDateTime: "asc" }, { sortOrder: "asc" }],
@@ -133,6 +133,8 @@ export default async function EventPage({ params }: Props) {
     prisma.eventSpeaker.findMany({
       where: { eventId: event.id, ...published },
       orderBy: { sortOrder: "asc" },
+      // Public fields only: never the speaker portal's private address or link digest (docs/SPEAKER_PORTAL.md).
+      select: { id: true, slug: true, name: true, photoUrl: true, websiteUrl: true, headline: true, organisation: true },
     }),
     prisma.eventSponsor.findMany({
       where: { eventId: event.id, ...published },

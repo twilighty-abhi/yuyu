@@ -82,6 +82,8 @@ export async function sendRSVPConfirmation(params: {
   crew?: boolean;
   /** A confirmed sponsor staff pass (docs/SPONSOR_PORTAL.md): the sponsor's name, and the email is worded for booth staff. */
   staffPassSponsor?: string | null;
+  /** A confirmed speaker ticket (docs/SPEAKER_PORTAL.md): the email is worded for a speaker. */
+  speakerTicket?: boolean;
   /**
    * Children the parent registered in the same form (docs/FEATURES.md,
    * "Registering children"): each with their own ticket, listed in this one
@@ -97,6 +99,7 @@ export async function sendRSVPConfirmation(params: {
   const baseUrl = getBaseUrl();
   const crew = params.crew === true && params.status === "CONFIRMED";
   const staffSponsor = !crew && params.status === "CONFIRMED" && params.staffPassSponsor?.trim() ? params.staffPassSponsor.trim() : null;
+  const speaker = !crew && !staffSponsor && params.status === "CONFIRMED" && params.speakerTicket === true;
 
   const ticketUrl = params.checkInToken ? `${baseUrl}/ticket/${params.checkInToken}` : null;
   const safeTitle = escapeHtml(params.eventTitle);
@@ -124,18 +127,22 @@ export async function sendRSVPConfirmation(params: {
     statusText = "Pending Approval";
     statusMessage = "Your RSVP is pending organizer approval. We will let you know once it's reviewed.";
   }
-  const heading = crew ? "You're on the crew" : staffSponsor ? "Your staff pass" : `RSVP Status: ${statusText}`;
-  const subject = crew ? `You're on the crew for ${subjectTitle}` : staffSponsor ? `Your staff pass for ${subjectTitle}` : `RSVP ${statusText}: ${subjectTitle}`;
+  const heading = crew ? "You're on the crew" : staffSponsor ? "Your staff pass" : speaker ? "Your speaker ticket" : `RSVP Status: ${statusText}`;
+  const subject = crew ? `You're on the crew for ${subjectTitle}` : staffSponsor ? `Your staff pass for ${subjectTitle}` : speaker ? `Your speaker ticket for ${subjectTitle}` : `RSVP ${statusText}: ${subjectTitle}`;
   const introHtml = crew
     ? `You're on the crew for <strong>${safeTitle}</strong>. This is your crew ticket — show it at check-in.`
     : staffSponsor
       ? `<strong>${escapeHtml(staffSponsor)}</strong> named you as their staff for <strong>${safeTitle}</strong>. This is your staff pass — show it at check-in.`
-      : `Thank you for registering for <strong>${safeTitle}</strong>${params.teamName ? ` with team <strong>${escapeHtml(params.teamName)}</strong>` : ""}. ${statusMessage}`;
+      : speaker
+        ? `Thank you for speaking at <strong>${safeTitle}</strong>. This is your speaker ticket — show it at check-in.`
+        : `Thank you for registering for <strong>${safeTitle}</strong>${params.teamName ? ` with team <strong>${escapeHtml(params.teamName)}</strong>` : ""}. ${statusMessage}`;
   const introText = crew
     ? `You're on the crew for "${params.eventTitle}". This is your crew ticket — show it at check-in.`
     : staffSponsor
       ? `${staffSponsor} named you as their staff for "${params.eventTitle}". This is your staff pass — show it at check-in.`
-      : `Thank you for registering for "${params.eventTitle}"${params.teamName ? ` with team "${params.teamName}"` : ""}. ${statusMessage}`;
+      : speaker
+        ? `Thank you for speaking at "${params.eventTitle}". This is your speaker ticket — show it at check-in.`
+        : `Thank you for registering for "${params.eventTitle}"${params.teamName ? ` with team "${params.teamName}"` : ""}. ${statusMessage}`;
 
   // Wallet passes only for confirmed tickets; a crew ticket is one too.
   const walletAvailability = params.status === "CONFIRMED" ? await walletAvailabilityForEmail(params.organisationId) : { apple: false, google: false };
@@ -177,7 +184,7 @@ export async function sendRSVPConfirmation(params: {
     <html>
       <head>
         <meta charset="utf-8">
-        <title>${crew ? `Crew ticket: ${safeTitle}` : staffSponsor ? `Staff pass: ${safeTitle}` : `RSVP ${statusText}: ${safeTitle}`}</title>
+        <title>${crew ? `Crew ticket: ${safeTitle}` : staffSponsor ? `Staff pass: ${safeTitle}` : speaker ? `Speaker ticket: ${safeTitle}` : `RSVP ${statusText}: ${safeTitle}`}</title>
       </head>
       <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8f9fa; margin: 0; padding: 20px; color: #1c1b1f;">
         <div style="max-width: 600px; margin: 40px auto; background-color: #ffffff; border-radius: 16px; border: 1px solid #e0e0e0; box-shadow: 0 4px 12px rgba(0,0,0,0.05); overflow: hidden;">
@@ -231,14 +238,16 @@ export async function sendRSVPConfirmation(params: {
     </html>
   `;
 
-  const text = `${crew ? `Crew ticket: ${params.eventTitle}` : staffSponsor ? `Staff pass: ${params.eventTitle}` : `RSVP ${statusText}: ${params.eventTitle}`}\n\n${salutation.text}\n\n${introText}${eventDetails ? `\n\nEvent details\nStarts: ${eventDetails.startsAt}\nEnds: ${eventDetails.endsAt}${eventDetails.location ? `\nLocation: ${eventDetails.location}` : ""}` : ""}${calendarUrl ? `\n\nAdd to Google Calendar: ${calendarUrl}\nAn .ics calendar invite is also attached for other calendar apps.` : ""}${ticketUrl && params.status === "CONFIRMED" ? `\n\nView your ticket here: ${ticketUrl}${walletText}` : ""}${childrenText}${notAdded ? `\n\n${notAdded}` : ""}\n\nBest regards,\n${emailSenderName()}`;
+  const text = `${crew ? `Crew ticket: ${params.eventTitle}` : staffSponsor ? `Staff pass: ${params.eventTitle}` : speaker ? `Speaker ticket: ${params.eventTitle}` : `RSVP ${statusText}: ${params.eventTitle}`}\n\n${salutation.text}\n\n${introText}${eventDetails ? `\n\nEvent details\nStarts: ${eventDetails.startsAt}\nEnds: ${eventDetails.endsAt}${eventDetails.location ? `\nLocation: ${eventDetails.location}` : ""}` : ""}${calendarUrl ? `\n\nAdd to Google Calendar: ${calendarUrl}\nAn .ics calendar invite is also attached for other calendar apps.` : ""}${ticketUrl && params.status === "CONFIRMED" ? `\n\nView your ticket here: ${ticketUrl}${walletText}` : ""}${childrenText}${notAdded ? `\n\n${notAdded}` : ""}\n\nBest regards,\n${emailSenderName()}`;
 
 
   const templateKind: EmailTemplateKindId | null = crew
     ? "crew-ticket"
     : staffSponsor
       ? "sponsor-staff-pass"
-      : params.status === "CONFIRMED"
+      : speaker
+        ? "speaker-ticket"
+        : params.status === "CONFIRMED"
       ? "registration-confirmed"
       : params.status === "WAITLISTED"
         ? "registration-waitlisted"

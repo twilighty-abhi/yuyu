@@ -11,6 +11,7 @@ export const PERMISSION_OPTIONS: ReadonlyArray<{ value: EventPermission; label: 
   { value: "PUBLISH_AND_SCHEDULE", label: "Publish and schedule", description: "Publish and manage schedule" },
   { value: "JUDGE", label: "Judge", description: "Score hackathon submissions (judging workspace only)" },
   { value: "MANAGE_SPONSORS", label: "Sponsors", description: "Manage sponsor contacts, portal links, profile changes and deliverables" },
+  { value: "MANAGE_SPEAKERS", label: "Speakers", description: "Manage speakers' private emails, portal links, profile changes, questions, slides and speaker tickets" },
   { value: "MANAGE_VOLUNTEERS", label: "Volunteers", description: "Plan volunteer shifts, assign crew, check crew in to shifts and send shift emails" },
   { value: "REVIEW_PROPOSALS", label: "Review proposals", description: "Score and comment on call-for-speakers proposals (proposal review only)" },
 ];

@@ -745,14 +745,23 @@ export async function saveSession(
   // Starred sessions that move notify their guests' push devices (docs/PUSH_NOTIFICATIONS.md).
   const startsBefore = parsed.data.id ? effectiveStarts(await loadProgrammeSessions(prisma, c.event.id)) : null;
   const { session: savedSession, releasedSlides } = await prisma.$transaction(async (tx) => {
+    const before = parsed.data.id
+      ? await tx.eventSession.findUnique({ where: { id: parsed.data.id }, select: { startDateTime: true, endDateTime: true, trackId: true } })
+      : null;
     const session = parsed.data.id
       ? await tx.eventSession.update({ where: { id: parsed.data.id }, data })
       : await tx.eventSession.create({
           data: { eventId: c.event.id, ...data },
         });
     // Speaker portal (docs/SPEAKER_PORTAL.md): a speaker who stays on the
-    // session keeps their confirmation; one taken off it loses their slides
-    // for it.
+    // session keeps their confirmation while its room (track) and time stay
+    // the same; a moved session asks them to confirm again. One taken off it
+    // loses their slides for it. Live delays (delayMinutes) are not a move.
+    const sameSlot =
+      before !== null &&
+      before.startDateTime.getTime() === session.startDateTime.getTime() &&
+      before.endDateTime.getTime() === session.endDateTime.getTime() &&
+      before.trackId === session.trackId;
     const previous = await tx.eventSessionSpeaker.findMany({
       where: { eventSessionId: session.id },
       select: { speakerId: true, confirmedAt: true },
@@ -767,7 +776,7 @@ export async function saveSession(
           eventSessionId: session.id,
           speakerId,
           sortOrder,
-          confirmedAt: confirmedAt.get(speakerId) ?? null,
+          confirmedAt: sameSlot ? (confirmedAt.get(speakerId) ?? null) : null,
       })),
     });
     const removedSpeakers = previous.map((link) => link.speakerId).filter((speakerId) => !parsed.data.speakerIds.includes(speakerId));

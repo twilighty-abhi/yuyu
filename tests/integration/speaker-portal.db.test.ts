@@ -12,7 +12,19 @@ const identity = vi.hoisted(() => {
 const sent = vi.hoisted(() => ({ invites: [] as Array<Record<string, unknown>>, kits: [] as Array<Record<string, unknown>> }));
 const webhooks = vi.hoisted(() => ({ emitted: [] as Array<Record<string, unknown>> }));
 vi.mock("@/lib/auth", () => ({ auth: async () => (identity.id ? { user: { id: identity.id } } : null) }));
-vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, isUserRateLimited: async () => false, isRegistrationRateLimited: async () => false, isTokenActionRateLimited: async () => false }));
+const limits = vi.hoisted(() => ({
+  calls: [] as unknown[][],
+  record(kind: string, args: unknown[]) {
+    this.calls.push([kind, ...args]);
+    return false;
+  },
+}));
+vi.mock("@/lib/actionRateLimit", () => ({
+  isActionRateLimited: async (...args: unknown[]) => limits.record("action", args),
+  isUserRateLimited: async (...args: unknown[]) => limits.record("user", args),
+  isRegistrationRateLimited: async () => false,
+  isTokenActionRateLimited: async (...args: unknown[]) => limits.record("token", args),
+}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/outboxWorker", () => ({ startOutboxWorker: vi.fn() }));
 vi.mock("@/lib/email/speakerPortal", () => ({
@@ -421,6 +433,31 @@ describe.sequential("speaker portal", () => {
       expect(saved.ok).toBe(true);
       expect((await prisma.eventSessionSpeaker.findFirstOrThrow({ where: { speakerId: speaker.id, eventSessionId: session.id } })).confirmedAt).not.toBeNull();
     });
+
+    it("asks the speaker to confirm again when an organiser moves the session to another time or room", async () => {
+      const event = await makeEvent();
+      const { speaker, sessions } = await makeSpeaker(event.id);
+      const token = await invited(event, speaker.id);
+      const session = sessions[0]!;
+      const otherRoom = await prisma.eventScheduleTrack.create({ data: { eventId: event.id, name: "Side room" } });
+      const link = () => prisma.eventSessionSpeaker.findFirstOrThrow({ where: { speakerId: speaker.id, eventSessionId: session.id } });
+      const base = { ...target(event), id: session.id, title: session.title, type: "Talk", speakerIds: [speaker.id], visibility: "PUBLISHED" };
+      const later = (date: Date) => new Date(date.getTime() + 30 * 60_000).toISOString();
+      const moves = [
+        { startDateTime: later(session.startDateTime), endDateTime: later(session.endDateTime), trackId: session.trackId },
+        { startDateTime: session.startDateTime.toISOString(), endDateTime: later(session.endDateTime), trackId: session.trackId },
+        { startDateTime: session.startDateTime.toISOString(), endDateTime: session.endDateTime.toISOString(), trackId: otherRoom.id },
+      ];
+      for (const move of moves) {
+        await prisma.eventSessionSpeaker.updateMany({ where: { eventSessionId: session.id }, data: { confirmedAt: null } });
+        await prisma.eventSession.update({ where: { id: session.id }, data: { startDateTime: session.startDateTime, endDateTime: session.endDateTime, trackId: session.trackId } });
+        expect((await confirmSpeakerSession(tokenCredential(token), { sessionId: session.id })).ok).toBe(true);
+        expect((await link()).confirmedAt).not.toBeNull();
+        as(ownerId);
+        expect((await saveSession({ ...base, ...move })).ok).toBe(true);
+        expect((await link()).confirmedAt).toBeNull();
+      }
+    });
   });
 
   describe("private questions", () => {
@@ -448,6 +485,23 @@ describe.sequential("speaker portal", () => {
   });
 
   describe("slides", () => {
+    it("limit uploads per link or per person, with only a wide per-address bucket for links", async () => {
+      const event = await makeEvent();
+      const { speaker, sessions } = await makeSpeaker(event.id, { email: speakerUserEmail.toLowerCase() });
+      const token = await invited(event, speaker.id);
+      const part = () => new File([new TextEncoder().encode("%PDF-1.7\n")], "part");
+      limits.calls.length = 0;
+      await uploadSlidesChunk(tokenCredential(token), { sessionId: sessions[0]!.id, uploadId: randomUUID(), index: "0" }, part());
+      expect(limits.calls).toEqual([["token", "speakerPortalUpload", "speakerPortalUploadIp", token]]);
+      limits.calls.length = 0;
+      await uploadSlidesChunk({ kind: "account", userId: speakerUserId, speakerId: speaker.id }, { sessionId: sessions[0]!.id, uploadId: randomUUID(), index: "0" }, part());
+      expect(limits.calls).toEqual([["user", "speakerPortalUpload", speakerUserId]]);
+      // Other portal changes keep the usual action bucket (per address and per credential).
+      limits.calls.length = 0;
+      await confirmSpeakerSession(tokenCredential(token), { sessionId: sessions[0]!.id });
+      expect(limits.calls).toEqual([["action", "action", token]]);
+    });
+
     it("upload in parts, stay private until shown, and are served only for live, published sessions", async () => {
       const event = await makeEvent();
       const { speaker, sessions } = await makeSpeaker(event.id);

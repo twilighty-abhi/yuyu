@@ -3,7 +3,7 @@ import "server-only";
 import { ContentVisibility, Prisma, RegistrationFieldType, SpeakerRevisionStatus } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/app/actions/org";
-import { isActionRateLimited } from "@/lib/actionRateLimit";
+import { isActionRateLimited, isTokenActionRateLimited, isUserRateLimited } from "@/lib/actionRateLimit";
 import { recordAuditEvent } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import { createSafeWebpDerivative } from "@/lib/imageValidation";
@@ -322,9 +322,22 @@ function revalidateForOrganisers(speaker: PortalSpeaker) {
   revalidatePath(`/dashboard/${speaker.event.organisation.slug}/event/${speaker.event.id}`);
 }
 
+/**
+ * Portal uploads (photo and slides chunks) are limited per portal link, or per
+ * signed-in person, with only a venue-sized per-address bucket for links:
+ * many speakers may upload from one venue or company network, and one slides
+ * file is several chunk requests. Other portal changes use the usual action
+ * bucket, per address and per credential.
+ */
+async function portalRateLimited(credential: SpeakerCredential, bucket: "action" | "upload"): Promise<boolean> {
+  if (bucket === "action") return isActionRateLimited("action", rateSubject(credential));
+  if (credential.kind === "token") return isTokenActionRateLimited("speakerPortalUpload", "speakerPortalUploadIp", credential.token);
+  return isUserRateLimited("speakerPortalUpload", credential.userId);
+}
+
 async function gate(credential: SpeakerCredential, bucket: "action" | "upload", now: Date): Promise<{ ok: true; speaker: PortalSpeaker } | { ok: false; error: string }> {
   if (!credentialShapeOk(credential)) return { ok: false, error: CLOSED };
-  if (await isActionRateLimited(bucket, rateSubject(credential))) return { ok: false, error: bucket === "upload" ? "Too many uploads. Please try again shortly." : "Too many changes. Please try again shortly." };
+  if (await portalRateLimited(credential, bucket)) return { ok: false, error: bucket === "upload" ? "Too many uploads. Please try again shortly." : "Too many changes. Please try again shortly." };
   const speaker = await speakerForCredential(credential, now);
   return speaker ? { ok: true, speaker } : { ok: false, error: CLOSED };
 }

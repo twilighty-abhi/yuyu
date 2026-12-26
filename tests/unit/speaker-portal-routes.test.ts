@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   loadSlides: vi.fn(),
   loadPublicSlides: vi.fn(),
   auth: vi.fn(),
+  rateLimit: vi.fn(),
   notFound: vi.fn(() => {
     throw new Error("NEXT_NOT_FOUND");
   }),
@@ -15,6 +16,7 @@ vi.mock("@/lib/core/speakerPortalPublic", () => ({ loadSpeakerPortalView: mocks.
 vi.mock("@/lib/core/speakerPortal", () => ({ loadSpeakerSlidesForUser: mocks.loadSlides }));
 vi.mock("@/lib/core/speakerSlidesPublic", () => ({ loadPublicSessionSlides: mocks.loadPublicSlides }));
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
+vi.mock("@/lib/rateLimit", () => ({ checkRateLimitById: mocks.rateLimit, getClientIpFromHeaders: () => "203.0.113.9" }));
 vi.mock("@/lib/publicUrl", () => ({ getRequestOrigin: async () => "https://events.example.test" }));
 vi.mock("@/components/speaker-portal/SpeakerPortalBody", () => ({ SpeakerPortalBody: () => null }));
 
@@ -66,6 +68,8 @@ describe("slides downloads", () => {
     mocks.loadSlides.mockReset();
     mocks.loadPublicSlides.mockReset();
     mocks.auth.mockReset();
+    mocks.rateLimit.mockReset();
+    mocks.rateLimit.mockResolvedValue(true);
   });
 
   it("gives organisers a sandboxed attachment and everyone else the same empty 404", async () => {
@@ -90,6 +94,25 @@ describe("slides downloads", () => {
     const hidden = await publicSlides(new Request("https://events.example.test/x"), { params: Promise.resolve({ resourceId: "r2" }) });
     expect(hidden.status).toBe(404);
     expect(hidden.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  it("limits public downloads per client address before reading any file", async () => {
+    mocks.rateLimit.mockResolvedValueOnce(false);
+    const limited = await publicSlides(new Request("https://events.example.test/x"), { params: Promise.resolve({ resourceId: "r1" }) });
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("Retry-After")).toBe("60");
+    expect(limited.headers.get("Cache-Control")).toBe("no-store");
+    expect(mocks.rateLimit).toHaveBeenCalledWith("slidesDownload", "ip:203.0.113.9");
+    expect(mocks.loadPublicSlides).not.toHaveBeenCalled();
+  });
+
+  it("sends the stored bytes unchanged, whole buffers and views alike", async () => {
+    const backing = new Uint8Array([0, ...PDF, 0]);
+    for (const body of [Uint8Array.from(PDF), backing.subarray(1, 1 + PDF.length)]) {
+      mocks.loadPublicSlides.mockResolvedValueOnce({ body, fileName: "talk (final).pdf" });
+      const response = await publicSlides(new Request("https://events.example.test/x"), { params: Promise.resolve({ resourceId: "r1" }) });
+      expect(new Uint8Array(await response.arrayBuffer())).toEqual(PDF);
+    }
   });
 
   it("answers a storage failure with a plain 500", async () => {

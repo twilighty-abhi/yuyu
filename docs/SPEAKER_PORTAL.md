@@ -40,7 +40,7 @@ Migration `20270209110000_speaker_portal` (additive).
 | `EventSpeaker.email` | The speaker's private address, lower case (CHECK `EventSpeaker_email_lower`, 3 to 254 characters). Set by an organiser, or from the proposal when a speaker confirms an accepted talk (`createDraftSpeaker`, `lib/core/proposalDecisions.ts`). Never on a public page, in a webhook, in the machine API or in MCP. Indexed for Account → Speaking |
 | `EventSpeaker.portalTokenHash` | Hex SHA-256 of the portal link (CHECK `EventSpeaker_portal_token_hash_shape`, unique). Null until the first invitation and after access is turned off |
 | `EventSpeaker.invitedAt`, `lastOpenedAt` | When the latest link was sent and when the portal was last opened (recorded at most once an hour) |
-| `EventSessionSpeaker.confirmedAt` | When the speaker confirmed that session. Kept when an organiser saves the session with the speaker still on it |
+| `EventSessionSpeaker.confirmedAt` | When the speaker confirmed that session. Kept when an organiser saves the session with the speaker still on it and the same start, end and track (room); cleared when the save moves the session, so the speaker confirms the new room and time. A live delay (`delayMinutes`) keeps it |
 | `EventSpeakerRevision` | A proposed profile change (name, headline, organisation, sanitised bio, links, and `photoUrl` only when a new photo was sent). `status` `PENDING`, `APPROVED` or `REJECTED` (new enum type `SpeakerRevisionStatus`); CHECK `EventSpeakerRevision_review_shape`: reviewed exactly when not pending. Partial unique index `EventSpeakerRevision_one_pending`: one pending change per speaker. Reviewer `ON DELETE SET NULL` |
 | `EventSpeakerQuestion` | The event's private questions, with the same columns and `settings` shape as `EventRegistrationField` (at most 20 per event, counted under the `Event` row lock) |
 | `EventSpeakerAnswer` | One speaker's answer to one question (unique per speaker and question), stored like registration answers |
@@ -160,9 +160,12 @@ be served. Never other speakers, guests or anything else from the dashboard.
 - **Share kit.** The speaker's kit from [share kits](FEATURES.md#share-kits)
   once the speaker is published and the event's kits are on.
 
-Portal actions are Server Actions (same-origin only), rate limited per client
-address and per link or account (`action`, or `upload` for a photo or a
-slides part), and audited without a user: `SPEAKER_PROFILE_CHANGE_SUBMITTED`
+Portal actions are Server Actions (same-origin only) and rate limited. Most
+use `action`, per client address and per link or account. A photo or a
+slides part uses `speakerPortalUpload` per link (or per signed-in person)
+plus, for links only, the much wider `speakerPortalUploadIp` per client
+address, so speakers behind one venue or company network do not share one
+small budget (a 25 MB slides file is seven parts). They are audited without a user: `SPEAKER_PROFILE_CHANGE_SUBMITTED`
 or `SPEAKER_PROFILE_UPDATED`, `SPEAKER_SESSION_CONFIRMED`,
 `SPEAKER_ANSWERS_SAVED` (count only), `SPEAKER_SLIDES_UPLOADED`,
 `SPEAKER_SLIDES_REMOVED`.
@@ -209,7 +212,11 @@ slides as a download, other resources as an outside link (`http(s)` only).
 Both slides routes answer with an attachment, `Content-Type: application/pdf`,
 `Content-Security-Policy: sandbox; default-src 'none'`,
 `X-Content-Type-Options: nosniff`, `no-store` and `no-referrer`.
-`/api/uploads` never serves these keys.
+`/api/uploads` never serves these keys. Each public download reads the whole
+file, so the public route has its own `slidesDownload` bucket (30 a minute per
+client address, checked before any read; 429 with `Retry-After`). It stays
+`no-store` rather than cached, because an organiser may hide slides at any
+time.
 
 ## Speaker tickets
 

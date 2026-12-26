@@ -18,7 +18,11 @@ export function slidesNotFound() {
 }
 
 export function slidesAttachment(file: { body: Uint8Array; fileName: string }, cache: "private" | "public") {
-  return new Response(Uint8Array.from(file.body).buffer, {
+  // Hand the bytes over as they are when they fill their own buffer (no copy
+  // of a file that may be 25 MB); a view into a larger buffer is copied.
+  const { body } = file;
+  const bytes = body.byteOffset === 0 && body.byteLength === body.buffer.byteLength && body.buffer instanceof ArrayBuffer ? body.buffer : Uint8Array.from(body).buffer;
+  return new Response(bytes, {
     headers: {
       // Stored only after its bytes were checked as a PDF (lib/speakerPortal.ts `looksLikePdf`).
       "Content-Type": "application/pdf",

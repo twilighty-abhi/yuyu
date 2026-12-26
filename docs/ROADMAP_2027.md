@@ -95,18 +95,19 @@ preferences and what organisers see) and [Decisions](DECISIONS.md)
 
 ### 1.3 Bounce and complaint handling · L
 
-**Status: part 1 built** (`feat/email-bounces`): send-time SMTP
+**Status: built, all three parts** (`feat/email-bounces`,
+`feat/email-bounce-mailbox`, `feat/email-provider-events`): see
+[Features](FEATURES.md) and the design contract
+[Bounce handling](EMAIL_BOUNCES.md). Part 1: send-time SMTP
 classification, `EmailSuppression`, the hard, soft and complaint rules,
 enforcement at delivery, `EventBroadcast.bouncedCount`, the super-admin Email
-page (lookup, removal, rates, alert thresholds) and the organiser's marker
-are described in [Bounce handling](EMAIL_BOUNCES.md). Parts 2
-(`feat/email-bounce-mailbox`) and 3 (`feat/email-provider-events`) add the
-other two sources and record through `lib/core/emailSuppressions.ts`.
-**Part 3 built** (`feat/email-provider-events`): the provider webhooks and
-the signed `X-Yuyu-Ref` message reference that matches a late report to its
-organisation and broadcast ([Bounce handling](EMAIL_BOUNCES.md#provider-webhooks)).
-Whichever of parts 2 and 3 merges last moves this item to
-[Features](FEATURES.md) and deletes it here.
+page (lookup, removal, rates, alert thresholds) and the organiser's marker.
+Part 2: [the bounce mailbox](EMAIL_BOUNCES.md#the-bounce-mailbox). Part 3:
+the provider webhooks and the signed `X-Yuyu-Ref` message reference that
+matches a late report to its organisation and broadcast
+([Provider webhooks](EMAIL_BOUNCES.md#provider-webhooks)). All three record
+through `lib/core/emailSuppressions.ts` and count a message's hard bounce or
+complaint once across sources (`EmailFeedbackReceipt`).
 
 **Problem.** Mail to dead addresses keeps being sent, which harms the
 instance's sender reputation, and spam complaints are invisible.
@@ -510,6 +511,15 @@ data, `registrations:read`, `participants:contact:read`,
 `checkins:read` (check-in changes since a cursor), each recorded as a
 disclosure in the personal data registry. Every read in this item is built;
 the writes and their infrastructure below are still planned.
+
+**Built (third part):** the core actor the writes need (`lib/core/actor.ts`):
+the registration, cancel, approve, reject, promote, check-in and undo, draft
+event and publish mutations take a user or an API client bound to one
+organisation, authorised by organisation plus the write scopes below (not
+grantable yet), audited with `actorApiClientId`, rate limited per client,
+`notify` off by default and capped, and API check-ins recorded with source
+`api` ([API](API.md#writes-the-core-actor-no-routes-yet), [Decisions](DECISIONS.md)).
+No write routes yet. Everything below that is not listed here is still planned.
 
 **Reads**, each behind its own scope: series and dates (`series:read`),
 sessions and speakers (`programme:read`), teams (`teams:read`), registrations in

@@ -659,6 +659,16 @@ export const personalDataRegistry = {
     retention: { action: "expires", note: "Deleted seven days after the bounce (lib/retention.ts)." },
   },
   EmailDeliveryDay: { personal: false, reason: "Daily counts of email sent, bounced and complained about, per organisation; nothing about a recipient is stored." },
+  EmailSendRecord: {
+    personal: true,
+    about: "One message sent while the bounce mailbox was on, so a later bounce or complaint report finds its recipient: an HMAC of the address, the organisation and the broadcast (docs/EMAIL_BOUNCES.md).",
+    fields: ["emailKey"],
+    exportForUser: { excluded: "A 30-day delivery record with no content; a bounce or complaint it leads to is in emailSuppressions." },
+    deleteForUser: { action: "none", reason: "Keyed by an HMAC of the address, not the account, and deleted 30 days after sending anyway." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: { action: "expires", note: "Deleted 30 days after the message was sent (lib/retention.ts)." },
+  },
+  EmailBounceMailboxState: { personal: false, reason: "Where the bounce mailbox poll got to (an IMAP position, a hash of the mailbox settings, times and counts); no address or message is stored." },
   EmailFeedbackReceipt: { personal: false, reason: "Which sent message's hard bounce or complaint was already counted (an outbox message id and the reason), so a repeated report counts once; no address, key or organisation, deleted after 30 days." },
   EmailProviderWebhook: { personal: false, reason: "Instance configuration: which email providers' signed bounce webhooks are on, with an encrypted secret or a public key or topic; nothing about a person." },
   EventBadgeDesign: actorLink(

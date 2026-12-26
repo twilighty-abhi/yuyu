@@ -367,6 +367,23 @@ try {
     ...(badgeDesignConstraints.some((row) => row.conname === "EventBadgeDesign_updatedByUserId_fkey" && row.confdeltype === "n") ? [] : ["EventBadgeDesign_updatedByUserId_fkey:ON DELETE SET NULL"]),
     ...(badgeDesignIndexes.length > 0 ? [] : ["EventBadgeDesign_eventId_key"]),
   );
+  // API-client check-ins (20270208040000_api_client_actor): the actor column,
+  // its SET NULL foreign key, and 'api' in both known-source CHECKs.
+  const [apiActorColumns, apiActorConstraints] = await Promise.all([
+    prisma.$queryRaw`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'CheckInEvent' AND column_name = 'actorApiClientId'`,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype, pg_get_constraintdef(oid) AS definition FROM pg_constraint
+      WHERE conname IN ('CheckInEvent_actorApiClientId_fkey', 'CheckInEvent_api_actor_source', 'CheckInEvent_known_source', 'RsvpDayCheckIn_known_source') AND convalidated
+    `,
+  ]);
+  missing.push(
+    ...(apiActorColumns.length > 0 ? [] : ["CheckInEvent.actorApiClientId"]),
+    ...(apiActorConstraints.some((row) => row.conname === "CheckInEvent_actorApiClientId_fkey" && row.confdeltype === "n") ? [] : ["CheckInEvent_actorApiClientId_fkey:ON DELETE SET NULL"]),
+    ...(apiActorConstraints.some((row) => row.conname === "CheckInEvent_api_actor_source") ? [] : ["CheckInEvent_api_actor_source"]),
+    ...["CheckInEvent_known_source", "RsvpDayCheckIn_known_source"]
+      .filter((name) => !apiActorConstraints.some((row) => row.conname === name && String(row.definition).includes("'api'")))
+      .map((name) => `${name}:api`),
+  );
   // Follow an organisation (20270206180100_organisation_followers).
   const [followerTables, followerEventColumns, followerConstraints, followerIndexes] = await Promise.all([
     prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'OrganisationFollower'`,

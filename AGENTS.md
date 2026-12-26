@@ -293,6 +293,14 @@ field, constraint, or cascade from a component alone.
   wrappers unchanged, authorise an API client by its organisation plus one
   write scope (never a membership), audit it as `actorApiClientId`, and never
   hand it a ticket or pass code.
+- The MCP server (`POST /api/mcp`, `lib/mcp/*`, `docs/MCP.md`) is a machine
+  API surface: `mcp:use` plus each tool's own API scope, the organisation's
+  owner switch (`OrganisationMcpSettings`, off by default, read on every
+  request) and allowed tool groups. Tools wrap `lib/api/v1` reads with the
+  same DTOs, never take an organisation argument, never return bearer links,
+  and answer failures with a fixed message and an API code (never an
+  exception's text). A new tool goes in `lib/mcp/tools.ts` with its group and
+  scope, and in `docs/MCP.md` and the help article.
 - Operational changes must preserve `/api/health` as dependency-free liveness
   and protect `/api/health/db` and `/api/internal/outbox` with their respective
   bearer secrets and generic unauthorized responses.

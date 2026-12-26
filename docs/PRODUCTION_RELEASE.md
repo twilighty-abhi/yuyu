@@ -2130,3 +2130,26 @@ if they really are invalid. A cleared image simply disappears from its page.
   rolling back for good:
   `DROP TABLE "EmailSendRecord", "EmailBounceMailboxState";` and
   `ALTER TABLE "InstanceSetting" DROP CONSTRAINT "InstanceSetting_bounce_imap_port", DROP CONSTRAINT "InstanceSetting_bounce_mailbox_complete", DROP COLUMN "bounceMailboxEnabled", DROP COLUMN "bounceMailboxAddress", DROP COLUMN "bounceImapHost", DROP COLUMN "bounceImapPort", DROP COLUMN "bounceImapSecure", DROP COLUMN "bounceImapUser", DROP COLUMN "bounceImapPasswordEncrypted", DROP COLUMN "bounceImapFolder", DROP COLUMN "bounceMailboxDeleteReports";`.
+
+### `20270208190000_mcp_server`
+
+- **What it adds.** The [MCP server](MCP.md) for AI assistants (roadmap 8.2,
+  part A): the table `OrganisationMcpSettings` (organisation id as primary
+  key, `enabled` default false, `toolGroups` text array with a CHECK of at
+  most 16 entries) and the table `McpUsageDay` (organisation, UTC day, tool
+  name, call count; primary key on the three, CHECKs on the tool name's shape
+  and a non-negative count, an index on `day`), both with `ON DELETE CASCADE`
+  foreign keys to `Organisation`. No enum values, no backfill, no change to an
+  existing table. MCP stays off for every organisation until its owner turns
+  it on.
+- **Locks.** The tables are empty; the two foreign keys take a brief SHARE
+  ROW EXCLUSIVE lock on `Organisation` for the catalogue change only.
+- **Configuration.** None. The standalone build ships
+  `docs/agents/email-templates.md` for the MCP guide resource
+  (`outputFileTracingIncludes` in `next.config.ts`); a custom image that
+  copies only `.next/standalone` keeps it.
+- **Rollback.** No enum values, so an image-only rollback keeps working: the
+  previous release has no `/api/mcp` route and ignores both tables (MCP calls
+  then answer 404). The `mcp:use` scope stays on API clients and grants
+  nothing on the previous release. To remove the feature's data:
+  `DROP TABLE "McpUsageDay"; DROP TABLE "OrganisationMcpSettings";`.

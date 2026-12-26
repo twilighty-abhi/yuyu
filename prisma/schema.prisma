@@ -1458,6 +1458,11 @@ model EventSponsor {
   /// shown again for reprinting; it only lets a registered guest offer their
   /// own details to this sponsor. Never logged, audited or put in a webhook.
   boothCode      String?           @unique
+  /// Show the sponsor report (docs/SPONSOR_PORTAL.md, "Report") in this
+  /// sponsor's portal. Off by default: organisers always see the report in
+  /// Event page → Sponsors; the sponsor sees it only once an organiser turns
+  /// this on.
+  reportShared   Boolean           @default(false)
 
   event       Event                               @relation(fields: [eventId], references: [id], onDelete: Cascade)
   contacts    EventSponsorContact[]
@@ -1467,6 +1472,8 @@ model EventSponsor {
   staffPasses RSVP[]
   /// Guests who chose to share their details with this sponsor.
   leads       SponsorLead[]
+  /// Daily website clicks and booth scans for the sponsor report.
+  dailyStats  EventSponsorDailyStat[]
 
   @@index([eventId, tier, sortOrder])
 }
@@ -1518,6 +1525,22 @@ model SponsorLead {
   @@index([rsvpId])
   /// The portal's list, newest first.
   @@index([sponsorId, consentAt])
+}
+
+/// Counts for one sponsor on one UTC day (docs/SPONSOR_PORTAL.md, "Report"):
+/// website clicks through the counted `/out/sponsor/{id}` redirect and booth
+/// page opens (`/sponsor/booth/{code}`). Counts only, never anything about a
+/// visitor; the same opt-outs, crawler filter and instance switch as page
+/// visits apply. CHECK constraints keep every count at zero or more.
+model EventSponsorDailyStat {
+  sponsorId     String
+  day           DateTime @db.Date
+  websiteClicks Int      @default(0)
+  boothScans    Int      @default(0)
+
+  sponsor EventSponsor @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
+
+  @@id([sponsorId, day])
 }
 
 /// A profile change a sponsor sent through the portal. Nothing on the public
@@ -2651,16 +2674,19 @@ model SavedView {
 /// them here (lib/pageAnalytics/flush.ts). CHECK constraints keep every count
 /// at zero or more.
 model EventPageDailyStat {
-  eventId         String
-  day             DateTime @db.Date
-  views           Int      @default(0)
+  eventId             String
+  day                 DateTime @db.Date
+  views               Int      @default(0)
   /// Distinct visitors that day: a HyperLogLog estimate over hashes salted
   /// with a random value that changes daily and is never stored here.
-  visitors        Int      @default(0)
+  visitors            Int      @default(0)
   /// Views from phones (by user agent).
-  mobileViews     Int      @default(0)
+  mobileViews         Int      @default(0)
   /// Visits through the event's short link.
-  shortLinkVisits Int      @default(0)
+  shortLinkVisits     Int      @default(0)
+  /// Page loads where the Partners (sponsors) section came into view, for the
+  /// sponsor report (docs/SPONSOR_PORTAL.md, "Report").
+  sponsorSectionViews Int      @default(0)
 
   event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 

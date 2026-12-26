@@ -41,6 +41,7 @@ const tx = {
   eventCollaboratorInvite: { deleteMany: mocks.collaboratorInviteDeleteMany },
   eventCollaborator: { deleteMany: mocks.collaboratorDeleteMany },
   user: { findUnique: mocks.userFindUnique },
+  mcpOAuthGrant: { updateMany: async () => ({ count: 0 }) },
 };
 
 beforeEach(() => {
@@ -136,7 +137,7 @@ describe("leaveOrganisation", () => {
       organisationId: "org_1",
       targetType: "membership",
       targetId: "membership_1",
-      metadata: { role: "MEMBER", invitesRevoked: 0, coOrganiserGrantsRemoved: 0 },
+      metadata: { role: "MEMBER", invitesRevoked: 0, coOrganiserGrantsRemoved: 0, assistantConnectionsRevoked: 0 },
       client: tx,
     });
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/account/organisations");

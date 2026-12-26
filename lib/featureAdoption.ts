@@ -287,6 +287,12 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     prisma.mcpUsageDay.aggregate({ where: { day: { gte: recentSince } }, _sum: { calls: true } }).then((row) => row._sum.calls ?? 0),
   ]);
   organisationRows.push({ key: "mcp", label: "AI assistants (MCP)", group: "Organisation", organisations: mcpOrgs, recent: mcpRecentCalls, recentLabel: "calls" });
+  // Assistants members connected by signing in (MCP OAuth): organisations with a working grant, and connections made in the period.
+  const [oauthOrgs, oauthRecent] = await Promise.all([
+    prisma.mcpOAuthGrant.findMany({ where: { revokedAt: null, endsAt: { gt: now }, refreshExpiresAt: { gt: now } }, distinct: ["organisationId"], select: { organisationId: true } }).then((rows) => rows.length),
+    prisma.mcpOAuthGrant.count({ where: { createdAt: { gte: recentSince } } }),
+  ]);
+  organisationRows.push({ key: "mcpOAuth", label: "AI assistants connected by members", group: "Organisation", organisations: oauthOrgs, recent: oauthRecent, recentLabel: "connections" });
 
   const [pendingDeletions, deletedRecently, emailChangesRecently, guestLinksSent, guestRemovals] = await Promise.all([
     prisma.user.count({ where: { deleteScheduledAt: { not: null } } }),

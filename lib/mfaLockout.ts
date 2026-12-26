@@ -38,7 +38,7 @@ export function mfaLockedMessage(retryAfterSeconds: number) {
 }
 
 /** Where the code was asked for. Stored in audit metadata; never holds the code. */
-export type MfaChallengeSurface = "sign_in" | "super_admin_step_up" | "disable_mfa" | "regenerate_recovery_codes" | "delete_account";
+export type MfaChallengeSurface = "sign_in" | "super_admin_step_up" | "disable_mfa" | "regenerate_recovery_codes" | "delete_account" | "connect_assistant";
 
 export type SecondFactorOutcome =
   | { status: "ok" }

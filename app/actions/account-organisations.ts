@@ -7,6 +7,7 @@ import { prisma } from "@/lib/db";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { recordAuditEvent } from "@/lib/audit";
 import { lockUserRow, removeCoOrganiserAccess, revokeInvitesCreatedBy } from "@/lib/memberInviteCleanup";
+import { revokeMcpGrantsForMembership } from "@/lib/core/mcpConnections";
 import type { ActionResult } from "./org";
 import { flattenZodErrors } from "./utils";
 
@@ -68,6 +69,8 @@ export async function leaveOrganisation(input: unknown): Promise<ActionResult> {
     const revoked = await revokeInvitesCreatedBy(tx, org.id, userId);
     const user = await tx.user.findUnique({ where: { id: userId }, select: { email: true } });
     const access = await removeCoOrganiserAccess(tx, org.id, { id: userId, email: user?.email ?? null });
+    // Their AI assistants here stop too, and do not come back if they rejoin (docs/MCP.md).
+    const assistants = await revokeMcpGrantsForMembership(tx, org.id, userId);
     await recordAuditEvent({
       action: "ORGANISATION_MEMBER_LEFT",
       actorUserId: userId,
@@ -78,6 +81,7 @@ export async function leaveOrganisation(input: unknown): Promise<ActionResult> {
         role: membership.role,
         invitesRevoked: revoked.organisationInvites + revoked.collaboratorInvites + access.invitesRevoked,
         coOrganiserGrantsRemoved: access.grantsRemoved,
+        assistantConnectionsRevoked: assistants,
       },
       client: tx,
     });

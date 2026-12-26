@@ -1046,12 +1046,14 @@ export async function listEligibleJudges(ctx: JudgingOrganiserContext): Promise<
     prisma.membership.findMany({
       where: membershipsHoldingWhere(ctx.organisationId, "events.manage"),
       select: { user: { select: { id: true, name: true, email: true } } },
-      orderBy: { createdAt: "asc" },
+      // The id breaks createdAt ties (rows made in one statement share it), so the
+      // order, and with it the judging cache key (judgingPanel), never changes between reads.
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     }),
     prisma.eventCollaborator.findMany({
       where: { eventId: ctx.eventId, event: { organisationId: ctx.organisationId }, permissions: { has: EventPermission.JUDGE } },
       select: { user: { select: { id: true, name: true, email: true } } },
-      orderBy: { createdAt: "asc" },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     }),
   ]);
   const seen = new Map<string, EligibleJudgeDto>();

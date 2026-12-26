@@ -13,6 +13,7 @@ import { useUnsavedChangesGuard } from "@/components/forms/useUnsavedChangesGuar
 import { deleteEventRegistrationField, reorderEventRegistrationFields, upsertEventRegistrationField } from "@/app/actions/registration-form";
 import { deleteGroupFieldAction, reorderGroupFieldsAction, upsertGroupFieldAction } from "@/app/actions/event-groups";
 import { deleteSpeakerCallFieldAction, reorderSpeakerCallFieldsAction, saveSpeakerCallFieldAction } from "@/app/actions/speaker-call";
+import { deleteSpeakerQuestionAction, reorderSpeakerQuestionsAction, saveSpeakerQuestionAction } from "@/app/actions/speaker-portal";
 import { QUESTION_SCOPE_LABELS } from "@/lib/eventGroupRules";
 import { CheckboxField, SegmentedControl } from "@/components/ui/choice";
 import { fieldTypeMeta, type FieldSettings, type QuestionTemplate } from "@/lib/registrationFields";
@@ -116,6 +117,15 @@ function speakerCallTarget(organisationSlug: string, eventId: string): FormTarge
   };
 }
 
+/** The private questions the speaker portal asks an event's speakers (docs/SPEAKER_PORTAL.md). */
+function speakerPortalTarget(organisationSlug: string, eventId: string): FormTarget {
+  return {
+    upsert: (question, extra) => saveSpeakerQuestionAction({ organisationSlug, eventId, fieldId: extra.fieldId, key: extra.key, ...question }),
+    reorder: (ids) => reorderSpeakerQuestionsAction({ organisationSlug, eventId, ids }),
+    remove: (fieldId) => deleteSpeakerQuestionAction({ organisationSlug, eventId, fieldId }),
+  };
+}
+
 type FocusRequest = { target: "label" } | { target: "edit"; id: string } | { target: "add" };
 
 const sorted = (rows: RegistrationFieldRow[]) => [...rows].sort((a, b) => a.sortOrder - b.sortOrder);
@@ -135,30 +145,42 @@ type EditorProps = { organisationSlug: string; fields: RegistrationFieldRow[] } 
       eventId: string;
       groupId?: never;
       speakerCallEventId?: never;
+      speakerPortalEventId?: never;
       /** The event takes walk-ins outside a group (docs/FEATURES.md, "On-the-spot registration"): offer **Ask at the door**. */
       walkIns?: boolean;
     }
-  | { groupId: string; eventId?: never; speakerCallEventId?: never; walkIns?: never }
-  | { speakerCallEventId: string; eventId?: never; groupId?: never; walkIns?: never }
+  | { groupId: string; eventId?: never; speakerCallEventId?: never; speakerPortalEventId?: never; walkIns?: never }
+  | { speakerCallEventId: string; eventId?: never; groupId?: never; speakerPortalEventId?: never; walkIns?: never }
+  | { speakerPortalEventId: string; eventId?: never; groupId?: never; speakerCallEventId?: never; walkIns?: never }
 );
 
 /**
  * The question builder for an event's registration form; with
  * `speakerCallEventId`, the event's call for speakers (docs/SPEAKER_CALL.md);
+ * with `speakerPortalEventId`, the private questions the speaker portal asks
+ * the event's speakers (docs/SPEAKER_PORTAL.md);
  * or, with `groupId`,
  * an event group's questions (docs/EVENT_GROUPS.md), which also ask who
  * answers each question.
  */
 export function EventRegistrationFormEditor(props: EditorProps) {
-  const { organisationSlug, eventId, groupId, speakerCallEventId } = props;
+  const { organisationSlug, eventId, groupId, speakerCallEventId, speakerPortalEventId } = props;
   const isGroup = groupId != null;
   const isSpeakerCall = speakerCallEventId != null;
-  const offerAskAtDoor = !isGroup && !isSpeakerCall && props.walkIns === true;
+  const isSpeakerPortal = speakerPortalEventId != null;
+  const offerAskAtDoor = !isGroup && !isSpeakerCall && !isSpeakerPortal && props.walkIns === true;
   const server = useMemo(
-    () => (groupId != null ? groupTarget(organisationSlug, groupId) : speakerCallEventId != null ? speakerCallTarget(organisationSlug, speakerCallEventId) : eventTarget(organisationSlug, eventId!)),
-    [organisationSlug, eventId, groupId, speakerCallEventId],
+    () =>
+      groupId != null
+        ? groupTarget(organisationSlug, groupId)
+        : speakerCallEventId != null
+          ? speakerCallTarget(organisationSlug, speakerCallEventId)
+          : speakerPortalEventId != null
+            ? speakerPortalTarget(organisationSlug, speakerPortalEventId)
+            : eventTarget(organisationSlug, eventId!),
+    [organisationSlug, eventId, groupId, speakerCallEventId, speakerPortalEventId],
   );
-  const audience = isSpeakerCall ? "speakers" : "guests";
+  const audience = isSpeakerCall || isSpeakerPortal ? "speakers" : "guests";
   const router = useRouter();
   const { showToast } = useToast();
   const [pending, startTransition] = useTransition();
@@ -307,7 +329,7 @@ export function EventRegistrationFormEditor(props: EditorProps) {
     const withChildren = isGroup && current.askPer === "PERSON" && current.askChildren ? { ...result.value, settings: { ...result.value.settings, askChildren: true } } : result.value;
     // "Ask at the door" rides in the settings too, for event forms only. A
     // question keeps it while walk-ins are off, so turning them back on restores it.
-    const keepAtDoor = !isGroup && !isSpeakerCall && (offerAskAtDoor ? current.askAtDoor : current.originalAskAtDoor);
+    const keepAtDoor = !isGroup && !isSpeakerCall && !isSpeakerPortal && (offerAskAtDoor ? current.askAtDoor : current.originalAskAtDoor);
     const question = keepAtDoor ? { ...withChildren, settings: { ...withChildren.settings, askAtDoor: true } } : withChildren;
     const askPer = isGroup ? { askPer: current.askPer } : {};
     startTransition(async () => {
@@ -541,11 +563,20 @@ export function EventRegistrationFormEditor(props: EditorProps) {
                 Always collected
               </h2>
               <p className="mt-0.5 text-body-ui text-ink-muted">
-                {isSpeakerCall ? "Every proposal has a title, an abstract and the speaker's name and email. You don't need to add these." : "Every guest gives their name and email. You don't need to add these."}
+                {isSpeakerCall
+                  ? "Every proposal has a title, an abstract and the speaker's name and email. You don't need to add these."
+                  : isSpeakerPortal
+                    ? "Every speaker already has a profile and their sessions in the portal. You don't need to ask for these. Only you see the answers."
+                    : "Every guest gives their name and email. You don't need to add these."}
               </p>
             </div>
             <ul className="flex flex-col gap-2">
-              {(isSpeakerCall
+              {(isSpeakerPortal
+                ? [
+                    { name: "Profile", description: "Name, headline, organisation, bio, photo and links, shown on the event page." },
+                    { name: "Sessions and slides", description: "Each session's confirmation, and slides as a PDF." },
+                  ]
+                : isSpeakerCall
                 ? [
                     { name: "Name and email", description: "The receipt and your decision go to this address." },
                     { name: "Title, format and abstract", description: "Plus the level, notes for reviewers and co-speakers (optional)." },
@@ -575,7 +606,7 @@ export function EventRegistrationFormEditor(props: EditorProps) {
                   <h2 id={`${baseId}-questions`} className="text-h4 text-ink">
                     Your questions
                   </h2>
-                  <HelpLink article={isSpeakerCall ? "event-page/call-for-speakers" : "registration/form"} />
+                  <HelpLink article={isSpeakerCall ? "event-page/call-for-speakers" : isSpeakerPortal ? "event-page/speaker-portal" : "registration/form"} />
                 </div>
                 <p className="mt-0.5 text-body-ui text-ink-muted" aria-live="polite">
                   {fields.length === 0

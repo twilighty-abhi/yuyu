@@ -47,7 +47,8 @@ const MOBILE_EVENT_PERMISSIONS: ReadonlySet<string> = new Set(eventPermissionSch
 /**
  * Grants the mobile contract knows. JUDGE (docs/HACKATHON.md),
  * MANAGE_VOLUNTEERS (docs/VOLUNTEER_SHIFTS.md), MANAGE_SPONSORS
- * (docs/SPONSOR_PORTAL.md) and REVIEW_PROPOSALS (docs/SPEAKER_CALL.md) are web-only: the DTOs leave them out, and a grant
+ * (docs/SPONSOR_PORTAL.md), REVIEW_PROPOSALS (docs/SPEAKER_CALL.md) and
+ * MANAGE_SPEAKERS (docs/SPEAKER_PORTAL.md) are web-only: the DTOs leave them out, and a grant
  * made only of them opens no organiser route.
  */
 export function isMobileEventPermission(permission: EventPermission): permission is EventPermission & MobileEventPermission {

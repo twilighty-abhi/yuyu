@@ -63,6 +63,8 @@ export type ShareCardSource = {
   personName: string | null;
   /** A speaker's first published session, or their headline. */
   personDetail: string | null;
+  /** A speaker's first published session's title, for their post text (speaker portal emails). */
+  sessionTitle?: string | null;
 };
 
 const ANY_ORIGIN = /^https?:\/\/[^/?#\\@]+(?=\/)/i;
@@ -133,6 +135,7 @@ export async function loadSpeakerShareCard(id: string): Promise<ShareCardSource 
     imageKey: ownUploadKey(speaker.photoUrl, speaker.event.organisationId, "event-speakers"),
     personName: speaker.name,
     personDetail: first?.title ?? (speaker.headline || null),
+    sessionTitle: first?.title ?? null,
   };
 }
 

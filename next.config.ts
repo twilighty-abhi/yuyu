@@ -144,6 +144,11 @@ const nextConfig: NextConfig = {
         source: "/sponsor/:token",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      // Speaker portal links (docs/SPEAKER_PORTAL.md) are bearer capabilities.
+      {
+        source: "/speaker/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // Sponsor booth links (docs/SPONSOR_PORTAL.md, "Leads") carry the booth code.
       {
         source: "/sponsor/booth/:code",

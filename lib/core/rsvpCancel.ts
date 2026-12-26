@@ -17,6 +17,7 @@ import { cancelActivitiesFirstMessage, mainEntryCancelBlockTx } from "@/lib/core
 
 /** A staff pass is removed by the sponsor that named the person, or by the organisers. */
 export const STAFF_PASS_CANCEL_ERROR = "This is a staff pass from a sponsor. Ask the sponsor or the organisers to remove it.";
+export const SPEAKER_TICKET_CANCEL_ERROR = "This is your speaker ticket. Ask the organisers if you can no longer speak.";
 
 export const DECLINED_REGISTRATION = "This registration was declined by the organiser, so it can't be cancelled here.";
 
@@ -122,6 +123,8 @@ export async function cancelRsvpForUser(
   if (rsvp.isCrew) return { ok: false, error: "You're on this event's crew. Ask an organiser to remove you from the crew." };
   // A sponsor staff pass belongs to the sponsor's staff list (docs/SPONSOR_PORTAL.md).
   if (rsvp.sponsorId) return { ok: false, error: STAFF_PASS_CANCEL_ERROR };
+  // A speaker ticket belongs to the speaker portal (docs/SPEAKER_PORTAL.md).
+  if (rsvp.speakerId) return { ok: false, error: SPEAKER_TICKET_CANCEL_ERROR };
 
   const cancelled = await cancelLoadedRsvp(rsvp, { withChildren, historyReason: options.historyReason ?? "guest-cancel", byOrganiser: false });
   if (!cancelled.ok) return cancelled;

@@ -113,6 +113,7 @@ export async function addManualRsvpForActor(
 /** Crew tickets are added, edited and removed with their crew record only. */
 const CREW_REGISTRATION_ERROR = "This person is on the event crew. Manage them from Guests → Crew.";
 const STAFF_PASS_ERROR = "This is a sponsor staff pass. Manage it from Event page → Sponsors.";
+const SPEAKER_TICKET_ERROR = "This is a speaker ticket. Manage it from Event page → Speakers.";
 
 const cancelRegistrationSchema = z
   .object({
@@ -170,6 +171,8 @@ export async function cancelRegistrationForActor(actor: CoreActor, input: unknow
   // keeps the list and the registration together (as the guest's own cancel
   // and the organiser's registration edit refuse it too).
   if (rsvp.sponsorId) return { ok: false, error: STAFF_PASS_ERROR };
+  // A speaker ticket is removed in Event page → Speakers (docs/SPEAKER_PORTAL.md).
+  if (rsvp.speakerId) return { ok: false, error: SPEAKER_TICKET_ERROR };
 
   const cancelled = await cancelLoadedRsvp(rsvp, { withChildren, historyReason: "guest-cancel", byOrganiser: true });
   if (!cancelled.ok) return cancelled;
@@ -223,6 +226,8 @@ export async function updateRsvpRegistrationForUser(actorUserId: string | null, 
   if (rsvp.isCrew) return { ok: false, error: CREW_REGISTRATION_ERROR };
   // Staff passes live on the sponsor's staff list (docs/SPONSOR_PORTAL.md).
   if (rsvp.sponsorId) return { ok: false, error: STAFF_PASS_ERROR };
+  // Speaker tickets live on the speaker portal (docs/SPEAKER_PORTAL.md).
+  if (rsvp.speakerId) return { ok: false, error: SPEAKER_TICKET_ERROR };
 
   // A child a parent registered answers no questions (docs/FEATURES.md,
   // "Registering children"): only the name changes, and no answers are saved.
@@ -415,6 +420,8 @@ export async function deleteRsvpForUser(actorUserId: string | null, input: unkno
   if (rsvp.isCrew) return { ok: false, error: CREW_REGISTRATION_ERROR };
   // Staff passes live on the sponsor's staff list (docs/SPONSOR_PORTAL.md).
   if (rsvp.sponsorId) return { ok: false, error: STAFF_PASS_ERROR };
+  // Speaker tickets live on the speaker portal (docs/SPEAKER_PORTAL.md).
+  if (rsvp.speakerId) return { ok: false, error: SPEAKER_TICKET_ERROR };
   const teamEvent = rsvp.eventId && rsvp.event?.registrationMode === RegistrationMode.TEAM ? rsvp.eventId : null;
 
   const snapshot: Record<string, unknown> & { teamId?: string | null; submission?: SubmissionSnapshot | null; children?: unknown[] } = {

@@ -2,7 +2,7 @@ import "server-only";
 
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { deleteFile, deleteOrganisationObjects, isPrivateSponsorFileKey, isPublicDerivativeKey, isStoredUploadKey } from "@/lib/storage";
+import { deleteFile, deleteOrganisationObjects, isPrivateFileKey, isPublicDerivativeKey, isStoredUploadKey } from "@/lib/storage";
 import { uploadKeyFromUrl } from "@/lib/uploadUrl";
 
 /*
@@ -28,8 +28,8 @@ const SWEEP_BATCH = 200;
 
 function keyOf(value: string | null | undefined) {
   if (!value) return null;
-  // Private sponsor files are stored as bare keys, never as URLs.
-  if (isPrivateSponsorFileKey(value)) return value;
+  // Private sponsor files and speaker slides are stored as bare keys, never as URLs.
+  if (isPrivateFileKey(value)) return value;
   const key = isPublicDerivativeKey(value) ? value : uploadKeyFromUrl(value);
   return key && isPublicDerivativeKey(key) ? key : null;
 }
@@ -53,6 +53,11 @@ const IMAGE_COLUMNS: ReadonlyArray<{ table: string; column: string; certificates
   // deliverable files (private keys, deleted by the same rules).
   { table: "EventSponsorRevision", column: "logoUrl" },
   { table: "EventSponsorDeliverableSubmission", column: "fileKey" },
+  // Speaker portal (docs/SPEAKER_PORTAL.md): a photo waiting for approval,
+  // and slides (private keys on session resources). Parts of an unfinished
+  // upload are never referenced, so the sweep removes them.
+  { table: "EventSpeakerRevision", column: "photoUrl" },
+  { table: "EventResource", column: "assetKey" },
   { table: "InstanceSetting", column: "instanceLogoKey" },
   // The design, and the snapshot every issued certificate keeps.
   { table: "EventFeedbackForm", column: "certificateTemplate", certificatesOnly: true },

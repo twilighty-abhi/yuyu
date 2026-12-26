@@ -491,16 +491,17 @@ export async function loadRepeatAttendance(db: Db, scope: OrgScope, rows: OrgEve
 
 /* ---------- Audience (M6, M7, M14) ---------- */
 
-export type AudienceMix = { accounts: number; guests: number; passes: number; children: number; walkins: number; sponsorStaff: number; crew: number };
+export type AudienceMix = { accounts: number; guests: number; passes: number; children: number; walkins: number; sponsorStaff: number; speakers: number; crew: number };
 
 /**
  * Confirmed places by kind of registration. Walk-ins (always passes) are
  * counted as walk-ins only; sponsor staff passes (`sponsor:` keys,
- * lib/sponsorStaff.ts) have their own bucket, so the mix adds up to the
+ * lib/sponsorStaff.ts) and speaker tickets (`speaker:` keys,
+ * docs/SPEAKER_PORTAL.md) have their own buckets, so the mix adds up to the
  * confirmed total.
  */
 export async function loadAudienceMix(db: Db, scope: OrgScope, rows: OrgEventRow[]): Promise<AudienceMix> {
-  const mix: AudienceMix = { accounts: 0, guests: 0, passes: 0, children: 0, walkins: 0, sponsorStaff: 0, crew: 0 };
+  const mix: AudienceMix = { accounts: 0, guests: 0, passes: 0, children: 0, walkins: 0, sponsorStaff: 0, speakers: 0, crew: 0 };
   const ids = rowIds(rows);
   if (isEmpty(ids)) return mix;
   const groups = await db.$queryRaw<Array<{ kind: string; walkIn: boolean; crew: boolean; count: number }>>`
@@ -517,6 +518,7 @@ export async function loadAudienceMix(db: Db, scope: OrgScope, rows: OrgEventRow
     else if (group.kind === "pass") mix.passes += group.count;
     else if (group.kind === "child") mix.children += group.count;
     else if (group.kind === "sponsor") mix.sponsorStaff += group.count;
+    else if (group.kind === "speaker") mix.speakers += group.count;
   }
   return mix;
 }

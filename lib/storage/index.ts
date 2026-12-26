@@ -46,9 +46,32 @@ export function isPrivateSponsorFileKey(key: string) {
   return SPONSOR_FILE_KEY.test(key);
 }
 
-/** A stored upload of either kind: a public derivative or a private sponsor file. */
+/**
+ * Speaker slides (docs/SPEAKER_PORTAL.md): PDFs kept as sent, private, served
+ * only as sandboxed attachments by the slides routes. A file is sent in
+ * parts (`<uuid>.part<n>`) that are joined into `<uuid>`; nothing refers to a
+ * part, so a part left behind by an unfinished upload is removed by the
+ * orphan sweep a day later. `/api/uploads` refuses these keys.
+ */
+const SPEAKER_SLIDES_KEY =
+  /^organisations\/([A-Za-z0-9_-]{1,128})\/speaker-slides\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?:\.part[0-9])?$/i;
+
+export function isPrivateSpeakerSlidesKey(key: string) {
+  return SPEAKER_SLIDES_KEY.test(key);
+}
+
+/** A private file of either kind: a sponsor deliverable or speaker slides (or one of their parts). */
+export function isPrivateFileKey(key: string) {
+  return isPrivateSponsorFileKey(key) || isPrivateSpeakerSlidesKey(key);
+}
+
+/** A stored upload of either kind: a public derivative or a private file. */
 export function isStoredUploadKey(key: string) {
-  return isPublicDerivativeKey(key) || isPrivateSponsorFileKey(key);
+  return isPublicDerivativeKey(key) || isPrivateFileKey(key);
+}
+
+function privateFileOwner(key: string): string | null {
+  return SPONSOR_FILE_KEY.exec(key)?.[1] ?? SPEAKER_SLIDES_KEY.exec(key)?.[1] ?? null;
 }
 
 function storageConfigured() {
@@ -139,13 +162,14 @@ export async function uploadFile(input: UploadInput): Promise<{ key: string }> {
 }
 
 /**
- * Store a private sponsor file under the organisation that owns it. The
- * caller has checked the bytes (lib/sponsorPortal.ts `detectSponsorFileKind`)
- * and passes the detected type, never the browser's.
+ * Store a private file (a sponsor deliverable, or speaker slides and their
+ * parts) under the organisation that owns it. The caller has checked the
+ * bytes (lib/sponsorPortal.ts `detectSponsorFileKind`, lib/speakerPortal.ts
+ * `looksLikePdf`) and passes the detected type, never the browser's.
  */
 export async function uploadPrivateFile(input: { key: string; body: Buffer | Uint8Array; contentType: string; organisationId: string }): Promise<{ key: string }> {
-  const match = SPONSOR_FILE_KEY.exec(input.key);
-  if (!match || match[1] !== input.organisationId || !input.contentType) {
+  const owner = privateFileOwner(input.key);
+  if (!owner || owner !== input.organisationId || !input.contentType) {
     throw new Error("Invalid private file storage metadata.");
   }
   const body = Buffer.from(input.body);
@@ -177,9 +201,9 @@ export async function uploadPrivateFile(input: { key: string; body: Buffer | Uin
   return { key: input.key };
 }
 
-/** Read a private sponsor file. Callers authorise first; null when missing. */
+/** Read a private file. Callers authorise first; null when missing. */
 export async function downloadPrivateFile(key: string): Promise<{ body: Uint8Array; contentType: string } | null> {
-  if (!isPrivateSponsorFileKey(key)) return null;
+  if (!isPrivateFileKey(key)) return null;
   const asset = await prisma.asset.findUnique({ where: { key }, select: { provider: true, fileData: true, contentType: true } });
   if (!asset) return null;
   if (asset.provider === "s3") {

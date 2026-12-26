@@ -18,7 +18,9 @@ import { eventCapabilities, type EventCapabilities } from "@/lib/eventDashboard/
 export const eventDashboardInclude = {
   page: { include: { sections: { orderBy: { sortOrder: "asc" } } } },
   highlights: { orderBy: { sortOrder: "asc" } },
-  speakers: { orderBy: { sortOrder: "asc" } },
+  // Never the speaker portal's link digest (docs/SPEAKER_PORTAL.md); the
+  // private address is shown only in Event page → Speakers (MANAGE_SPEAKERS).
+  speakers: { orderBy: { sortOrder: "asc" }, omit: { portalTokenHash: true, email: true } },
   sponsors: { orderBy: { sortOrder: "asc" } },
   resources: { orderBy: { sortOrder: "asc" } },
   faqs: { orderBy: { sortOrder: "asc" } },

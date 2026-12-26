@@ -234,7 +234,7 @@ and account deletion; Account → Organisations lists who you follow.
 
 ### 3.4 Speaker and sponsor share kits · M
 
-**Built** in `feat/share-kits` (see [Features](FEATURES.md#share-kits) and [Decisions](DECISIONS.md)). Emailing a sponsor's kit to its contacts shipped with 6.2 part 1 (`feat/sponsor-portal`); emailing a speaker's kit waits for their email address from 4.5 (hook: `shareKitEmailRecipient` in `lib/shareKits.ts`).
+**Built** in `feat/share-kits` (see [Features](FEATURES.md#share-kits) and [Decisions](DECISIONS.md)). Emailing a sponsor's kit to its contacts shipped with 6.2 part 1 (`feat/sponsor-portal`); emailing a speaker's kit shipped with 4.5 (`feat/speaker-portal`).
 
 - Images made with the existing `lib/og` renderer in three sizes: square
   1080×1080, story 1080×1920, and 1200×627. Speaker: photo, name, session
@@ -267,6 +267,8 @@ and account deletion; Account → Organisations lists who you follow.
 and [Decisions](DECISIONS.md) (2026-12-25).
 
 ### 4.5 Speaker portal · L
+
+**Built** in `feat/speaker-portal` (see [Speaker portal](SPEAKER_PORTAL.md), [Features](FEATURES.md#speaker-portal) and [Decisions](DECISIONS.md)), with open question 5 answered: confirmed speakers get a ticket outside capacity, like crew. Slides are sent in 4 MB parts to stay under the request size limits.
 
 - `EventSpeaker.email` (nullable, private, never public) and a portal token
   (digest).
@@ -428,7 +430,9 @@ Answer these before starting the phase named. Each answer goes into
    or delete?
 4. **Deletion grace period (2.2)**: 7 days (recommended), or immediate?
 5. **Speaker tickets (4.5)**: confirmed speakers get a ticket outside capacity
-   like crew (recommended), or register like everyone else?
+   like crew (recommended), or register like everyone else? *Answered:
+   outside capacity like crew (recommended option accepted by the owner,
+   2026-12-25).*
 6. **Sponsor leads (6.2)**: attendee-initiated only (recommended), or also a
    separate opt-in "lead QR" on badges that sponsor staff scan? *Answered:
    attendee-initiated only (recommended option accepted by the owner,

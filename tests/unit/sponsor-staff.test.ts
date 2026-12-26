@@ -19,7 +19,7 @@ const target = { organisationSlug: "riverside-makers", eventId: "evt_1" };
 
 describe("sponsor staff passes: rules", () => {
   it("leaves crew and staff passes out of capacity and the guest flows", () => {
-    expect(takesCapacity).toEqual({ isCrew: false, sponsorId: null });
+    expect(takesCapacity).toEqual({ isCrew: false, sponsorId: null, speakerId: null });
     expect(guestRegistration).toEqual(takesCapacity);
     expect(isIssuedTicket({ isCrew: true })).toBe(true);
     expect(isIssuedTicket({ isCrew: false, sponsorId: "sp_1" })).toBe(true);

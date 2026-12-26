@@ -49,8 +49,9 @@ export async function loadMe(userId: string, baseUrl: string) {
       role: membership.role,
     })),
     // JUDGE (docs/HACKATHON.md), MANAGE_VOLUNTEERS (docs/VOLUNTEER_SHIFTS.md),
-    // MANAGE_SPONSORS (docs/SPONSOR_PORTAL.md) and REVIEW_PROPOSALS
-    // (docs/SPEAKER_CALL.md) are web-only and not part of the mobile DTO: drop
+    // MANAGE_SPONSORS (docs/SPONSOR_PORTAL.md), REVIEW_PROPOSALS
+    // (docs/SPEAKER_CALL.md) and MANAGE_SPEAKERS (docs/SPEAKER_PORTAL.md) are
+    // web-only and not part of the mobile DTO: drop
     // them, and drop grants made only of them entirely.
     collaborations: collaborations.flatMap((grant) => {
       const permissions = grant.permissions.filter(isMobileEventPermission);

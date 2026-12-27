@@ -257,10 +257,10 @@ series-date locks and is audited per organisation with counts only.
   metadata-stripped, and re-encoded before storage. Uploads are deleted once
   nothing uses them (`lib/uploadCleanup.ts`): right after a save replaces or
   clears a profile photo, organisation or page logo, cover, speaker, sponsor or
-  crew photo; by an hourly retention sweep for anything unused for more than a
+  crew photo, or a shared badge design's background image; by an hourly retention sweep for anything unused for more than a
   day; and every object under `organisations/<id>/` when the organisation is
-  deleted. A file still referenced by any image column, certificate design or
-  issued certificate is kept.
+  deleted. A file still referenced by any image column, certificate design,
+  issued certificate or shared badge design is kept.
 - Capability-bearing outbox rows are deleted after delivery, expiry, or terminal
   failure. Queue/heartbeat failures persist only normalized error class/code,
   and retries use a stable non-sensitive Message-ID under lease-owned state

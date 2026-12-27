@@ -1,4 +1,4 @@
-Yuyu can print a name badge for each guest the moment they're checked in. You design the badge once, connect a printer to the check-in device, and every check-in brings up that guest's badge ready to print. Badges print in black and white, so they work on ordinary laser printers and thermal label printers alike.
+Yuyu can print a name badge for each guest the moment they're checked in. You design the badge once, connect a printer to the check-in device, and every check-in brings up that guest's badge ready to print. Print the whole badge on blank paper or labels, or print just each guest's details onto cards you've already had printed. The badge's own text and lines print in black and white, so they work on ordinary laser printers and thermal label printers alike.
 
 <Callout kind="permission">
 
@@ -30,31 +30,59 @@ In your browser's print settings, print at 100% (actual size), with headers and 
 
 ## Designing the badge
 
-Choose **Set up cards** on the desk, or **Edit design** on a print sheet, to open the **Badge designer**. It has three parts: settings on the left, a live preview in the middle, and the selected item's properties on the right.
+Choose **Set up cards** on the desk, or **Edit design** on a print sheet, to open the **Badge designer**. It has three parts: settings on the left, a live preview in the middle, and the selected item's properties on the right. The settings come in two steps, **1. Card** and **2. Content**. A badge nobody has designed yet opens on **Card**.
 
-<Screenshot name="badge-designer" alt="The badge designer with style, paper and text settings, a live badge preview and the selected item panel" />
+<Screenshot name="badge-designer" alt="The badge designer with the Card and Content steps, a live badge preview and the selected item panel" />
 
-**Style.** Pick **Classic** (a thin frame, with a hairline under the heading), **Bold** (the heading on a black band, the name in capitals) or **Minimal** (no lines, just the name). The guest's name is always the largest text. Changing style resets item positions.
+### Step 1: the card
 
-**Paper.** Choose your **Badge stock**: **A6**, **4 × 6 in**, **3 × 4 in**, **4 × 3 in**, **ID card (CR80)**, or **Custom size** with a width and height between 40 and 300 mm. Pick **Portrait** or **Landscape**. Text and spacing scale to fit the stock.
+**What are you printing on?** Choose one:
 
-**Text.** The **Heading** starts as the event title. The **Badge label** (such as "ATTENDEE" or "SPEAKER") and the **Footer** (your organisation's name to begin with) each have a switch to hide them.
+- **Blank paper**: plain paper, card or labels. Yuyu prints the whole badge.
+- **Pre-printed cards**: cards that already have your event's artwork on them. Yuyu prints only each guest's details on top. The heading, badge label, footer, logo and email start hidden, because your card already shows the event's name and branding, and the name and answers are centred. You can switch any of them back on under **Content**.
 
-**Show on the badge.** Switch **Attendee email** and **Organisation logo** on or off. The logo comes from your organisation settings. **Shrink long names to fit** keeps long names on one line, down to 60% of the normal size.
+Switching between the two starts a fresh layout. **Undo** brings the old one back.
 
-**Registration answers.** Print answers from your sign-up form, such as company or role, under the name. Add them from **Add an answer**, put them in order, and give each a shorter printed label if you like. On team events you can also add the guest's **Team**.
+**Paper** (or **Card size** for pre-printed cards). Choose your **Badge stock**: **A6**, **4 × 6 in**, **3 × 4 in**, **4 × 3 in**, **ID card (CR80)**, or **Custom size** with a width and height between 40 and 300 mm. Pick **Portrait** or **Landscape**. Text and spacing scale to fit the stock.
+
+**Background image.** On blank paper, you can upload artwork (JPEG, PNG or WebP, up to 5 MB) that prints behind everything, edge to edge, in colour if your printer has it. Most printers leave a thin white margin at the edges.
+
+**Your card's design.** For pre-printed cards, upload a photo or scan of one blank card, cropped to its edges. It shows behind the layout so you can drag each item to the right place on your artwork. It never prints. Use **Guide strength** to fade it so the layout stands out, and the picture button above the preview to hide it for a moment.
+
+If the image is a different shape from the badge, the designer warns you: crop it to the card's edges, or choose **Turn the badge** if it's simply the other way round.
+
+**Style** (blank paper only). Pick **Classic** (a thin frame, with a hairline under the heading), **Bold** (the heading on a black band, the name in capitals) or **Minimal** (no lines, just the name). The guest's name is always the largest text. Changing style resets item positions.
+
+**Printer alignment.** If badges come out slightly off, enter how far to move everything printed: **Move right** and **Move down**, in millimetres (negative numbers move left and up, up to 10 mm each way). It changes only printing, not the design. For pre-printed cards, print a test card on plain paper, hold it over one of your cards against a window, and adjust until the two line up.
+
+### Step 2: content
+
+Every item has its own row with a switch to show or hide it, and its text where it has some:
+
+- **Heading**: starts as the event title.
+- **Badge label**: such as "ATTENDEE" or "SPEAKER".
+- **Attendee name**: always shown. **Shrink long names to fit** keeps long names on one line, down to 60% of the normal size.
+- **Email**: the guest's email address.
+- **Registration answers**: print answers from your sign-up form, such as company or role, under the name. Add them from **Add an answer**, put them in order, and give each a shorter printed label if you like. On team events you can also add the guest's **Team**.
+- **Check-in QR**: the guest's own check-in code. Without it, the badge can't be scanned at check-in or into lists.
+- **Organisation logo**: comes from your organisation settings.
+- **Footer**: your organisation's name to begin with.
+
+Choose the arrows button on a row to select that item on the preview.
 
 ### Arranging items
 
-Click an item on the preview to select it, then drag it, or nudge it with the arrow keys (hold <Kbd>Shift</Kbd> for bigger steps). In the right-hand panel you can set the text size, box width and exact position in millimetres, align it on the badge, or choose **Reset this item**. Use the **Snap** control (for example **Snap 5 mm**) to pick the grid size, and the guides button to show or hide the grid. Undo and redo are in the top corner.
+Click an item on the preview to select it, then drag it, or nudge it with the arrow keys (hold <Kbd>Shift</Kbd> for bigger steps). Drag the blue handle on the selected item to make its box wider or narrower (or a QR code or logo bigger). While you drag, an item that reaches the middle of the card snaps to it and a blue line shows the centre. Each item's box shows faintly, so you can see how wide it is.
+
+In the right-hand panel you can set the text size, **Text alignment** (left, centre or right within its box), bold, box width and exact position in millimetres, place it on the badge (**left**, **centre**, **right**, **top**, **middle**, **bottom**), or choose **Reset this item**. Use the **Snap** control (for example **Snap 5 mm**) to pick the grid size, and the guides button to preview the badge without guides. Undo and redo are in the top corner.
 
 Switch the preview between **Short name** and **Long name**, so you know the longest names in your guest list will fit.
 
-Every badge carries the guest's own check-in QR code, made on the device, so the badge can be scanned later. Keep the QR code at least 20 mm across so it scans reliably once printed.
+Every badge carries the guest's own check-in QR code (unless you hide it), made on the device, so the badge can be scanned later. Keep the QR code at least 20 mm across so it scans reliably once printed.
 
 ## Testing the design
 
-**Print test card** prints a badge with sample details. Do this before the doors open.
+**Print test card** prints a badge with sample details. Do this before the doors open. For pre-printed cards, load one of your cards first, or print on plain paper to check the alignment.
 
 ## Sharing the design with every desk
 
@@ -77,7 +105,8 @@ Good to know about sharing:
 - If you designed a badge on this device before sharing existed, the designer offers to save it for all desks the first time you open it. Choose **Not now** to keep it to yourself; the offer won't come back on this device.
 - If someone else saved the design while you were editing, the designer asks you to choose: **Use theirs** prints their design, and **Save mine instead** replaces it with yours for every desk.
 - When someone saves a newer design, a desk with unsaved changes switches to it and tells you its own changes were replaced.
-- The design holds the layout and your text only. Guests' details are added to each badge on the device as it prints.
+- The design holds the layout, your text and the background image. Guests' details are added to each badge on the device as it prints.
+- A background image is kept once you choose **Save for all desks**. An image that's never saved is removed after a day, and one you replace or remove is deleted when you save. Images can be added only from the check-in desk when you're signed in, not from the door station.
 - Copying an event doesn't copy its badge design.
 
 You can still choose **Export** to save the design as a file, and **Import** to load it on another device or into another event.

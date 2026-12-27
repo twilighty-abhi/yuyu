@@ -276,7 +276,9 @@ export function BulkBadgePrintClient(props: {
         <CardHeader
           titleAs="h3"
           title={<span id="badge-print-paper">Paper and design</span>}
-          description={`${settings.widthMm} × ${settings.heightMm} mm badges. Print at 100% (actual size).`}
+          description={settings.stock === "preprinted"
+            ? `${settings.widthMm} × ${settings.heightMm} mm pre-printed cards: only each guest's details print. Load your cards and print at 100% (actual size).`
+            : `${settings.widthMm} × ${settings.heightMm} mm badges. Print at 100% (actual size).`}
           action={<Button size="sm" variant="secondary" startIcon={<PenLine />} onClick={() => setDesignerOpen(true)}>Edit design</Button>}
         />
         <div className="mt-4 flex flex-col gap-5 md:flex-row">

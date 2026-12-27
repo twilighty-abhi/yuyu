@@ -81,6 +81,9 @@ export function QuickPrintSheet({
             <p className="mt-1 text-caption text-ink-muted">
               {settings.widthMm} × {settings.heightMm} mm · print at 100% (actual size)
             </p>
+            {settings.stock === "preprinted" ? (
+              <p className="mt-1 text-caption font-semibold text-ink">Load a pre-printed card first. Only the details print.</p>
+            ) : null}
           </div>
           {store.status === "changed" ? (
             <p className="text-caption text-ink-muted">This desk prints its own design changes, not the event&apos;s shared design.</p>

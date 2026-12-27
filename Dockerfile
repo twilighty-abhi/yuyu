@@ -65,10 +65,16 @@ COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 
 RUN npx prisma generate
+# The build's type check needs more than the default Node heap, which is about
+# 2 GB on a builder with little free memory. 4096 MB matches CI; lower or raise
+# it with --build-arg NODE_BUILD_HEAP_MB=... to fit the build machine. The
+# setting applies to this step only and does not reach the runtime image.
+ARG NODE_BUILD_HEAP_MB=4096
 # The key is consumed by Next.js while compiling Server Actions. Every image
 # replica must be built with one stable key and receive that same key at runtime.
 RUN --mount=type=secret,id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,env=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,required=true \
-    test -n "$NEXT_SERVER_ACTIONS_ENCRYPTION_KEY" && npm run build
+    test -n "$NEXT_SERVER_ACTIONS_ENCRYPTION_KEY" && \
+    NODE_OPTIONS="--max-old-space-size=${NODE_BUILD_HEAP_MB}" npm run build
 
 # Stage 3: Production runner
 FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS runner

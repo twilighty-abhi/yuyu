@@ -76,6 +76,12 @@ docker build \
   .
 ```
 
+The application build gives Node a 4 GB heap for its type check, so the build
+machine needs roughly that much free memory. On a smaller or busier builder,
+add `--build-arg NODE_BUILD_HEAP_MB=3072` (or another value in megabytes);
+if the build stops with "JavaScript heap out of memory", raise it instead. The
+setting affects only the build step, not the running image.
+
 Export `NEXT_PUBLIC_BASE_URL` with the production HTTPS origin before building.
 It is compiled into the image and must match the runtime canonical URL. Two
 settings are build-visible: this one, and `ALLOWED_ACTION_ORIGINS`, which the

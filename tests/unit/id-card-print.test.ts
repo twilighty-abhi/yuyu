@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   A6_LANDSCAPE,
   A6_PORTRAIT,
+  badgeBackgroundKey,
   badgeLabelPt,
+  defaultIdCardPrintSettings,
+  ID_CARD_BACKGROUND_OPACITY,
+  ID_CARD_PRINT_OFFSET_LIMIT_MM,
+  isBadgeBackgroundUrl,
+  settingsForStock,
   estimateHeaderHeightMm,
   ID_CARD_LINE_HEIGHT,
   ID_CARD_PAPER_PRESETS,
@@ -236,5 +242,99 @@ describe("ID card templates on every badge stock", () => {
     expect(classic.frame?.insetMm).toBeGreaterThanOrEqual(4);
     const minimal = idCardTemplateDecor("minimal", 105, 148);
     expect([minimal.band, minimal.frame, minimal.headerRule]).toEqual([null, null, null]);
+  });
+});
+
+/** A design as the previous release saved it: without the settings added for pre-printed cards. */
+const ADDED_SETTINGS = ["stock", "backgroundImageUrl", "backgroundOpacity", "printOffsetXMm", "printOffsetYMm", "showHeading", "showQr", "elementAlign"];
+const withoutAddedSettings = (design: object) => Object.fromEntries(Object.entries(design).filter(([key]) => !ADDED_SETTINGS.includes(key)));
+
+describe("blank paper and pre-printed cards", () => {
+  const ORG = "clorg123";
+  const background = `/api/uploads/organisations/${ORG}/badge-backgrounds/123e4567-e89b-42d3-a456-426614174000.webp`;
+
+  it("starts on blank paper with every item shown, left-aligned, and no background or offset", () => {
+    expect(defaultIdCardPrintSettings("Open House")).toMatchObject({
+      stock: "blank",
+      backgroundImageUrl: null,
+      backgroundOpacity: ID_CARD_BACKGROUND_OPACITY.default,
+      printOffsetXMm: 0,
+      printOffsetYMm: 0,
+      showHeading: true,
+      showQr: true,
+      elementAlign: { header: "left", name: "left", email: "left", details: "left", footer: "left" },
+    });
+  });
+
+  it("reads designs saved before these settings existed exactly as they printed", () => {
+    const normalised = normalizeIdCardPrintSettings({ ...withoutAddedSettings(defaultIdCardPrintSettings("Open House")), template: "bold" }, "Open House");
+    expect(normalised).toMatchObject({ stock: "blank", template: "bold", showHeading: true, showQr: true, backgroundImageUrl: null, printOffsetXMm: 0 });
+    expect(Object.values(normalised.elementAlign).every((align) => align === "left")).toBe(true);
+  });
+
+  it("keeps only badge-background upload paths as the background", () => {
+    expect(isBadgeBackgroundUrl(background)).toBe(true);
+    expect(badgeBackgroundKey(background)).toEqual({ key: background.slice("/api/uploads/".length), organisationId: ORG });
+    for (const value of [
+      `https://evil.example${background}`,
+      background.replace("badge-backgrounds", "event-covers"),
+      background.replace(".webp", ".png"),
+      `/api/uploads/organisations/${ORG}/badge-backgrounds/../../exports/account`,
+      `${background}?x=1`,
+      "javascript:alert(1)",
+      "",
+      42,
+    ]) {
+      expect(isBadgeBackgroundUrl(value)).toBe(false);
+      expect(normalizeIdCardPrintSettings({ backgroundImageUrl: value }, "Open House").backgroundImageUrl).toBeNull();
+    }
+    expect(normalizeIdCardPrintSettings({ backgroundImageUrl: background }, "Open House").backgroundImageUrl).toBe(background);
+  });
+
+  it("bounds the printer offset and the guide strength", () => {
+    const normalised = normalizeIdCardPrintSettings({ printOffsetXMm: 25, printOffsetYMm: -3.14159, backgroundOpacity: 0 }, "Open House");
+    expect(normalised.printOffsetXMm).toBe(ID_CARD_PRINT_OFFSET_LIMIT_MM);
+    expect(normalised.printOffsetYMm).toBe(-3.1);
+    expect(normalised.backgroundOpacity).toBe(ID_CARD_BACKGROUND_OPACITY.min);
+    expect(normalizeIdCardPrintSettings({ printOffsetXMm: "nonsense", backgroundOpacity: null }, "Open House")).toMatchObject({ printOffsetXMm: 0, backgroundOpacity: ID_CARD_BACKGROUND_OPACITY.default });
+    expect(normalizeIdCardPrintSettings({ elementAlign: { name: "justify", email: "center" } }, "Open House").elementAlign).toMatchObject({ name: "left", email: "center" });
+  });
+
+  it("never prints frames, rules or bands over pre-printed artwork", () => {
+    expect(normalizeIdCardPrintSettings({ stock: "preprinted", template: "bold" }, "Open House").template).toBe("minimal");
+  });
+
+  it("switches to pre-printed with only the guest's details, centred, and back again", () => {
+    const blank = defaultIdCardPrintSettings("Open House", "Example Org");
+    const preprinted = normalizeIdCardPrintSettings({ ...blank, ...settingsForStock(blank, "preprinted"), backgroundImageUrl: background }, "Open House", "Example Org");
+    expect(preprinted).toMatchObject({ stock: "preprinted", template: "minimal", showHeading: false, showBadgeLabel: false, showFooter: false, showLogo: false, showEmail: false, showQr: true, backgroundImageUrl: background });
+    expect(preprinted.elementAlign).toMatchObject({ name: "center", email: "center", details: "center" });
+    // Portrait: the QR sits on the centre line.
+    const qr = preprinted.elementPositions.qr;
+    expect(qr.xMm + (preprinted.elementSizes.qr + 2) / 2).toBeCloseTo(preprinted.widthMm / 2, 0);
+
+    const back = normalizeIdCardPrintSettings({ ...preprinted, ...settingsForStock(preprinted, "blank") }, "Open House", "Example Org");
+    expect(back).toMatchObject({ stock: "blank", template: "classic", showHeading: true, showBadgeLabel: true, showFooter: true, showLogo: true, showEmail: true, backgroundImageUrl: background });
+    expect(back.elementAlign.name).toBe("left");
+  });
+
+  it("lays pre-printed cards out within the card on every stock, either way round", () => {
+    for (const preset of ID_CARD_PAPER_PRESETS) {
+      for (const [widthMm, heightMm] of [[preset.widthMm, preset.heightMm], [preset.heightMm, preset.widthMm]]) {
+        const layout = layoutForPaper("minimal", widthMm, heightMm, "preprinted");
+        const normalised = normalizeIdCardPrintSettings({ stock: "preprinted", widthMm, heightMm, ...layout }, "Open House");
+        // Normalising a fresh layout changes nothing, so what the designer shows is what prints.
+        expect(normalised.elementPositions).toEqual(layout.elementPositions);
+        expect(normalised.elementSizes).toEqual(layout.elementSizes);
+        for (const element of ["name", "email", "details"] as const) {
+          expect(layout.elementPositions[element].xMm + layout.elementSizes[element]).toBeLessThanOrEqual(widthMm);
+        }
+        const qr = layout.elementPositions.qr;
+        expect(qr.xMm + layout.elementSizes.qr + 2).toBeLessThanOrEqual(widthMm);
+        expect(qr.yMm + layout.elementSizes.qr + 2).toBeLessThanOrEqual(heightMm);
+        // The name stays clear of the QR.
+        expect(layout.elementPositions.name.yMm + nameBlockHeightMm(layout.elementTextSizes.name)).toBeLessThanOrEqual(qr.yMm + 0.01);
+      }
+    }
   });
 });

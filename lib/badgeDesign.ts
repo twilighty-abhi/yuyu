@@ -22,6 +22,10 @@ export type SharedBadgeDesign = {
   updatedAt: string;
 };
 
+export type UploadBadgeBackgroundResult =
+  | { ok: true; data: { url: string } }
+  | { ok: false; error: string };
+
 /** What a desk remembers about the shared design its working copy came from. */
 export type BadgeDesignSyncMeta = {
   /** The shared version the working copy is based on; 0 when there was none. */

@@ -18,6 +18,10 @@ const custom = normalizeIdCardPrintSettings({ ...defaults, heading: "Welcome", t
 const other = normalizeIdCardPrintSettings({ ...defaults, heading: "Hello there" }, "Open House", "Example Org");
 const shared = (version: number, settings = custom): SharedBadgeDesign => ({ version, settings, updatedAt: "2027-02-01T10:00:00.000Z" });
 
+/** A design as the previous release saved it: without the settings added for pre-printed cards. */
+const ADDED_SETTINGS = ["stock", "backgroundImageUrl", "backgroundOpacity", "printOffsetXMm", "printOffsetYMm", "showHeading", "showQr", "elementAlign"];
+const withoutAddedSettings = (design: object) => Object.fromEntries(Object.entries(design).filter(([key]) => !ADDED_SETTINGS.includes(key)));
+
 describe("badge design schema", () => {
   it("accepts every design the designer produces, including a design file's settings", () => {
     expect(badgeDesignSettingsSchema.safeParse(defaults).success).toBe(true);
@@ -116,6 +120,37 @@ describe("badge design schema", () => {
     expect(saveBadgeDesignSchema.safeParse({ ...input, expectedVersion: 1.5 }).success).toBe(false);
     expect(saveBadgeDesignSchema.safeParse({ ...input, organisationId: "org_1" }).success).toBe(false);
     expect(saveBadgeDesignSchema.safeParse({ ...input, eventId: "" }).success).toBe(false);
+  });
+});
+
+describe("badge design schema: pre-printed cards and backgrounds", () => {
+  const background = "/api/uploads/organisations/clorg123/badge-backgrounds/123e4567-e89b-42d3-a456-426614174000.webp";
+  const preprinted = normalizeIdCardPrintSettings({ ...defaults, stock: "preprinted", backgroundImageUrl: background, printOffsetXMm: -2.5, showQr: false, elementAlign: { ...defaults.elementAlign, name: "center" } }, "Open House", "Example Org");
+
+  it("accepts a pre-printed design with a background, alignment and a printer offset", () => {
+    expect(badgeDesignSettingsSchema.safeParse(preprinted).success).toBe(true);
+    expect(badgeDesignStoredBytes(preprinted)).toBeLessThan(BADGE_DESIGN_MAX_BYTES);
+  });
+
+  it("accepts a design from a desk still running the previous page, without the new settings", () => {
+    expect(badgeDesignSettingsSchema.safeParse(withoutAddedSettings(defaults)).success).toBe(true);
+  });
+
+  it("refuses backgrounds that are not badge-background uploads, and values outside the limits", () => {
+    for (const patch of [
+      { backgroundImageUrl: "https://example.com/card.png" },
+      { backgroundImageUrl: background.replace("badge-backgrounds", "certificate-backgrounds") },
+      { backgroundImageUrl: `${background}#x` },
+      { stock: "plastic" },
+      { printOffsetXMm: 10.5 },
+      { printOffsetYMm: -11 },
+      { backgroundOpacity: 0.1 },
+      { showQr: "yes" },
+      { elementAlign: { ...defaults.elementAlign, name: "justify" } },
+      { elementAlign: { ...defaults.elementAlign, extra: "left" } },
+    ]) {
+      expect(badgeDesignSettingsSchema.safeParse({ ...preprinted, ...patch }).success, JSON.stringify(patch)).toBe(false);
+    }
   });
 });
 

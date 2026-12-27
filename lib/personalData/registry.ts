@@ -741,7 +741,7 @@ export const personalDataRegistry = {
   EventBadgeDesign: actorLink(
     "The member who last saved an event's shared badge design.",
     ["updatedByUserId"],
-    "Event settings: badge layout and organiser text, never guest data.",
+    "Event settings: badge layout, organiser text and an optional background image the organisation uploaded, never guest data.",
     "The design stays; the last editor is cleared.",
   ),
   BadgePrint: actorLink(

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), submit: vi.fn(), limit: vi.fn() }));
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), submit: vi.fn(), limit: vi.fn(), record: vi.fn() }));
 // The sign-up limits themselves are covered in tests/unit/registration-rate-limit.test.ts.
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/rsvpCore", () => ({ submitRsvpCore: mocks.submit }));
@@ -8,7 +8,7 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/rateLimit", () => ({
   getClientIpFromHeaders: () => "203.0.113.7",
   registrationRateLimit: mocks.limit,
-  recordGuestConfirmation: vi.fn(),
+  recordGuestConfirmation: mocks.record,
 }));
 
 import { POST } from "@/app/api/rsvp/route";
@@ -18,6 +18,35 @@ beforeEach(() => {
 });
 
 describe("public RSVP route", () => {
+  it("counts the guest's mailbox only when the core queued an email, with the same answer either way", async () => {
+    const answers = (result: unknown, queuedEmail: boolean) => mocks.submit.mockImplementation(async (_input: unknown, opts: { emailReport?: { queuedEmail: boolean } }) => {
+      if (opts.emailReport) opts.emailReport.queuedEmail = queuedEmail;
+      return result;
+    });
+    const accepted = { ok: true, data: { status: "CONFIRMED", ticketToken: "ticket-token-1", teamId: null } };
+    const post = () => POST(new Request("https://events.example.test/api/rsvp", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ orgSlug: "org", eventSlug: "event", guestEmail: " Guest+One@Example.Test ", name: "Guest" }),
+    }));
+    answers(accepted, true);
+    const first = await (await post()).json();
+    expect(JSON.stringify(first)).not.toMatch(/queuedEmail|emailReport/);
+    expect(mocks.record).toHaveBeenCalledExactlyOnceWith("guest+one@example.test");
+    mocks.record.mockClear();
+    // A repeat that sent nothing (already registered, notice sent in the last 15 minutes).
+    answers(accepted, false);
+    expect(await (await post()).json()).toEqual(first);
+    // A refusal by the core.
+    answers({ ok: false, error: "Registration is closed for this event." }, false);
+    expect((await post()).status).toBe(400);
+    // A signed-in sign-up is never counted.
+    mocks.auth.mockResolvedValue({ user: { id: "user_1" } });
+    answers(accepted, true);
+    await post();
+    expect(mocks.record).not.toHaveBeenCalled();
+  });
+
   it("applies the per-address and per-email sign-up limits before RSVP work", async () => {
     mocks.limit.mockResolvedValue({ ok: false, window: "minute", message: "Too many registration attempts. Please try again shortly.", retryAfterSeconds: 60 });
     const request = () => POST(new Request("https://events.example.test/api/rsvp", {
@@ -46,9 +75,9 @@ describe("public RSVP route", () => {
       body: JSON.stringify(body),
     }));
     await post({ orgSlug: "org", eventSlug: "event", guestEmail: "a@example.test", name: "Ada", team: { mode: "create", name: "  Byte   Club " } });
-    expect(mocks.submit).toHaveBeenLastCalledWith(expect.anything(), { userId: null, team: { mode: "create", name: "Byte Club" } });
+    expect(mocks.submit).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ userId: null, team: { mode: "create", name: "Byte Club" } }));
     await post({ orgSlug: "org", eventSlug: "event", guestEmail: "a@example.test", name: "Ada" });
-    expect(mocks.submit).toHaveBeenLastCalledWith(expect.anything(), { userId: null, team: undefined });
+    expect(mocks.submit).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ userId: null, team: undefined }));
   });
 
   it("refuses a malformed team intent before any RSVP work", async () => {

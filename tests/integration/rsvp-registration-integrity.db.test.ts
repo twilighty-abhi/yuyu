@@ -107,6 +107,28 @@ describe.sequential("registration integrity", () => {
   });
 
   describe("Y-23: the guest form answers every address the same way", () => {
+    it("counts a mailbox's hour and day only for the emails really queued, whatever is repeated", async () => {
+      const { mailboxKey } = await import("@/lib/mailboxKey");
+      const { rateLimitSubject, recordRateLimitHit } = await import("@/lib/rateLimit");
+      const event = await createEvent();
+      const email = fresh("counted");
+      const first = await routeAnswer(event, email);
+      expect(first.status).toBe(200);
+      // The same address five more times: one notice (registrationNotice, 15 minutes), then nothing.
+      for (let repeat = 0; repeat < 5; repeat += 1) expect(await routeAnswer(event, email)).toEqual(first);
+      expect(await prisma.rSVP.count({ where: { eventId: event.id } })).toBe(1);
+      const queued = (await outbox("rsvp-confirmation", email)).length;
+      expect(queued).toBe(2);
+      const subject = rateLimitSubject(mailboxKey(email));
+      // Reading a count adds one to it.
+      expect((await recordRateLimitHit("rsvpEmailHourly", subject))!.count - 1).toBe(queued);
+      expect((await recordRateLimitHit("rsvpEmailDaily", subject))!.count - 1).toBe(queued);
+      // A request the core refuses (an event that does not exist) queues nothing and counts nothing.
+      const other = fresh("refused");
+      expect((await rsvpPost(new Request("https://events.example.test/api/rsvp", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...guestBody(event, other), eventSlug: "no-such-event" }) }))).status).toBe(400);
+      expect((await recordRateLimitHit("rsvpEmailHourly", rateLimitSubject(mailboxKey(other))))!.count).toBe(1);
+    });
+
     it("answers a repeated address exactly like a new one, makes no second registration and emails the existing ticket", async () => {
       const event = await createEvent();
       const email = fresh("repeat");

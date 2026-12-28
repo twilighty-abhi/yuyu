@@ -146,10 +146,10 @@ describe("POST /api/rsvp (session cookie)", () => {
       expect(response.status).toBe(200);
     }
     expect(mocks.submitRsvp).toHaveBeenCalledTimes(3);
-    expect(mocks.submitRsvp).toHaveBeenLastCalledWith(expect.anything(), { userId: null, team: undefined });
+    expect(mocks.submitRsvp).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ userId: null, team: undefined }));
     mocks.auth.mockResolvedValue({ user: { id: "user_1" } });
     await rsvpPost(post("/api/rsvp", { ...json, origin: PUBLIC_ORIGIN, "sec-fetch-site": "same-origin" }, body));
-    expect(mocks.submitRsvp).toHaveBeenLastCalledWith(expect.anything(), { userId: "user_1", team: undefined });
+    expect(mocks.submitRsvp).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ userId: "user_1", team: undefined }));
   });
 });
 

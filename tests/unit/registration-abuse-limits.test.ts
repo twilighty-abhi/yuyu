@@ -100,6 +100,8 @@ describe("order: the requester's own caps before the shared ones", () => {
     }
     expect(await countOf("rsvpEmailHourly", mailbox(email))).toBe(0);
     expect(await countOf("rsvpEmailDaily", mailbox(email))).toBe(0);
+    // Nor the mailbox's per-minute count: the address's own caps run before it.
+    expect(await countOf("rsvpEmail", mailbox(email))).toBe(0);
   });
 
   it("an address over its door caps leaves the door link's and the mailbox's counts unchanged", async () => {
@@ -107,7 +109,7 @@ describe("order: the requester's own caps before the shared ones", () => {
     const email = `door-${run()}@example.org`;
     for (const bucket of ["doorRegistrationIpHourly", "doorRegistrationIpDaily"] as const) {
       const ip = freshIp();
-      await fill(bucket, `ip:${ip}`, bucket === "doorRegistrationIpHourly" ? 900 : 5000);
+      await fill(bucket, `ip:${ip}`, bucket === "doorRegistrationIpHourly" ? 600 : 3000);
       for (let index = 0; index < 3; index += 1) {
         expect(await registrationRateLimit(ip, index ? email : null, 1, { doorKey: key })).toMatchObject({ ok: false, message: DOOR_REGISTRATION_LIMIT_MESSAGE });
       }
@@ -116,6 +118,7 @@ describe("order: the requester's own caps before the shared ones", () => {
     expect(await countOf("doorRegistrationKeyDaily", doorSubject(key))).toBe(0);
     expect(await countOf("rsvpEmailHourly", mailbox(email))).toBe(0);
     expect(await countOf("rsvpEmailDaily", mailbox(email))).toBe(0);
+    expect(await countOf("rsvpEmail", mailbox(email))).toBe(0);
   });
 
   it("an address over its per-minute limit does not count against the mailbox's minute", async () => {
@@ -167,20 +170,54 @@ describe("door registration limits", () => {
     if (!refused.ok) expect(refused.retryAfterSeconds).toBeGreaterThan(60 * 60);
   });
 
-  it("counts every door attempt per address, with or without an email or a key-shaped key, below one link's caps", async () => {
+  it("counts every door attempt per address, with or without an email or a key-shaped key, at half of one link's caps", async () => {
     const hourly = freshIp();
-    await fill("doorRegistrationIpHourly", `ip:${hourly}`, 900, 2);
+    await fill("doorRegistrationIpHourly", `ip:${hourly}`, 600, 2);
     await expect(registrationRateLimit(hourly, null, 1, { doorKey: freshDoorKey() })).resolves.toEqual({ ok: true });
     // A key that is not key-shaped (null here) still counts against the address.
     await expect(registrationRateLimit(hourly, null, 1, { doorKey: null })).resolves.toEqual({ ok: true });
-    expect(await registrationRateLimit(hourly, null, 1, { doorKey: freshDoorKey() })).toMatchObject({ ok: false, window: "hour", message: DOOR_REGISTRATION_LIMIT_MESSAGE });
-    expect(await registrationRateLimit(hourly, null, 1, { doorKey: null })).toMatchObject({ ok: false, window: "hour" });
+    // The first refusal in the window is marked, once, so the operators can be told.
+    const first = await registrationRateLimit(hourly, null, 1, { doorKey: freshDoorKey() });
+    expect(first).toMatchObject({ ok: false, window: "hour", message: DOOR_REGISTRATION_LIMIT_MESSAGE, firstOver: true });
+    const second = await registrationRateLimit(hourly, null, 1, { doorKey: null });
+    expect(second).toMatchObject({ ok: false, window: "hour" });
+    expect(second).not.toHaveProperty("firstOver");
     const daily = freshIp();
-    await fill("doorRegistrationIpDaily", `ip:${daily}`, 5000, 1);
+    await fill("doorRegistrationIpDaily", `ip:${daily}`, 3000, 1);
     await expect(registrationRateLimit(daily, `guest-${run()}@example.org`, 1, { doorKey: freshDoorKey() })).resolves.toEqual({ ok: true });
-    expect(await registrationRateLimit(daily, null, 1, { doorKey: freshDoorKey() })).toMatchObject({ ok: false, window: "day", message: DOOR_REGISTRATION_LIMIT_MESSAGE });
+    expect(await registrationRateLimit(daily, null, 1, { doorKey: freshDoorKey() })).toMatchObject({ ok: false, window: "day", message: DOOR_REGISTRATION_LIMIT_MESSAGE, firstOver: true });
+    expect(await registrationRateLimit(daily, null, 1, { doorKey: freshDoorKey() })).not.toHaveProperty("firstOver");
     // Sign-ups on the public form from the same network keep their own limits.
     await expect(registrationRateLimit(daily, `guest-${run()}@example.org`)).resolves.toEqual({ ok: true });
+  });
+
+  it("one address cannot fill a link's hour even across the edge of its own window", async () => {
+    const ip = freshIp();
+    const key = freshDoorKey();
+    vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+    try {
+      /** Up to `count` registrations from the address, at most 100 a minute; returns how many were let through. */
+      const burst = async (count: number) => {
+        let made = 0;
+        for (let sent = 0; sent < count; sent += 1) {
+          if (sent > 0 && sent % 100 === 0) vi.advanceTimersByTime(61_000);
+          if ((await registrationRateLimit(ip, null, 1, { doorKey: key })).ok) { made += 1; await recordDoorRegistration(key); }
+        }
+        return made;
+      };
+      // The address's hourly window starts 45 minutes before the link's.
+      await registrationRateLimit(ip, null, 1, { doorKey: null });
+      vi.advanceTimersByTime(45 * 60_000);
+      // The end of the address's window: what is left of its 600.
+      expect(await burst(700)).toBe(599);
+      // Its next window starts while the link's first window is still running.
+      vi.advanceTimersByTime(9 * 60_000);
+      expect(await burst(700)).toBe(600);
+      // 1,199 in one window of the link: it still has room for another guest.
+      expect(await countOf("doorRegistrationKeyHourly", doorSubject(key))).toBe(1199);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("door registrations are not bound by, and do not count against, the web form's daily cap per address", async () => {
@@ -193,13 +230,13 @@ describe("door registration limits", () => {
     expect(await countOf("rsvpIpDaily", `ip:${other}`)).toBe(0);
   });
 
-  it("a busy door stays open: 800 guests in an hour through one link on one venue address", async () => {
+  it("a busy door stays open: 500 guests in an hour through one link on one venue address", async () => {
     const ip = freshIp();
     const key = freshDoorKey();
     vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
     try {
       for (let slot = 0; slot < 10; slot += 1) {
-        for (let guest = 0; guest < 80; guest += 1) {
+        for (let guest = 0; guest < 50; guest += 1) {
           const email = guest % 2 ? `g-${run()}@example.org` : null;
           expect((await registrationRateLimit(ip, email, 1, { doorKey: key })).ok).toBe(true);
           await recordDoorRegistration(key);

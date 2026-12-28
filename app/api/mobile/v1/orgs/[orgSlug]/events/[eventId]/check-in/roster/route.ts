@@ -11,7 +11,7 @@ function firstEntry(dayCheckIns: Record<string, string>): string | null {
 
 /**
  * The offline roster holds hashes of every code a scan can carry, and never
- * the ticket token (contract 1.11.0, docs/MOBILE_API.md). It requires the
+ * the ticket token (contract 1.12.0, docs/MOBILE_API.md). It requires the
  * exact CHECK_IN permission (checked in the core).
  */
 export const GET = eventRoute("GET /api/mobile/v1/orgs/:orgSlug/events/:eventId/check-in/roster", null, async (_request, _params, { auth, event }) => {
@@ -38,7 +38,7 @@ export const GET = eventRoute("GET /api/mobile/v1/orgs/:orgSlug/events/:eventId/
       isGuest: row.isGuest ?? false,
       ...(row.teamName ? { teamName: row.teamName } : {}),
       ...(row.dayCheckIns ? { dayCheckIns: row.dayCheckIns, firstCheckedInAt: firstEntry(row.dayCheckIns) } : {}),
-      // 1.11.0: the deprecated `ticketToken` field carries the check-in code
+      // 1.12.0: the deprecated `ticketToken` field carries the check-in code
       // (what the QR holds), never the ticket token, so an app that matches
       // this raw value still finds new QR codes and holds no ticket link.
       ticketToken: row.scanCode!,
@@ -47,7 +47,7 @@ export const GET = eventRoute("GET /api/mobile/v1/orgs/:orgSlug/events/:eventId/
       ticketTokenHash: row.ticketTokenHash,
       ...(row.passScanCode ? { passScanCode: row.passScanCode } : {}),
       // For an ordinary registration this is the check-in code's hash again:
-      // apps released before 1.11.0 look a `yyp_`-shaped scan up here.
+      // apps released before 1.12.0 look a `yyp_`-shaped scan up here.
       passScanCodeHash: row.passScanCodeHash ?? row.scanCodeHash,
       checkInDetails: row.checkInDetails,
       registrationDetails: row.registrationDetails.map(({ label, value }) => ({ label, value })),

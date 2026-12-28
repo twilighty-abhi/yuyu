@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Yuyu Mobile API
-  version: "1.11.0"
+  version: "1.12.0"
   summary: User-authenticated REST API for the Yuyu mobile apps (Android and iOS).
   description: |
     Machine-readable contract for `/api/mobile/v1`. The prose guide is
@@ -86,8 +86,13 @@ info:
     open; never a token. New paths only, so earlier clients keep working
     unchanged.
 
-    1.11.0 separates the code in a ticket's QR from the ticket token
-    (docs/SECURITY.md, "Ticket check-in codes"). `Registration` adds
+    1.11.0 is reserved for pulled notifications
+    (`me/push-devices/{deviceId}/messages`), which the released Android app
+    already refers to by that number and which is not part of this file yet.
+
+    1.12.0 separates the code in a ticket's QR from the ticket token
+    (docs/SECURITY.md, "Ticket check-in codes"). `Registration`, the
+    `POST /rsvp` result and `registration.myRsvp` of a public event add
     `scanCode`, the check-in code to draw as the QR instead of
     `ticketToken`. Roster rows add `scanCodeHash`; `ticketTokenHash` stays
     and matches QR codes issued earlier; `passScanCodeHash` is now always
@@ -1759,8 +1764,8 @@ components:
         checkedInAt: { $ref: "#/components/schemas/NullableDateTime" }
         registeredAt: { $ref: "#/components/schemas/DateTime" }
         canCancel: { type: boolean }
-        ticketToken: { type: [string, "null"], description: "Only for CONFIRMED registrations. The owner's ticket link (bearer): use it for the ticket page, status and live updates, and since 1.11.0 never draw it as a QR." }
-        scanCode: { type: [string, "null"], pattern: "^yyp_t_[A-Za-z0-9_-]{27}$", description: "1.11.0. Only for CONFIRMED registrations. The check-in code to draw as the ticket's QR: it lets staff check the holder in and opens nothing." }
+        ticketToken: { type: [string, "null"], description: "Only for CONFIRMED registrations. The owner's ticket link (bearer): use it for the ticket page, status and live updates, and since 1.12.0 never draw it as a QR." }
+        scanCode: { type: [string, "null"], pattern: "^yyp_t_[A-Za-z0-9_-]{27}$", description: "1.12.0. Only for CONFIRMED registrations. The check-in code to draw as the ticket's QR: it lets staff check the holder in and opens nothing." }
         event: { $ref: "#/components/schemas/EventSummary" }
         instanceId: { type: [string, "null"], description: Set for a recurring-series occurrence; `event` then describes the series. }
         team: { $ref: "#/components/schemas/MyTeam" }
@@ -1931,11 +1936,12 @@ components:
             myRsvp:
               type: [object, "null"]
               additionalProperties: false
-              required: [rsvpId, status, ticketToken]
+              required: [rsvpId, status, ticketToken, scanCode]
               properties:
                 rsvpId: { type: string }
                 status: { $ref: "#/components/schemas/RsvpStatus" }
                 ticketToken: { type: [string, "null"] }
+                scanCode: { type: [string, "null"], pattern: "^yyp_t_[A-Za-z0-9_-]{27}$", description: "1.12.0. The check-in code to draw as the ticket's QR; present whenever `ticketToken` is." }
         schedule:
           type: array
           items:
@@ -1973,11 +1979,12 @@ components:
     RsvpResult:
       type: object
       additionalProperties: false
-      required: [rsvpId, status, ticketToken]
+      required: [rsvpId, status, ticketToken, scanCode]
       properties:
         rsvpId: { type: string }
         status: { type: string, enum: [CONFIRMED, WAITLISTED, PENDING_APPROVAL] }
         ticketToken: { type: [string, "null"] }
+        scanCode: { type: [string, "null"], pattern: "^yyp_t_[A-Za-z0-9_-]{27}$", description: "1.12.0. The check-in code to draw as the ticket's QR; present whenever `ticketToken` is." }
 
     FeedbackForm:
       type: object
@@ -2389,11 +2396,11 @@ components:
         - type: object
           required: [ticketToken, scanCodeHash, ticketTokenHash, passScanCodeHash, checkInDetails, registrationDetails]
           properties:
-            ticketToken: { type: string, deprecated: true, pattern: "^yyp_t_[A-Za-z0-9_-]{27}$", description: "Deprecated in 1.4.0: match scans against the hashes instead. Since 1.11.0 this is the registration's check-in code (the value its QR holds), never the ticket token: it only lets staff check the holder in. Do not log it." }
-            scanCodeHash: { type: string, pattern: "^[0-9a-f]{64}$", description: "1.11.0. SHA-256 of the registration's check-in code (UTF-8), lowercase hex: what its QR holds. Hash the parsed scanned code the same way and compare." }
-            ticketTokenHash: { type: string, pattern: "^[0-9a-f]{64}$", description: "1.4.0. SHA-256 of the ticket token (UTF-8), lowercase hex, which QR codes issued before 1.11.0 hold. The token itself is never in a roster. Hash the parsed scanned code the same way and compare." }
+            ticketToken: { type: string, deprecated: true, pattern: "^yyp_t_[A-Za-z0-9_-]{27}$", description: "Deprecated in 1.4.0: match scans against the hashes instead. Since 1.12.0 this is the registration's check-in code (the value its QR holds), never the ticket token: it only lets staff check the holder in. Do not log it." }
+            scanCodeHash: { type: string, pattern: "^[0-9a-f]{64}$", description: "1.12.0. SHA-256 of the registration's check-in code (UTF-8), lowercase hex: what its QR holds. Hash the parsed scanned code the same way and compare." }
+            ticketTokenHash: { type: string, pattern: "^[0-9a-f]{64}$", description: "1.4.0. SHA-256 of the ticket token (UTF-8), lowercase hex, which QR codes issued before 1.12.0 hold. The token itself is never in a roster. Hash the parsed scanned code the same way and compare." }
             passScanCode: { type: string, deprecated: true, description: "Deprecated in 1.4.0. Event-group pass QR for a pass registration; omitted otherwise. It only lets staff check the holder in. Do not log it." }
-            passScanCodeHash: { type: string, pattern: "^[0-9a-f]{64}$", description: "1.4.0. SHA-256 of `passScanCode`, lowercase hex, for a pass registration. Since 1.11.0 always present: for an ordinary registration it equals `scanCodeHash`, so an app that looks `yyp_`-shaped scans up here matches ticket check-in codes too." }
+            passScanCodeHash: { type: string, pattern: "^[0-9a-f]{64}$", description: "1.4.0. SHA-256 of `passScanCode`, lowercase hex, for a pass registration. Since 1.12.0 always present: for an ordinary registration it equals `scanCodeHash`, so an app that looks `yyp_`-shaped scans up here matches ticket check-in codes too." }
             checkInDetails: { type: array, items: { $ref: "#/components/schemas/Detail" } }
             registrationDetails: { type: array, items: { $ref: "#/components/schemas/Detail" } }
 

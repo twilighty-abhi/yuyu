@@ -291,12 +291,20 @@ with `?upcoming=`, `?past=` and `?certificates=`; this endpoint does not.
 }
 ```
 
-`Registration = { "rsvpId", "status", "checkedInAt|null", "registeredAt", "canCancel", "ticketToken|null" (only for CONFIRMED), "scanCode|null" (only for CONFIRMED, contract 1.11.0), "event": EventSummary, "instanceId|null", "team"?: MyTeam }`.
+`Registration = { "rsvpId", "status", "checkedInAt|null", "registeredAt", "canCancel", "ticketToken|null" (only for CONFIRMED), "scanCode|null" (only for CONFIRMED, contract 1.12.0), "event": EventSummary, "instanceId|null", "team"?: MyTeam }`.
 Draw `scanCode` as the ticket's QR. `ticketToken` is the owner's own ticket
 link (the ticket page, `/api/ticket/:token/status` and `/events`): keep it
 out of the QR, because a QR is photographed and a check-in code only lets
 staff check the holder in ([Ticket check-in codes](SECURITY.md#ticket-check-in-codes)).
-An app that still draws `ticketToken` keeps working: check-in accepts both.
+An app that still draws `ticketToken` keeps working: check-in accepts both,
+but the QR it shows then contains the ticket link and must be treated like
+it. The `POST /rsvp` result and `registration.myRsvp` of a public event
+carry `scanCode` too, so the app has it straight after registering.
+
+**Contract numbers.** 1.11.0 is reserved for pulled notifications
+(`me/push-devices/:deviceId/messages`), which the released Android app
+already calls by that number and which is not in this document yet. The
+check-in code change is therefore 1.12.0.
 For a recurring-series occurrence `instanceId` is set and `event` describes the
 series (its `id`/`slug`, the occurrence's times, no cover image).
 
@@ -393,7 +401,7 @@ content is returned.
 ```json
 {
   "event": EventSummary & { "description", "tags", "capacity|null", "showRegistrationCount", "confirmedCount|null", "privacyType", "registrationOpen", "registrationFull", "registrationClosedReason|null", "onlineUrl": null, "eventGroup?": EventGroupLink },
-  "registration": { "requiresApproval": false, "fields": [RegistrationField], "myRsvp": { "rsvpId", "status", "ticketToken|null" } | null },
+  "registration": { "requiresApproval": false, "fields": [RegistrationField], "myRsvp": { "rsvpId", "status", "ticketToken|null", "scanCode|null" } | null },
   "schedule": [{ "trackName|null", "sessions": [{ "id", "title", "startDateTime", "endDateTime", "delayMinutes", "room": null, "speakers": ["name"] }] }],
   "speakers": [{ "name", "title|null", "photoUrl|null" }],
   "feedbackOpen": false
@@ -438,11 +446,12 @@ With a valid bearer the signed-in flow applies (`guestEmail` is ignored and
 (`name` and `guestEmail` required; invite-only events refuse guests, with the
 same `CONFLICT` "This event is not open for RSVP." as an unknown event, so the
 answer does not confirm that the event exists).
-Success: `{ "rsvpId", "status": "CONFIRMED|WAITLISTED|PENDING_APPROVAL", "ticketToken|null" }`,
-with `ticketToken` only when `CONFIRMED`.
+Success: `{ "rsvpId", "status": "CONFIRMED|WAITLISTED|PENDING_APPROVAL", "ticketToken|null", "scanCode|null" }`,
+with `ticketToken` and `scanCode` (contract 1.12.0, the value to draw as the
+ticket's QR) only when `CONFIRMED`.
 
 **Guests (no bearer), changed in the December 2026 security release:** the
-answer is always `{ "rsvpId": "", "status", "ticketToken": null }`, whatever
+answer is always `{ "rsvpId": "", "status", "ticketToken": null, "scanCode": null }`, whatever
 the status. There is no registration id and no ticket in the response: the
 ticket (or the waitlist or approval notice) goes only to the email address.
 An address that is already registered for the event, or that belongs to an
@@ -645,7 +654,7 @@ with a member's `rsvpId` for contact details).
   Matches guest names and emails and, on team events, team names (teams of the
   same event only, listing their members). Rows carry `teamName`.
 - `GET …/check-in/stats` → `{ "confirmed", "checkedIn", "recent": [{ "rsvpId", "displayName", "checkedInAt" }] }` (ten latest).
-- `GET …/check-in/roster` → `{ "generatedAt", "isGrouped"?, "rows": [Guest & { "ticketToken", "scanCodeHash", "ticketTokenHash", "passScanCode"?, "passScanCodeHash", "checkInDetails", "registrationDetails" }] }` (see "Roster hashes (contracts 1.4.0 and 1.11.0)" below) (rows carry `teamName` like `Guest`; `passScanCode` is present for event-group pass registrations. `isGrouped: true` appears only for events in an event group: a pass-shaped code that matches no row there should be checked online, and at events without `isGrouped` it is simply not found. Clients must ignore roster and row fields they don't know, such as `passScanCode` and `isGrouped` on older apps.)
+- `GET …/check-in/roster` → `{ "generatedAt", "isGrouped"?, "rows": [Guest & { "ticketToken", "scanCodeHash", "ticketTokenHash", "passScanCode"?, "passScanCodeHash", "checkInDetails", "registrationDetails" }] }` (see "Roster hashes (contracts 1.4.0 and 1.12.0)" below) (rows carry `teamName` like `Guest`; `passScanCode` is present for event-group pass registrations. `isGrouped: true` appears only for events in an event group: a pass-shaped code that matches no row there should be checked online, and at events without `isGrouped` it is simply not found. Clients must ignore roster and row fields they don't know, such as `passScanCode` and `isGrouped` on older apps.)
   (as `downloadOfflineCheckInRoster`: confirmed, waitlisted and pending). Keep it
   in encrypted storage and delete it after the event.
 - `POST …/check-in/sync` `{ "checkIns": [{ "rsvpId", "checkedInAt", "force", "clientMutationId"? }] }` (1–500)
@@ -658,22 +667,22 @@ with a member's `rsvpId` for contact details).
   checked in (for their day) are answered from one read, without a write and
   without counting.
 
-#### Roster hashes (contracts 1.4.0 and 1.11.0)
+#### Roster hashes (contracts 1.4.0 and 1.12.0)
 
 A registration can be scanned by three different codes, and a roster row
 carries the SHA-256 of each exact raw value (UTF-8), as lowercase hex:
 
 | Field | Hash of | Since |
 | --- | --- | --- |
-| `scanCodeHash` | The registration's check-in code (`yyp_t_` plus 27 characters): what its QR holds | 1.11.0 |
-| `ticketTokenHash` | The ticket token, which QR codes issued before 1.11.0 hold. The token itself is never in a roster | 1.4.0 |
-| `passScanCodeHash` | The event-group pass QR, for a pass registration. Since 1.11.0 it is always present: for an ordinary registration it repeats `scanCodeHash` | 1.4.0 |
+| `scanCodeHash` | The registration's check-in code (`yyp_t_` plus 27 characters): what its QR holds | 1.12.0 |
+| `ticketTokenHash` | The ticket token, which QR codes issued before 1.12.0 hold. The token itself is never in a roster | 1.4.0 |
+| `passScanCodeHash` | The event-group pass QR, for a pass registration. Since 1.12.0 it is always present: for an ordinary registration it repeats `scanCodeHash` | 1.4.0 |
 
 Match a scan by parsing it exactly as for `rawInput`, hashing the result and
 comparing it with all three hashes; store only the hashes.
 
 The raw `ticketToken` and `passScanCode` fields of a roster row are
-deprecated. Since 1.11.0 `ticketToken` holds the registration's **check-in
+deprecated. Since 1.12.0 `ticketToken` holds the registration's **check-in
 code**, never the ticket token: the ticket token opens and cancels a ticket,
 which a check-in volunteer's device does not need, so it no longer leaves the
 server in a roster. The field keeps its name and stays a required string, so

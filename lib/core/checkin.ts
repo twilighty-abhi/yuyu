@@ -725,7 +725,7 @@ export function offlineCodeHash(value: string): string {
 export async function downloadOfflineCheckInRosterForUser(
   actorUserId: string | null,
   input: unknown,
-  /** The mobile roster keeps the raw check-in code and pass QR for now (contract 1.11.0); never the ticket token. */
+  /** The mobile roster keeps the raw check-in code and pass QR for now (contract 1.12.0); never the ticket token. */
   options: { includeRawScanCodes?: boolean } = {},
 ): Promise<ActionResult<OfflineCheckInRoster>> {
   const parsed = offlineCheckInRosterSchema.safeParse(input);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { absoluteUrl, toGuest, toRegistrationField, toUserDto } from "@/lib/mobile/dto";
 import { eventPermissionsFor, canSeeGuests } from "@/lib/mobile/permissions";
-import { guestSchema, rosterDtoSchema, sessionDtoSchema, userDtoSchema, registrationDtoSchema } from "@/lib/mobile/schemas";
+import { guestSchema, rosterDtoSchema, sessionDtoSchema, userDtoSchema, registrationDtoSchema, rsvpResultDtoSchema } from "@/lib/mobile/schemas";
 import { toCheckInResult } from "@/lib/mobile/checkIn";
 
 const base = "https://yuyu.example";
@@ -28,7 +28,7 @@ describe("mobile DTOs", () => {
     // A guest-list row never carries a ticket token; only the CHECK_IN roster does.
     expect(guestSchema.safeParse({ ...guest, ticketToken: "secret" }).success).toBe(false);
     expect(guestSchema.safeParse({ ...guest, checkInToken: "secret" }).success).toBe(false);
-    // Contract 1.11.0: a roster row carries the check-in code and three hashes, never the ticket token.
+    // Contract 1.12.0: a roster row carries the check-in code and three hashes, never the ticket token.
     const scanCode = `yyp_t_${"A".repeat(27)}`;
     const rosterRow = { ...guest, ticketToken: scanCode, scanCodeHash: "b".repeat(64), ticketTokenHash: "a".repeat(64), passScanCodeHash: "b".repeat(64), checkInDetails: [], registrationDetails: [] };
     const roster = (row: Record<string, unknown>) => rosterDtoSchema.safeParse({ generatedAt: new Date().toISOString(), rows: [row] }).success;
@@ -46,6 +46,12 @@ describe("mobile DTOs", () => {
     expect(registrationDtoSchema.shape.scanCode.safeParse(scanCode).success).toBe(true);
     expect(registrationDtoSchema.shape.scanCode.safeParse("c".repeat(64)).success).toBe(false);
     expect(registrationDtoSchema.shape.scanCode.safeParse(null).success).toBe(true);
+    // The RSVP result carries the code beside the owner's ticket token (1.12.0), and never a ticket token in its place.
+    const rsvpResult = { rsvpId: "r1", status: "CONFIRMED", ticketToken: "c".repeat(64), scanCode };
+    expect(rsvpResultDtoSchema.safeParse(rsvpResult).success).toBe(true);
+    expect(rsvpResultDtoSchema.safeParse({ ...rsvpResult, scanCode: rsvpResult.ticketToken }).success).toBe(false);
+    expect(rsvpResultDtoSchema.safeParse({ rsvpId: "", status: "CONFIRMED", ticketToken: null, scanCode: null }).success).toBe(true);
+    expect(rsvpResultDtoSchema.safeParse({ rsvpId: "", status: "CONFIRMED", ticketToken: null }).success).toBe(false);
     expect(registrationDtoSchema.shape.ticketToken.safeParse(null).success).toBe(true);
   });
 

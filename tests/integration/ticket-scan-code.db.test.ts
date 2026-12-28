@@ -62,6 +62,8 @@ import { POST as mobileLogin } from "@/app/api/mobile/v1/auth/login/route";
 import { POST as mobileCheckIn } from "@/app/api/mobile/v1/orgs/[orgSlug]/events/[eventId]/check-in/route";
 import { GET as mobileRoster } from "@/app/api/mobile/v1/orgs/[orgSlug]/events/[eventId]/check-in/roster/route";
 import { GET as mobileRegistrations } from "@/app/api/mobile/v1/me/registrations/route";
+import { POST as mobileRsvp } from "@/app/api/mobile/v1/rsvp/route";
+import { GET as mobilePublicEvent } from "@/app/api/mobile/v1/public/events/[orgSlug]/[eventSlug]/route";
 
 /*
  * Ticket check-in codes (docs/SECURITY.md, "Ticket check-in codes"): the QR
@@ -425,6 +427,32 @@ describe("rosters hold hashes, and never the ticket token", () => {
       expect(body).not.toContain(rsvp.checkInToken);
       expect(await checkedInAt(rsvp.id)).not.toBeNull();
     }
+  });
+
+  it("returns the code with a signed-in registration and on the event page, and nothing to a guest", async () => {
+    const freshId = await makeEvent("register", { start: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) });
+    const fresh = await prisma.event.findUniqueOrThrow({ where: { id: freshId }, select: { slug: true } });
+    const login = await mobileLogin(
+      new Request("https://yuyu.test/api/mobile/v1/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: `codes-owner-${suffix}@example.test`, password: PASSWORD, deviceName: "My phone", platform: "android" }) }),
+      { params: Promise.resolve({}) },
+    );
+    const token = ((await login.json()).data as { accessToken: string }).accessToken;
+    const register = (headers: Record<string, string>, body: Record<string, unknown>) =>
+      mobileRsvp(new Request("https://yuyu.test/api/mobile/v1/rsvp", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ orgSlug, eventSlug: fresh.slug, answers: {}, ...body }) }), { params: Promise.resolve({}) });
+
+    const mine = await register({ authorization: `Bearer ${token}` }, {});
+    expect(mine.status).toBe(200);
+    const result = (await mine.json()).data as { rsvpId: string; status: string; ticketToken: string | null; scanCode: string | null };
+    const row = await prisma.rSVP.findUniqueOrThrow({ where: { id: result.rsvpId } });
+    expect(result).toEqual({ rsvpId: row.id, status: "CONFIRMED", ticketToken: row.checkInToken, scanCode: row.scanCode });
+
+    const page = await mobilePublicEvent(new Request(`https://yuyu.test/api/mobile/v1/public/events/${orgSlug}/${fresh.slug}`, { headers: { authorization: `Bearer ${token}` } }), { params: Promise.resolve({ orgSlug, eventSlug: fresh.slug }) });
+    expect(((await page.json()).data as { registration: { myRsvp: unknown } }).registration.myRsvp).toEqual({ rsvpId: row.id, status: "CONFIRMED", ticketToken: row.checkInToken, scanCode: row.scanCode });
+
+    // A guest's ticket goes to their email only: no id, no link and no code in the answer.
+    const guest = await register({}, { guestEmail: `codes-app-guest-${suffix}@example.test`, name: "App Guest" });
+    expect(guest.status).toBe(200);
+    expect((await guest.json()).data).toEqual({ rsvpId: "", status: "CONFIRMED", ticketToken: null, scanCode: null });
   });
 
   it("gives the owner of a ticket its code to draw, next to their own link", async () => {

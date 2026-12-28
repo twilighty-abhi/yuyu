@@ -138,7 +138,7 @@ export async function loadPublicEvent(params: { orgSlug: string; eventSlug: stri
     // TEAM events count registration units (teams plus solo entrants) against capacity.
     countConfirmedForEvent(event.id, event.registrationMode),
     params.viewerUserId
-      ? prisma.rSVP.findFirst({ where: { eventId: event.id, userId: params.viewerUserId }, select: { id: true, status: true, checkInToken: true } })
+      ? prisma.rSVP.findFirst({ where: { eventId: event.id, userId: params.viewerUserId }, select: { id: true, status: true, checkInToken: true, scanCode: true } })
       : Promise.resolve(null),
   ]);
 
@@ -187,6 +187,7 @@ export async function loadPublicEvent(params: { orgSlug: string; eventSlug: stri
         rsvpId: myRsvp.id,
         status: myRsvp.status,
         ticketToken: myRsvp.status === RsvpStatus.CONFIRMED ? myRsvp.checkInToken : null,
+        scanCode: myRsvp.status === RsvpStatus.CONFIRMED ? myRsvp.scanCode : null,
       } : null,
     },
     schedule: [...tracks.values()]

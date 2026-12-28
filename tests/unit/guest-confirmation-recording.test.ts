@@ -24,7 +24,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
-vi.mock("@/lib/db", () => ({ prisma: { rSVP: { findUnique: async () => ({ id: "rsvp_1" }) }, event: { findUnique: async () => null } } }));
+vi.mock("@/lib/db", () => ({ prisma: { rSVP: { findUnique: async () => ({ id: "rsvp_1", scanCode: `yyp_t_${"A".repeat(27)}` }) }, event: { findUnique: async () => null } } }));
 vi.mock("@/lib/audit", () => ({ recordAuditEvent: vi.fn(async () => undefined) }));
 vi.mock("@/lib/rsvpCore", () => ({ submitRsvpCore: mocks.submit }));
 vi.mock("@/lib/rateLimit", () => ({

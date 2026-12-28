@@ -169,7 +169,7 @@ export const registrationDtoSchema = z.object({
   registeredAt: iso,
   canCancel: z.boolean(),
   ticketToken: z.string().nullable(),
-  /** 1.11.0: the check-in code to draw as the ticket's QR, instead of `ticketToken`. Only for CONFIRMED registrations. */
+  /** 1.12.0: the check-in code to draw as the ticket's QR, instead of `ticketToken`. Only for CONFIRMED registrations. */
   scanCode: z.string().regex(/^yyp_t_[A-Za-z0-9_-]{27}$/).nullable(),
   event: eventSummarySchema,
   instanceId: z.string().nullable(),
@@ -281,7 +281,8 @@ export const publicEventDtoSchema = z.object({
   registration: z.object({
     requiresApproval: z.boolean(),
     fields: z.array(registrationFieldSchema),
-    myRsvp: z.object({ rsvpId: z.string(), status: rsvpStatusSchema, ticketToken: z.string().nullable() }).strict().nullable(),
+    /** `scanCode` (1.12.0): the check-in code to draw as the ticket's QR; only for CONFIRMED, like `ticketToken`. */
+    myRsvp: z.object({ rsvpId: z.string(), status: rsvpStatusSchema, ticketToken: z.string().nullable(), scanCode: z.string().regex(/^yyp_t_[A-Za-z0-9_-]{27}$/).nullable() }).strict().nullable(),
   }).strict(),
   schedule: z.array(z.object({
     trackName: z.string().nullable(),
@@ -303,6 +304,8 @@ export const rsvpResultDtoSchema = z.object({
   rsvpId: z.string(),
   status: z.enum(["CONFIRMED", "WAITLISTED", "PENDING_APPROVAL"]),
   ticketToken: z.string().nullable(),
+  /** 1.12.0: the check-in code to draw as the ticket's QR. Only with `ticketToken` (signed in and CONFIRMED). */
+  scanCode: z.string().regex(/^yyp_t_[A-Za-z0-9_-]{27}$/).nullable(),
 }).strict();
 
 export const feedbackFormDtoSchema = z.object({
@@ -473,20 +476,20 @@ export const rosterDtoSchema = z.object({
   isGrouped: z.literal(true).optional(),
   rows: z.array(guestSchema.extend({
     /**
-     * Deprecated (1.4.0). Since 1.11.0 this is the registration's check-in
+     * Deprecated (1.4.0). Since 1.12.0 this is the registration's check-in
      * code (the value its QR holds), never the ticket token: it only lets
      * staff check the holder in. Match scans by the hashes below instead.
      */
     ticketToken: z.string().regex(/^yyp_t_[A-Za-z0-9_-]{27}$/),
-    /** 1.11.0: SHA-256 (lowercase hex) of the registration's check-in code, which its QR holds. */
+    /** 1.12.0: SHA-256 (lowercase hex) of the registration's check-in code, which its QR holds. */
     scanCodeHash: z.string().regex(/^[0-9a-f]{64}$/),
-    /** 1.4.0: SHA-256 (lowercase hex) of the ticket token, which QR codes issued before 1.11.0 hold. The token itself is never sent. */
+    /** 1.4.0: SHA-256 (lowercase hex) of the ticket token, which QR codes issued before 1.12.0 hold. The token itself is never sent. */
     ticketTokenHash: z.string().regex(/^[0-9a-f]{64}$/),
     /** Event-group pass QR for a pass registration; omitted otherwise. Deprecated (1.4.0). */
     passScanCode: z.string().optional(),
     /**
      * SHA-256 (lowercase hex) of `passScanCode` for a pass registration.
-     * Since 1.11.0 always present: for an ordinary registration it equals
+     * Since 1.12.0 always present: for an ordinary registration it equals
      * `scanCodeHash`, so apps that look `yyp_`-shaped scans up here match
      * ticket check-in codes too.
      */

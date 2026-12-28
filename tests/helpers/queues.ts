@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 /*
  * The email outbox and the webhook delivery queue are each one queue for the
  * whole database: a batch claims the due rows of every organisation (account
- * email first, then one turn per organisation). Rows that another test file
+ * email alternating with other email, which takes one turn per owner). Rows that another test file
  * queued and left behind would otherwise fill a batch or be claimed ahead of
  * the test's own rows, so the result depended on which files ran before it.
  * Integration files run one at a time against a disposable database

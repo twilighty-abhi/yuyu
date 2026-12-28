@@ -2757,8 +2757,9 @@ model OutboxMessage {
   createdAt      DateTime     @default(now())
   /// The organisation whose event or booking the message is about, set by the
   /// enqueue helpers in lib/outbox.ts; null for account mail (password reset,
-  /// verification) and older rows. Delivery takes turns between organisations
-  /// so one organisation's backlog cannot hold back another's (docs/DECISIONS.md).
+  /// verification) and older rows. Delivery takes turns between owners, and
+  /// between one owner's organisations, so one backlog cannot hold back
+  /// another owner's mail (docs/DECISIONS.md).
   /// Not a foreign key: queue rows are transient and must not lock Organisation.
   organisationId String?
 
@@ -2772,8 +2773,10 @@ model OutboxMessage {
 /// lib/webhooks/delivery.ts). Organisations with due work take turns in order
 /// of this time, so with more organisations than one batch holds, each is
 /// still served within a bounded number of batches. `queue` is "email" or
-/// "webhook"; `organisationId` is "" for email without an organisation. No
-/// foreign key: one tiny row per organisation that ever had mail.
+/// "webhook"; `organisationId` is "" for email without an organisation. The
+/// queue "email-class" holds two rows, "account" and "tenant", in that
+/// column: which class of email the outbox sent last (lib/deliveryTurn.ts).
+/// No foreign key: one tiny row per organisation that ever had mail.
 model DeliveryTurn {
   queue          String
   organisationId String

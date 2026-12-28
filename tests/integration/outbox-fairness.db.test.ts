@@ -253,10 +253,6 @@ describe("outbox fairness between organisations", () => {
 });
 
 describe("outbox share between account mail and other mail", () => {
-  beforeEach(async () => {
-    await prisma.deliveryTurn.deleteMany({ where: { queue: "email-class" } });
-  });
-
   it("gives account mail half of a batch, not all of it, while other mail waits", async () => {
     await queueResets(40);
     await queueNotices(victimOrgId, 30, "share-victim");
@@ -327,7 +323,8 @@ describe("outbox share between owners", () => {
     const ownerId = await createOwner("first-owner");
     const a = await createOrgWithEvent("co-a", undefined, ownerId);
     const b = await createOrgWithEvent("co-b", undefined, ownerId);
-    await prisma.membership.create({ data: { organisationId: b.orgId, userId: await createOwner("second-owner"), role: "OWNER", createdAt: new Date(Date.now() + 60_000) } });
+    const secondOwnerId = await createOwner("second-owner");
+    await prisma.membership.create({ data: { organisationId: b.orgId, userId: secondOwnerId, role: "OWNER", createdAt: new Date(Date.now() + 60_000) } });
     await queueNotices(a.orgId, 20, "co-a", Date.now() - 30 * 60_000);
     await queueNotices(b.orgId, 20, "co-b", Date.now() - 30 * 60_000);
     const other = await createOrgWithEvent("co-other");
@@ -336,6 +333,36 @@ describe("outbox share between owners", () => {
     await expect(sentFor(other.orgId)).resolves.toBe(10);
     await expect(sentFor(a.orgId)).resolves.toBe(5);
     await expect(sentFor(b.orgId)).resolves.toBe(5);
+
+    // The second owner's own organisation is not counted as served because the shared one was:
+    // never served and oldest, it goes ahead of other never-served owners.
+    await clearOutboxQueue();
+    const own = await createOrgWithEvent("co-second-own", undefined, secondOwnerId);
+    await queueNotices(own.orgId, 1, "co-second-own", Date.now() - 30 * 60_000);
+    for (let i = 0; i < 4; i += 1) await queueNotices((await createOrgWithEvent(`co-new-${i}`)).orgId, 1, `co-new-${i}`);
+    await deliverOutboxBatchWithCount(2);
+    await expect(sentFor(own.orgId)).resolves.toBe(1);
+  });
+
+  it("ranks an owner by the last time any of their organisations was served, also one with nothing due now", async () => {
+    const ownerId = await createOwner("moved");
+    const a = await createOrgWithEvent("moved-a", undefined, ownerId);
+    const b = await createOrgWithEvent("moved-b", undefined, ownerId);
+    // A is served and has nothing left.
+    await queueNotices(a.orgId, 1, "moved-a");
+    await deliverOutboxBatchWithCount(5);
+    await expect(sentFor(a.orgId)).resolves.toBe(1);
+    // The owner's mail is now only in B, which was never served, and is the oldest waiting.
+    await queueNotices(b.orgId, 1, "moved-b", Date.now() - 30 * 60_000);
+    const fresh: string[] = [];
+    for (let i = 0; i < 6; i += 1) fresh.push((await createOrgWithEvent(`moved-new-${i}`)).orgId);
+    for (const [i, organisationId] of fresh.entries()) await queueNotices(organisationId, 1, `moved-new-${i}`);
+    // Fewer sends than waiting owners: the owner already served waits behind those never served.
+    await deliverOutboxBatchWithCount(3);
+    await expect(sentFor(b.orgId)).resolves.toBe(0);
+    await expect(prisma.outboxMessage.count({ where: { organisationId: { in: fresh }, status: OutboxStatus.SENT } })).resolves.toBe(3);
+    await deliverOutboxBatchWithCount(4);
+    await expect(sentFor(b.orgId)).resolves.toBe(1);
   });
 
   it("sends a single organisation's mail in its usual order: organiser notices, guest confirmations, then bulk", async () => {

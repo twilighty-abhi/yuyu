@@ -14,6 +14,8 @@ import { prisma } from "@/lib/db";
 /** Empty the email queue before a test drives `deliverOutboxBatch`, `drainOutbox` or the scheduler. */
 export async function clearOutboxQueue() {
   await prisma.outboxMessage.deleteMany({ where: { status: { in: [OutboxStatus.PENDING, OutboxStatus.PROCESSING] } } });
+  // Which class of email went last (lib/deliveryTurn.ts): without it account email starts the batch.
+  await prisma.deliveryTurn.deleteMany({ where: { queue: "email-class" } });
 }
 
 /** Empty the webhook queue before a test drives `deliverWebhookBatch`. */

@@ -1028,7 +1028,7 @@ export function shareOutboxBatch<T>(account: readonly T[], tenant: readonly T[],
  * Two classes. Account access kinds, oldest first, and everything else in
  * the order below. If only one class is waiting it uses the whole batch.
  * While both wait they alternate (shareOutboxBatch), account mail first
- * unless an account message was the last one sent (accountMailGoesFirst), so
+ * unless account mail was the class that used a send last (accountMailGoesFirst), so
  * a password reset still leaves with the next send or the one after, and a
  * burst of account mail can never hold back tickets, or the other way round.
  *
@@ -1044,7 +1044,8 @@ export function shareOutboxBatch<T>(account: readonly T[], tenant: readonly T[],
  * guests' own sign-up confirmations, "sign in to register" notices and
  * certificate links (sent because someone typed an address on a public form),
  * then bulk kinds. Within a turn, owners served least recently go first
- * (the latest DeliveryTurn time of any organisation the account owns). So one
+ * (the latest DeliveryTurn time of any organisation whose first owner the
+ * account is, with or without mail due now). So one
  * owner's backlog, such as a flood of anonymous sign-ups to public events or
  * a large broadcast, only delays that owner's own mail.
  */
@@ -1091,6 +1092,11 @@ async function dueMessages(take: number) {
         SELECT MAX(t."lastServedAt") FROM "Membership" AS ms
         JOIN "DeliveryTurn" AS t ON t."queue" = 'email' AND t."organisationId" = ms."organisationId"
         WHERE ms."userId" = o."ownerId" AND ms."role" = 'OWNER'
+          AND NOT EXISTS (
+            SELECT 1 FROM "Membership" AS e
+            WHERE e."organisationId" = ms."organisationId" AND e."role" = 'OWNER'
+              AND (e."createdAt", e."id") < (ms."createdAt", ms."id")
+          )
       ) AS "servedAt"
       FROM (SELECT DISTINCT "ownerId" FROM "dueOrganisation" WHERE "ownerId" IS NOT NULL) AS o
     ), "shared" AS (
@@ -1302,8 +1308,10 @@ async function deliverBatch(limit: number, options: OutboxBatchOptions): Promise
       stopped = "budget";
       break;
     }
-    if (ACCOUNT_OUTBOX_KINDS.includes(message.kind)) await markEmailClassServed("account");
-    else await Promise.all([markOrganisationsServed("email", [message.organisationId]), markEmailClassServed("tenant")]);
+    const accountMail = ACCOUNT_OUTBOX_KINDS.includes(message.kind);
+    if (!accountMail) await markOrganisationsServed("email", [message.organisationId]);
+    // Set when the message goes back to the queue as it was: its class has then not used its turn.
+    let returnedUnsent = false;
 
     try {
       const removeAfterDelivery = containsCapability(message.kind, message.payload);
@@ -1958,6 +1966,7 @@ async function deliverBatch(limit: number, options: OutboxBatchOptions): Promise
         });
         failed += 1;
         stopped = "connection";
+        returnedUnsent = true;
         break;
       }
       // A refusal about this recipient's mailbox (docs/EMAIL_BOUNCES.md). A
@@ -2012,6 +2021,12 @@ async function deliverBatch(limit: number, options: OutboxBatchOptions): Promise
         stopped = "connection";
         break;
       }
+    } finally {
+      // The class used one of this pass's sends (handed over, bounced, failed
+      // with an attempt, or dropped), so the other class starts the next
+      // batch. Counting only handed-over mail would let a class whose
+      // messages keep being dropped or refused start every batch.
+      if (!returnedUnsent) await markEmailClassServed(accountMail ? "account" : "tenant");
     }
   }
   await finishDeliveryCounts(tally, bounced > 0);

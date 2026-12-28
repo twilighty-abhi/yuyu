@@ -41,3 +41,22 @@ ALTER TABLE "RSVP"
   ADD CONSTRAINT "RSVP_scan_code_shape" CHECK ("scanCode" ~ '^yyp_t_[A-Za-z0-9_-]{27}$');
 
 CREATE UNIQUE INDEX "RSVP_scanCode_key" ON "RSVP"("scanCode");
+
+-- Wallet passes handed out with live updates on (docs/WALLET_PASSES.md) hold
+-- the ticket token in their barcode. Mark the passes of confirmed
+-- registrations due, so the update worker of this release rebuilds each one
+-- and, because its digest now carries the QR generation marker
+-- (lib/wallet/content.ts), delivers it again with the check-in code. The
+-- worker paces that work (50 passes a batch, 120 Apple devices a minute).
+-- Row locks on "WalletPass" only; it holds one row per pass handed out under
+-- live updates and is empty while that setting has never been on. No trigger
+-- fires: the only trigger on "WalletPass" watches "rsvpId" and "passId".
+-- A worker of the previous release that checks a marked pass first finds
+-- nothing changed and clears the mark: see docs/PRODUCTION_RELEASE.md for
+-- running this statement again after a rolling upgrade.
+UPDATE "WalletPass" w
+SET "refreshAt" = (now() AT TIME ZONE 'UTC')::timestamp(3)
+FROM "RSVP" r
+WHERE w."rsvpId" = r."id"
+  AND r."status" = 'CONFIRMED'
+  AND (w."refreshAt" IS NULL OR w."refreshAt" > (now() AT TIME ZONE 'UTC')::timestamp(3));

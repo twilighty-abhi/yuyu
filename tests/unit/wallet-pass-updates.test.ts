@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import http2 from "node:http2";
 import type { AddressInfo } from "node:net";
 import { importSPKI, decodeJwt, jwtVerify } from "jose";
@@ -160,6 +161,38 @@ describe("change digest", () => {
     expect(passStateVersion(content({ startsAt: new Date("2030-03-15T10:00:00Z") }), "active")).not.toBe(base);
     expect(passStateVersion(content(), "cancelled")).not.toBe(base);
     expect(passStateVersion(content(), "checkedIn")).not.toBe(passStateVersion(content(), "cancelled"));
+  });
+
+  it("differs from the digests of a ticket pass issued while its QR held the ticket token", () => {
+    // What the digests were before the QR generation marker (lib/wallet/content.ts).
+    const sha = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+    const legacyState = (c: WalletPassContent, status: string) => {
+      const { qrValue: _qr, ...shown } = c;
+      void _qr;
+      return sha({ status, shown }).slice(0, 32);
+    };
+    const legacyVersion = (c: WalletPassContent) => {
+      const { qrValue: _qr, organisationId: _organisation, ...shown } = c;
+      void _qr;
+      void _organisation;
+      return sha(shown).slice(0, 12);
+    };
+    const ticket = content();
+    // An active ticket is delivered again, and a Google pass saved again gets a new object id.
+    expect(passStateVersion(ticket, "active")).not.toBe(legacyState(ticket, "active"));
+    expect(passVersion(ticket)).not.toBe(legacyVersion(ticket));
+    expect(googleObjectId("3388", ticket)).not.toBe(`3388.yuyu-ticket-rsvp_123-${legacyVersion(ticket)}`);
+    // Passes that show no QR are left alone: voided ones, and a deleted registration's snapshot.
+    expect(passStateVersion(ticket, "cancelled")).toBe(legacyState(ticket, "cancelled"));
+    expect(passStateVersion(ticket, "checkedIn")).toBe(legacyState(ticket, "checkedIn"));
+    expect(passStateVersion(content({ qrValue: "" }), "active")).toBe(legacyState(content({ qrValue: "" }), "active"));
+    // Group passes always held a scan code, and the event's shared Google class shows no QR: both unchanged.
+    const groupPass = content({ kind: "groupPass", sourceId: "pass_1", classKey: "g-group_1" });
+    expect(passStateVersion(groupPass, "active")).toBe(legacyState(groupPass, "active"));
+    expect(passVersion(groupPass)).toBe(legacyVersion(groupPass));
+    expect(googleClassId("3388", ticket)).toBe(`3388.yuyu-e-event_1-${legacyVersion({ ...ticket, holderName: "", sourceId: "", qrValue: "", crew: false, events: [] })}`);
+    // The marker is a constant: it never carries the QR value.
+    expect(passVersion(content({ qrValue: "another" }))).toBe(passVersion(ticket));
   });
 });
 

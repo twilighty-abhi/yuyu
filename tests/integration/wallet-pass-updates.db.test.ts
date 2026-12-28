@@ -1,4 +1,6 @@
 import crypto, { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import zlib from "node:zlib";
 import { decodeJwt } from "jose";
 import { EventGroupRole, EventPrivacyType, EventStatus, RsvpStatus, type Event } from "@prisma/client";
@@ -143,6 +145,14 @@ async function appleDownload(token: string) {
 }
 
 const walletRow = (serialNumber: string) => prisma.walletPass.findUnique({ where: { serialNumber } });
+
+/** The statement in 20270212070000_ticket_scan_code that marks live ticket passes due, read from the migration itself. */
+const MARK_LIVE_TICKET_PASSES_DUE = (() => {
+  const sql = readFileSync(join(import.meta.dirname, "../../prisma/migrations/20270212070000_ticket_scan_code/migration.sql"), "utf8");
+  const statement = sql.slice(sql.indexOf('UPDATE "WalletPass"'));
+  if (!statement.startsWith('UPDATE "WalletPass"')) throw new Error("The migration no longer marks live ticket passes due.");
+  return statement;
+})();
 
 type Pushed = { tokens: string[] };
 function fakeSenders(outcome: ApnsOutcome = "sent", google: "ok" | "missing" | "retry" | "rejected" = "ok") {
@@ -432,6 +442,67 @@ describe.sequential("wallet pass live updates", () => {
       const again = fakeSenders();
       await runWorker(again);
       expect(again.pushes.flatMap((push) => push.tokens)).not.toContain(PUSH_TOKEN);
+    });
+
+    it("refreshes a pass handed out while its QR held the ticket token, once, with the check-in code", async () => {
+      await runWorker(fakeSenders());
+      const event = await makeEvent();
+      const rsvp = await makeTicket(event);
+      const serial = `ticket-${rsvp.id}`;
+      const { token } = await appleDownload(rsvp.checkInToken);
+      await ticket(rsvp.checkInToken, "google");
+      expect((await register(serial, token, { pushToken: PUSH_TOKEN }, `worker${sequence}q`)).status).toBe(201);
+      await runWorker(fakeSenders());
+      // As the previous release left it: a version computed without the QR generation marker, already delivered.
+      const legacyVersion = "0".repeat(32);
+      const issuedAt = new Date(Date.now() - 60 * 60_000);
+      await prisma.walletPass.update({ where: { serialNumber: serial }, data: { contentVersion: legacyVersion, deliveredVersion: legacyVersion, changedAt: issuedAt, refreshAt: null } });
+      // Nothing about the ticket changes, so nothing marks the pass: the migration does.
+      const idle = fakeSenders();
+      await runWorker(idle);
+      expect(idle.pushes.flatMap((push) => push.tokens)).not.toContain(PUSH_TOKEN);
+      await prisma.$executeRawUnsafe(MARK_LIVE_TICKET_PASSES_DUE);
+      expect((await walletRow(serial))!.refreshAt).not.toBeNull();
+
+      const senders = fakeSenders();
+      const result = await runWorker(senders);
+      expect(result.changed).toBeGreaterThanOrEqual(1);
+      expect(senders.pushes.flatMap((push) => push.tokens)).toContain(PUSH_TOKEN);
+      const objectPatch = senders.patches.find((patch) => patch.id === `${ISSUER}.yuyu-live-ticket-${rsvp.id}`);
+      expect(objectPatch?.body).toMatchObject({ state: "ACTIVE", barcode: { value: rsvp.scanCode } });
+      expect(JSON.stringify(senders.patches)).not.toContain(rsvp.checkInToken);
+      const after = (await walletRow(serial))!;
+      expect(after.contentVersion).not.toBe(legacyVersion);
+      expect(after).toMatchObject({ refreshAt: null, deliveredVersion: after.contentVersion });
+      expect(after.changedAt.getTime()).toBeGreaterThan(issuedAt.getTime());
+      // The phone that was pushed downloads the pass with the check-in code.
+      const fresh = await latest(serial, token);
+      expect(fresh.status).toBe(200);
+      const json = await passJson(fresh);
+      expect(json).toMatchObject({ barcodes: [{ message: rsvp.scanCode }] });
+      expect(JSON.stringify(json)).not.toContain(rsvp.checkInToken);
+
+      // Once only: marking it again finds nothing changed.
+      await prisma.$executeRawUnsafe(MARK_LIVE_TICKET_PASSES_DUE);
+      const again = fakeSenders();
+      await runWorker(again);
+      expect(again.pushes.flatMap((push) => push.tokens)).not.toContain(PUSH_TOKEN);
+      expect(again.patches.some((patch) => patch.id === `${ISSUER}.yuyu-live-ticket-${rsvp.id}`)).toBe(false);
+    });
+
+    it("marks only the live passes of confirmed registrations in the migration", async () => {
+      await runWorker(fakeSenders());
+      const event = await makeEvent();
+      const confirmed = await makeTicket(event);
+      const waiting = await makeTicket(event);
+      await appleDownload(confirmed.checkInToken);
+      await appleDownload(waiting.checkInToken);
+      await prisma.rSVP.update({ where: { id: waiting.id }, data: { status: RsvpStatus.WAITLISTED } });
+      await runWorker(fakeSenders());
+      await prisma.$executeRawUnsafe(MARK_LIVE_TICKET_PASSES_DUE);
+      expect((await walletRow(`ticket-${confirmed.id}`))!.refreshAt).not.toBeNull();
+      expect((await walletRow(`ticket-${waiting.id}`))!.refreshAt).toBeNull();
+      await runWorker(fakeSenders());
     });
 
     it("voids a cancelled ticket and a checked-in one, without a QR code", async () => {

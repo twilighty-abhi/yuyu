@@ -91,16 +91,33 @@ export function cleanCoordinates(values: Array<{ latitude: number | null; longit
 }
 
 /**
+ * Which kind of value a ticket pass's QR holds, as a constant that is mixed
+ * into the digests below in place of the value itself. 2: the registration's
+ * check-in code (docs/SECURITY.md, "Ticket check-in codes"); passes built
+ * before that held the ticket token and were hashed without a marker. Raising
+ * it gives a Google pass that is saved again a new object, and makes the
+ * update worker refresh every live ticket pass it checks. Not a secret.
+ */
+export const TICKET_QR_GENERATION = 2;
+
+/** The marker for a ticket pass that shows a QR; nothing for group passes or a pass without one. */
+function qrGeneration(content: WalletPassContent): { qr?: number } {
+  return content.kind === "ticket" && content.qrValue ? { qr: TICKET_QR_GENERATION } : {};
+}
+
+/**
  * A short digest of everything a pass displays. Google keeps the first copy
  * of an object id it has seen, so a static (v1) pass whose details changed is
  * saved under a new id. The QR value is left out: the digest ends up in an
- * identifier, and identifiers must never carry a bearer value.
+ * identifier, and identifiers must never carry a bearer value. A constant
+ * says which kind of value the QR holds (`TICKET_QR_GENERATION`), so a ticket
+ * saved again after that kind changed gets a new object with the new barcode.
  */
 export function passVersion(content: WalletPassContent): string {
   const { qrValue: _qr, organisationId: _organisation, ...shown } = content;
   void _qr;
   void _organisation;
-  return crypto.createHash("sha256").update(JSON.stringify(shown)).digest("hex").slice(0, 12);
+  return crypto.createHash("sha256").update(JSON.stringify({ ...shown, ...qrGeneration(content) })).digest("hex").slice(0, 12);
 }
 
 /**
@@ -115,11 +132,14 @@ export type WalletPassStatus = "active" | "cancelled" | "checkedIn";
 
 /**
  * A digest of everything a live pass shows, its status included, to tell
- * whether devices and Google need to hear about a change. The QR value is
- * left out (it never changes for a pass and is a bearer value).
+ * whether devices and Google need to hear about a change. The QR value
+ * itself is left out; an active ticket pass adds the constant that says which
+ * kind of value its QR holds (`TICKET_QR_GENERATION`), so passes handed out
+ * while the QR held the ticket token are delivered again, once, with the
+ * check-in code. A pass that shows no QR (cancelled, used) is unaffected.
  */
 export function passStateVersion(content: WalletPassContent, status: WalletPassStatus): string {
   const { qrValue: _qr, ...shown } = content;
   void _qr;
-  return crypto.createHash("sha256").update(JSON.stringify({ status, shown })).digest("hex").slice(0, 32);
+  return crypto.createHash("sha256").update(JSON.stringify({ status, shown, ...(status === "active" ? qrGeneration(content) : {}) })).digest("hex").slice(0, 32);
 }

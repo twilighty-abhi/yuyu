@@ -18,5 +18,35 @@ The application container's root filesystem is writable
 {{- end }}
 {{- if not .Values.networkPolicy.enabled }}
 
-No NetworkPolicy was created. See "Network policy" in the chart README.
+No NetworkPolicy was created (networkPolicy.enabled=false): every pod in the
+cluster can call the application directly, without passing the ingress
+controller. See "Network policy" in the chart README.
+{{- if .Values.migration.enabled }}
+
+If an earlier install or upgrade of this release ran with the policy enabled,
+the migration Job's policy is still in the namespace (it is a Helm hook, so
+Helm does not remove it) and still restricts the next migration Job. Delete it:
+  kubectl delete networkpolicy {{ include "yuyu.fullname" . }}-migrate --namespace {{ .Release.Namespace }} --ignore-not-found
+{{- end }}
+{{- else }}
+{{- if .Values.networkPolicy.ingress.allowAllSources }}
+
+The NetworkPolicy accepts every source on the application port
+(networkPolicy.ingress.allowAllSources=true). Set networkPolicy.ingress.from to
+your ingress controller instead. See "Network policy" in the chart README.
+{{- end }}
+{{- if .Values.networkPolicy.egress.backingServices.allowAnyDestination }}
+
+The NetworkPolicy allows the database and Redis ports to any address
+(networkPolicy.egress.backingServices.allowAnyDestination=true). Set
+networkPolicy.egress.backingServices.to to narrow it.
+{{- end }}
+{{- if and .Values.networkPolicy.egress.allowDns (not .Values.networkPolicy.egress.dnsTo) }}
+
+The NetworkPolicy allows DNS (UDP and TCP 53) to any address. Set
+networkPolicy.egress.dnsTo to the cluster resolver to narrow it.
+{{- end }}
+
+The NetworkPolicy only has an effect when the cluster's network plugin enforces
+NetworkPolicy.
 {{- end }}

@@ -277,6 +277,11 @@ Use `/api/health` for dependency-free liveness. Use the bearer-protected
 `/api/health/db` endpoint for readiness. Never expose either bearer secret in
 monitoring URLs or logs.
 
+Both `/api/internal/` and `/api/health/db` answer 404 without their bearer
+secret. As defence in depth, do not route them through the public reverse proxy
+either: have it answer 404 for those two prefixes, and call them from the host
+or the internal network instead.
+
 ## Current image-packaging limitations
 
 The `runner` image does not contain the Prisma CLI or operational scripts. The

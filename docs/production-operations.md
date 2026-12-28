@@ -23,6 +23,23 @@ root Compose file is development-only, and `compose.staging.yml` is not a
 production topology. Kubernetes operators should use the
 [Helm chart](../charts/yuyu/README.md).
 
+**Upgrade note (Helm chart 0.3.0, network policy):** the chart now creates its
+NetworkPolicy by default and `helm upgrade` stops with an error until the
+values file names who may call Yuyu (`networkPolicy.ingress.from`, normally the
+ingress controller) and where PostgreSQL and Redis are
+(`networkPolicy.egress.backingServices.to`), or sets the matching opt-out
+(`networkPolicy.ingress.allowAllSources=true`,
+`networkPolicy.egress.backingServices.allowAnyDestination=true`), or
+`networkPolicy.enabled=false`. Nothing in the cluster changes before the error.
+An S3 endpoint or SMTP relay on a private address needs its own entry in
+`networkPolicy.egress.rules`. Examples for ingress-nginx and Traefik are in
+[Network policy](../charts/yuyu/README.md#network-policy).
+
+Do not route `/api/internal/` or `/api/health/db` through the public ingress or
+reverse proxy. Both answer 404 without their bearer secret, so this is defence
+in depth: the scheduler and the readiness probe can call the application from
+inside the deployment network.
+
 1. Build and test the immutable image in CI. The [Docker Hub Actions guide](DOCKERHUB_ACTIONS.md) covers automated publication of the application and migration images.
 2. Run `npm run db:status`, then `npm run db:deploy` once as a release job using the migration database role. Run `npm run storage:migrate` when legacy database assets remain.
 3. Deploy application instances using a least-privileged runtime database role and production secrets from a secrets manager.

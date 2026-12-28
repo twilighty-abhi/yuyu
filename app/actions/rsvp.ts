@@ -19,9 +19,10 @@ export async function submitRsvp(
   const limited = await isRegistrationRateLimited(subject);
   if (limited) return { ok: false, error: limited };
   const userId = session?.user?.id ?? null;
-  const result = await submitRsvpCore(input, { userId });
-  // An accepted guest sign-up queues an email to the typed address: count it per mailbox.
-  if (result.ok && !userId) await recordGuestConfirmation(subject);
+  const emailReport = { queuedEmail: false };
+  const result = await submitRsvpCore(input, { userId, emailReport });
+  // Count the mailbox only when an email was queued to the typed address; the answer is the same either way.
+  if (result.ok && !userId && emailReport.queuedEmail) await recordGuestConfirmation(subject);
 
   if (result.ok) {
     const orgSlug =

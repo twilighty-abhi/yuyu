@@ -29,10 +29,11 @@ export const POST = mobileRoute("POST /api/mobile/v1/rsvp", async (request, _par
   // event that registers teams only fails with code TEAM_REQUIRED, which
   // mobileActionError maps to the TEAM_REQUIRED error code. An event in an
   // event group fails with PASS_REQUIRED (register on the group page).
-  const result = await submitRsvpCore(body.value, { userId: auth?.userId ?? null });
+  const emailReport = { queuedEmail: false };
+  const result = await submitRsvpCore(body.value, { userId: auth?.userId ?? null, emailReport });
   if (!result.ok) return mobileActionError(result);
-  // An accepted guest sign-up queues an email to the typed address: count it per mailbox.
-  if (!auth) await recordGuestConfirmation(guestEmail);
+  // Count the mailbox only when an email was queued to the typed address; the answer is the same either way.
+  if (!auth && emailReport.queuedEmail) await recordGuestConfirmation(guestEmail);
   if (!result.data) return mobileError("INTERNAL_ERROR");
 
   const orgSlug = stringField(body.value, "orgSlug");

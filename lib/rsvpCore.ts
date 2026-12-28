@@ -249,7 +249,15 @@ async function reserveRsvp(params: {
    * team-created email and the duplicate answers are unaffected.
    */
   sendConfirmation?: boolean;
+  /**
+   * Set to whether this call queued an email to the person's address: a new
+   * registration's confirmation, or a repeat's notice that passed
+   * `registrationNotice`. For the callers' per-mailbox limits only
+   * (recordGuestConfirmation); never part of any answer.
+   */
+  emailReport?: { queuedEmail: boolean };
 }) {
+  const queued = (value: boolean) => { if (params.emailReport) params.emailReport.queuedEmail = value; };
   // A guest's own sign-up (no account, not an organiser's manual add): its
   // confirmation waits behind the organisation's other mail (lib/outbox.ts).
   const guestInitiated = !params.data.userId && params.enforceOpen !== false;
@@ -320,11 +328,13 @@ async function reserveRsvp(params: {
       if (existing) {
         // The address gets its own ticket again; a declined registration gets nothing.
         if (existing.status !== RsvpStatus.REJECTED) {
+          queued(true);
           // Children in this request are not added to an existing registration; the email says so.
           await enqueueRsvpConfirmation(tx, { to: params.person.email, eventTitle: params.notification.eventTitle, status: existing.status, checkInToken: existing.checkInToken, ...(childNames.length > 0 ? { childrenNotAdded: childNames.length } : {}) });
         }
       } else {
         await enqueueRegistrationSignIn(tx, { to: params.person.email, eventTitle: params.notification.eventTitle, eventPath: params.eventPath });
+        queued(true);
       }
       return { id: null, checkInToken: null, status, teamId: null, created: false as const, emailDelayed: ticketEmailDelayed, children: [] as Array<{ id: string; name: string; checkInToken: string }> };
     };
@@ -405,6 +415,7 @@ async function reserveRsvp(params: {
         ...(children.length > 0 ? { children: children.map((child) => child.checkInToken) } : {}),
       });
       await params.afterCreate?.(tx, rsvp.id, children.map((child) => child.id));
+      queued(params.sendConfirmation !== false);
       return {
         ...rsvp,
         status,
@@ -476,6 +487,7 @@ async function reserveRsvp(params: {
       });
     }
     await params.afterCreate?.(tx, rsvp.id, []);
+    queued(params.sendConfirmation !== false || Boolean(team && newTeamManageToken));
     return { ...rsvp, status, teamId: team?.id ?? null, created: true as const, emailDelayed: ticketEmailDelayed, children: [] as Array<{ id: string; name: string; checkInToken: string }> };
   }, CAPACITY_TRANSACTION_OPTIONS).catch((error: unknown) => {
     // A burst of sign-ups queues on the event row lock; one that cannot get a
@@ -773,6 +785,12 @@ export async function submitRsvpCore(
     team?: TeamRegistrationIntent;
     /** Web form only (`POST /api/rsvp`), parsed by the caller with `childRegistrationSchema`; the mobile API passes none. */
     children?: ChildRegistration;
+    /**
+     * Filled in for a signed-out guest: whether an email was queued to the
+     * typed address. For the caller's per-mailbox limit only; it is not in
+     * the result, so it can never reach a response.
+     */
+    emailReport?: { queuedEmail: boolean };
   },
 ): Promise<ActionResult<RsvpCoreResult>> {
   const userId = opts.userId;
@@ -970,6 +988,7 @@ export async function submitRsvpCore(
       userId: null,
       guestEmail: emailNorm,
       guestName: parsed.data.name,
+      emailReport: opts.emailReport,
     });
   }
 
@@ -1035,6 +1054,7 @@ export async function submitRsvpCore(
       team: teamIntent,
       person: { email: emailNorm, userId: null },
       onDuplicate: "answer-as-new",
+      emailReport: opts.emailReport,
       eventPath: `/${org.slug}/${event.slug}`,
       children: kids.names,
       childGuardianName: parsed.data.name.trim(),
@@ -1193,6 +1213,7 @@ async function submitInstanceRsvp(params: {
   guestEmail: string | null;
   guestName?: string | null;
   name?: string | null;
+  emailReport?: { queuedEmail: boolean };
 }): Promise<ActionResult<RsvpCoreResult>> {
   const { org, eventInstanceId, userId } = params;
 
@@ -1296,6 +1317,7 @@ async function submitInstanceRsvp(params: {
         notification: { to: emailRes.email, eventTitle: series.title },
         person: { email: emailRes.email, userId: null },
         onDuplicate: "answer-as-new",
+        emailReport: params.emailReport,
         eventPath: `/${org.slug}/i/${instance.id}`,
         data: {
           eventInstanceId: instance.id,

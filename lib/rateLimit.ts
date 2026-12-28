@@ -150,10 +150,11 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   rsvpIpDaily: { max: 1000, windowMs: 24 * 60 * 60_000 },
   // Per mailbox (`+tag` and Gmail dots ignored, lib/mailboxKey.ts).
   rsvpEmail: { max: 10, windowMs: 60_000 },
-  // Confirmations queued for one mailbox per hour and per day, on top of the
-  // per-minute limit. Counted only when a guest sign-up was accepted and its
-  // email queued (recordGuestConfirmation), never for a request that was
-  // refused or failed validation; a request is refused while a count is full.
+  // Emails queued for one mailbox by guest sign-ups, per hour and per day,
+  // on top of the per-minute limit. Counted only when one was really queued
+  // (recordGuestConfirmation): never for a request that was refused or
+  // failed validation, nor for a repeat that sent nothing. A request is
+  // refused while a count is full.
   // A person or family sharing one inbox stays far under both; a class of up
   // to 60 registered one by one within an hour through one inbox still fits.
   rsvpEmailHourly: { max: 60, windowMs: 60 * 60_000 },
@@ -167,13 +168,16 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   doorRegistrationKeyHourly: { max: 1200, windowMs: 60 * 60_000 },
   doorRegistrationKeyDaily: { max: 6000, windowMs: 24 * 60 * 60_000 },
   // Door registration attempts per client address, across every door link,
-  // counted for every request. Both sit below one link's caps on purpose, so
-  // one address alone can never use up a link's hour or day, while a venue
-  // network (most guests on its Wi-Fi) still has room for 15 a minute all
-  // hour and 5,000 a day. Door registrations do not count against
-  // `rsvpIpDaily`.
-  doorRegistrationIpHourly: { max: 900, windowMs: 60 * 60_000 },
-  doorRegistrationIpDaily: { max: 5000, windowMs: 24 * 60 * 60_000 },
+  // counted for every request. Each is half of one link's cap: the windows
+  // are fixed and start independently, so an address can spend the end of
+  // one of its windows and the start of the next inside a single window of
+  // the link, and two halves still do not exceed the link's cap. A venue
+  // whose guests share one network has room for 10 attempts a minute all
+  // hour and 3,000 a day through it (guests on mobile data count apart);
+  // the first refusal in a window raises one operator alert. Door
+  // registrations do not count against `rsvpIpDaily`.
+  doorRegistrationIpHourly: { max: 600, windowMs: 60 * 60_000 },
+  doorRegistrationIpDaily: { max: 3000, windowMs: 24 * 60 * 60_000 },
   // Event-group bookings, weighted by the registrations each one creates
   // (people x events, at most 40 a booking): about fifteen full-size family
   // bookings a minute from one network, so one client can't book an event's
@@ -691,7 +695,11 @@ export const REGISTRATION_MAILBOX_RETRY_SECONDS = 15 * 60;
 /** A door link over its hourly or daily cap, or an address over its door caps: said kindly, a real guest at the door reads it. */
 export const DOOR_REGISTRATION_LIMIT_MESSAGE = "Lots of people are registering at the door right now. Please ask at the registration desk and the team will add you.";
 
-export type RegistrationLimit = { ok: true } | { ok: false; window: "minute" | "hour" | "day" | "mailbox"; message: string; retryAfterSeconds: number };
+/**
+ * `firstOver`: this refusal is the first one in the window of an address's
+ * door cap, so the caller can tell the operators once. Never sent to a client.
+ */
+export type RegistrationLimit = { ok: true } | { ok: false; window: "minute" | "hour" | "day" | "mailbox"; message: string; retryAfterSeconds: number; firstOver?: true };
 
 /**
  * `doorKey`: set (a shape-checked door key, or null for a value that isn't
@@ -707,15 +715,16 @@ function doorKeySubject(doorKey: string) {
  * As checkRegistrationRateLimit, saying which limit refused. In order, each
  * step reached only when the one before allowed the request:
  *
- * 1. per minute: the client address (`rsvpIp`), then the mailbox
- *    (`rsvpEmail`; `name+1@…`, `name+2@…` and Gmail dot variants share it);
+ * 1. the client address per minute (`rsvpIp`);
  * 2. the requester's own longer caps, counted for every request: for a door
  *    registration `doorRegistrationIpHourly` and `doorRegistrationIpDaily`,
  *    otherwise `rsvpIpDaily` for a guest sign-up;
- * 3. the caps shared between people, only looked at here and never counted:
- *    the mailbox's hour and day, and the door link's hour and day. They are
- *    counted by `recordGuestConfirmation` and `recordDoorRegistration` once a
- *    registration was really made.
+ * 3. the mailbox per minute (`rsvpEmail`; `name+1@…`, `name+2@…` and Gmail
+ *    dot variants share it), shared by everyone who types that address;
+ * 4. the longer caps shared between people, only looked at here and never
+ *    counted: the mailbox's hour and day, and the door link's hour and day.
+ *    They are counted by `recordGuestConfirmation` and
+ *    `recordDoorRegistration` once an email was queued or a registration made.
  *
  * So an address that is over its own caps, or that sends requests which
  * register nobody, never uses up a mailbox's or a door link's budget.
@@ -736,7 +745,7 @@ export async function registrationRateLimit(ip: string, email: string | null | u
   const address = `ip:${ip}`;
   const minuteRefusal: RegistrationLimit = { ok: false, window: "minute", message: REGISTRATION_MINUTE_LIMIT_MESSAGE, retryAfterSeconds: 60 };
   const mailboxRefusal: RegistrationLimit = { ok: false, window: "mailbox", message: REGISTRATION_MAILBOX_LIMIT_MESSAGE, retryAfterSeconds: REGISTRATION_MAILBOX_RETRY_SECONDS };
-  const doorRefusal = async (window: "hour" | "day", bucket: Bucket, id: string): Promise<RegistrationLimit> => (
+  const doorRefusal = async (window: "hour" | "day", bucket: Bucket, id: string): Promise<Extract<RegistrationLimit, { ok: false }>> => (
     { ok: false, window, message: DOOR_REGISTRATION_LIMIT_MESSAGE, retryAfterSeconds: await rateLimitResetSeconds(bucket, id) }
   );
   const subject = email?.trim() ? rateLimitSubject(mailboxKey(email)) : null;
@@ -744,19 +753,25 @@ export async function registrationRateLimit(ip: string, email: string | null | u
   const mailbox = subject && email && looksLikeEmailAddress(email) ? subject : null;
   const isDoor = options.doorKey !== undefined;
 
-  // 1. Per minute.
+  // 1. The address per minute.
   if (!(await weighted("rsvpIp", address))) return minuteRefusal;
-  if (subject && !(await checkRateLimitById("rsvpEmail", subject))) return mailbox ? mailboxRefusal : minuteRefusal;
 
   // 2. The requester's own caps.
   if (isDoor) {
-    if (!(await checkRateLimitById("doorRegistrationIpHourly", address))) return doorRefusal("hour", "doorRegistrationIpHourly", address);
-    if (!(await checkRateLimitById("doorRegistrationIpDaily", address))) return doorRefusal("day", "doorRegistrationIpDaily", address);
+    for (const [window, bucket] of [["hour", "doorRegistrationIpHourly"], ["day", "doorRegistrationIpDaily"]] as const) {
+      const hit = await recordRateLimitHit(bucket, address);
+      if (hit && hit.count <= hit.max) continue;
+      const refusal = await doorRefusal(window, bucket, address);
+      return hit && hit.count === hit.max + 1 ? { ...refusal, firstOver: true } : refusal;
+    }
   } else if (mailbox && !(await weighted("rsvpIpDaily", address))) {
     return { ok: false, window: "day", message: REGISTRATION_DAILY_LIMIT_MESSAGE, retryAfterSeconds: await rateLimitResetSeconds("rsvpIpDaily", address) };
   }
 
-  // 3. Shared caps: room only.
+  // 3. The mailbox (or manage token) per minute.
+  if (subject && !(await checkRateLimitById("rsvpEmail", subject))) return mailbox ? mailboxRefusal : minuteRefusal;
+
+  // 4. Shared longer caps: room only.
   if (mailbox && !((await hasRateLimitRoom("rsvpEmailHourly", mailbox)) && (await hasRateLimitRoom("rsvpEmailDaily", mailbox)))) return mailboxRefusal;
   if (options.doorKey) {
     const door = doorKeySubject(options.doorKey);
@@ -767,9 +782,10 @@ export async function registrationRateLimit(ip: string, email: string | null | u
 }
 
 /**
- * Count one confirmation queued for a guest's mailbox (`rsvpEmailHourly`,
- * `rsvpEmailDaily`). Call it only after a guest sign-up was accepted for an
- * email typed on a form: the public form and its routes, the crew link, a
+ * Count one email queued for a guest's mailbox (`rsvpEmailHourly`,
+ * `rsvpEmailDaily`). Call it only when the core queued an email to an
+ * address typed on a form (its `emailReport`), not for a repeat that sent
+ * nothing: the public form and its routes, the crew link, a
  * new event-group booking, door registration with an email, and a team
  * leader adding a member. Never throws; a value that is not an email address
  * is ignored.

@@ -97,11 +97,13 @@ export const POST = withApiMonitoring("POST /api/rsvp", async (request: Request)
   const session = await auth();
   const userId = session?.user?.id ?? null;
 
-  const result = await submitRsvpCore(body, { userId, team, children });
+  const emailReport = { queuedEmail: false };
+  const result = await submitRsvpCore(body, { userId, team, children, emailReport });
   countOutcome(() => formOutcome(result));
-  // An accepted guest sign-up queues an email to the typed address (a ticket,
-  // or a notice for an address already registered): count it per mailbox.
-  if (result.ok && !userId) await recordGuestConfirmation(guestEmail);
+  // Count the mailbox only when an email was queued to the typed address (a
+  // new ticket, or the notice a repeat gets at most every 15 minutes). The
+  // report is not part of the result, so the answer is the same either way.
+  if (result.ok && !userId && emailReport.queuedEmail) await recordGuestConfirmation(guestEmail);
 
   if (result.ok && result.data) {
     const orgSlug =

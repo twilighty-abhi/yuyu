@@ -6,6 +6,7 @@ import { newPasswordSchema } from "@/lib/passwordPolicy";
 import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
+import { mailboxKey } from "@/lib/mailboxKey";
 import type { ActionResult } from "./org";
 import { flattenZodErrors } from "./utils";
 import { issueEmailVerification, verifyEmail } from "@/lib/emailVerification";
@@ -44,7 +45,7 @@ export async function signUpWithPassword(
   // addresses reached the limiter, a caller whose quota is spent could tell
   // registered from unregistered emails by which answer comes back. Running
   // first also keeps bcrypt work off rejected requests.
-  if (await isActionRateLimited("signup", email)) {
+  if (await isActionRateLimited("signup", mailboxKey(email))) {
     return { ok: false, error: "Too many attempts. Please try again later." };
   }
 
@@ -119,7 +120,7 @@ export async function resendEmailVerification(input: unknown): Promise<ActionRes
     return { ok: false, error: "Invalid email address.", fieldErrors: flattenZodErrors(parsed.error) };
   }
   const { email } = parsed.data;
-  if (await isActionRateLimited("emailVerification", email)) return { ok: true, data: { sent: true } };
+  if (await isActionRateLimited("emailVerification", mailboxKey(email))) return { ok: true, data: { sent: true } };
 
   const user = await prisma.user.findUnique({
     where: { email },

@@ -19,6 +19,11 @@ export type Bucket =
   | "rsvpIp"
   | "rsvpIpDaily"
   | "rsvpEmail"
+  | "rsvpEmailHourly"
+  | "rsvpEmailDaily"
+  | "doorRegistrationKeyHourly"
+  | "doorRegistrationKeyDaily"
+  | "doorRegistrationIpDaily"
   | "groupBookingPlacesIp"
   | "passManageLinkIp"
   | "passManageLinkEmail"
@@ -143,6 +148,25 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   rsvpIpDaily: { max: 1000, windowMs: 24 * 60 * 60_000 },
   // Per mailbox (`+tag` and Gmail dots ignored, lib/mailboxKey.ts).
   rsvpEmail: { max: 10, windowMs: 60_000 },
+  // Guest sign-ups (an email typed on a form) per mailbox per hour and per
+  // day, on top of the per-minute limit: every one can send that inbox a
+  // confirmation. One person, or a family or a teacher sharing one inbox
+  // (with or without `+tags`), registering for a whole programme stays under
+  // both; an inbox being mailed by a script does not.
+  rsvpEmailHourly: { max: 30, windowMs: 60 * 60_000 },
+  rsvpEmailDaily: { max: 60, windowMs: 24 * 60 * 60_000 },
+  // Door registration (POST /api/door-registration), per door link, from
+  // every address together, with or without an email: the key is on a poster
+  // at the venue, so the link is what has to be bounded. Ten a minute for a
+  // whole hour is several times a busy door (each guest types a name and
+  // answers on a phone); replacing the link starts a new count.
+  doorRegistrationKeyHourly: { max: 600, windowMs: 60 * 60_000 },
+  doorRegistrationKeyDaily: { max: 3000, windowMs: 24 * 60 * 60_000 },
+  // Door registrations per client address per day, across every door link.
+  // Above the per-link cap on purpose: a venue's guests share the venue
+  // network, so one link's cap is reached first and this only bounds one
+  // address working through several links.
+  doorRegistrationIpDaily: { max: 4000, windowMs: 24 * 60 * 60_000 },
   // Event-group bookings, weighted by the registrations each one creates
   // (people x events, at most 40 a booking): about fifteen full-size family
   // bookings a minute from one network, so one client can't book an event's
@@ -638,7 +662,7 @@ export function rateLimitSubject(value: string) {
 
 /**
  * Public sign-up limits (docs/SECURITY.md): `rsvpIp` per client address and
- * `rsvpEmail` per normalised email. Every public registration path uses this,
+ * `rsvpEmail` (with its hourly and daily caps) per mailbox. Every public registration path uses this,
  * so one network can register many different people while one email can't
  * flood an event. Returns true if allowed.
  */
@@ -650,15 +674,28 @@ export async function checkRegistrationRateLimit(ip: string, email: string | nul
 export const REGISTRATION_MINUTE_LIMIT_MESSAGE = "Too many registration attempts. Please try again shortly.";
 export const REGISTRATION_DAILY_LIMIT_MESSAGE = "Too many registrations from this network today. Please try again later, or ask the organiser to add you.";
 
-export type RegistrationLimit = { ok: true } | { ok: false; window: "minute" | "day"; message: string; retryAfterSeconds: number };
+/** A door link over its hourly or daily cap, or a venue address over its daily one: said kindly, a real guest at the door reads it. */
+export const DOOR_REGISTRATION_LIMIT_MESSAGE = "Lots of people are registering at the door right now. Please ask at the registration desk and the team will add you.";
+
+export type RegistrationLimit = { ok: true } | { ok: false; window: "minute" | "hour" | "day"; message: string; retryAfterSeconds: number };
+
+/** `doorKey`: a shape-checked door registration key (POST /api/door-registration); hashed here, never stored or logged. */
+export type RegistrationLimitOptions = { doorKey?: string | null };
+
+function doorKeySubject(doorKey: string) {
+  return `door:${crypto.createHash("sha256").update(doorKey, "utf8").digest("hex").slice(0, 32)}`;
+}
 
 /**
  * As checkRegistrationRateLimit, saying which limit refused. Per mailbox, so
- * `name+1@…`, `name+2@…` (and Gmail dot variants) share one limit; then a
- * daily cap per address on guest sign-ups, used only when the per-minute
- * limits allowed the request.
+ * `name+1@…`, `name+2@…` (and Gmail dot variants) share one limit. The
+ * longer caps are each used only when everything before allowed the request:
+ * guest sign-ups per mailbox per hour and per day, then for a door
+ * registration its link per hour and per day and the address per day
+ * (whether or not an email was typed), then the daily cap per address on
+ * guest sign-ups.
  */
-export async function registrationRateLimit(ip: string, email: string | null | undefined, places = 1): Promise<RegistrationLimit> {
+export async function registrationRateLimit(ip: string, email: string | null | undefined, places = 1, options: RegistrationLimitOptions = {}): Promise<RegistrationLimit> {
   // A parent registering children takes several places in one request
   // (docs/FEATURES.md, "Registering children"): each place counts as a hit
   // on the per-network limits, so one network can't take many more places
@@ -671,10 +708,28 @@ export async function registrationRateLimit(ip: string, email: string | null | u
     const hit = await recordRateLimitHit(bucket, id, extra);
     return Boolean(hit && hit.count <= hit.max);
   };
+  const minuteRefusal: RegistrationLimit = { ok: false, window: "minute", message: REGISTRATION_MINUTE_LIMIT_MESSAGE, retryAfterSeconds: 60 };
+  const mailbox = email?.trim() ? rateLimitSubject(mailboxKey(email)) : null;
+  const guestEmail = Boolean(email && looksLikeEmailAddress(email));
   const checks = [weighted("rsvpIp", `ip:${ip}`)];
-  if (email?.trim()) checks.push(checkRateLimitById("rsvpEmail", rateLimitSubject(mailboxKey(email))));
-  if (!(await Promise.all(checks)).every(Boolean)) return { ok: false, window: "minute", message: REGISTRATION_MINUTE_LIMIT_MESSAGE, retryAfterSeconds: 60 };
-  if (email && looksLikeEmailAddress(email) && !(await weighted("rsvpIpDaily", `ip:${ip}`))) {
+  if (mailbox) checks.push(checkRateLimitById("rsvpEmail", mailbox));
+  if (!(await Promise.all(checks)).every(Boolean)) return minuteRefusal;
+  // The mailbox's hourly and daily caps answer exactly as its per-minute
+  // limit does, so a refusal says nothing more about the address than before.
+  if (mailbox && guestEmail) {
+    if (!(await checkRateLimitById("rsvpEmailHourly", mailbox))) return minuteRefusal;
+    if (!(await checkRateLimitById("rsvpEmailDaily", mailbox))) return minuteRefusal;
+  }
+  if (options.doorKey !== undefined) {
+    const door = options.doorKey ? doorKeySubject(options.doorKey) : null;
+    const doorRefusal = async (window: "hour" | "day", bucket: Bucket, id: string): Promise<RegistrationLimit> => (
+      { ok: false, window, message: DOOR_REGISTRATION_LIMIT_MESSAGE, retryAfterSeconds: await rateLimitResetSeconds(bucket, id) }
+    );
+    if (door && !(await checkRateLimitById("doorRegistrationKeyHourly", door))) return doorRefusal("hour", "doorRegistrationKeyHourly", door);
+    if (door && !(await checkRateLimitById("doorRegistrationKeyDaily", door))) return doorRefusal("day", "doorRegistrationKeyDaily", door);
+    if (!(await checkRateLimitById("doorRegistrationIpDaily", `ip:${ip}`))) return doorRefusal("day", "doorRegistrationIpDaily", `ip:${ip}`);
+  }
+  if (guestEmail && !(await weighted("rsvpIpDaily", `ip:${ip}`))) {
     return { ok: false, window: "day", message: REGISTRATION_DAILY_LIMIT_MESSAGE, retryAfterSeconds: await rateLimitResetSeconds("rsvpIpDaily", `ip:${ip}`) };
   }
   return { ok: true };
@@ -698,13 +753,13 @@ export async function rateLimitResetSeconds(bucket: Bucket, id: string): Promise
 
 /**
  * Event-group manage-link emails (docs/SECURITY.md): `passManageLinkIp` per
- * client address and `passManageLinkEmail` per normalised email. Returns true
+ * client address and `passManageLinkEmail` per mailbox (lib/mailboxKey.ts). Returns true
  * if allowed. lib/core/groupPasses.ts also sends at most one link per booking
  * an hour.
  */
 export async function checkPassManageLinkRateLimit(ip: string, email: string | null | undefined): Promise<boolean> {
   const checks = [checkRateLimitById("passManageLinkIp", `ip:${ip}`)];
-  if (email?.trim()) checks.push(checkRateLimitById("passManageLinkEmail", rateLimitSubject(email)));
+  if (email?.trim()) checks.push(checkRateLimitById("passManageLinkEmail", rateLimitSubject(mailboxKey(email))));
   const results = await Promise.all(checks);
   return results.every(Boolean);
 }

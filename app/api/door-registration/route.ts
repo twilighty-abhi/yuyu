@@ -5,6 +5,7 @@ import { refuseCrossSiteJsonMutation } from "@/lib/sameOriginGuard";
 import { withApiMonitoring } from "@/lib/apiMonitor";
 import { getClientIpFromHeaders, registrationRateLimit } from "@/lib/rateLimit";
 import { REGISTRATION_BUSY_MESSAGE } from "@/lib/transactionBusy";
+import { isDoorKeyShape } from "@/lib/doorRegistrationKey";
 import { DOOR_ENDED, DOOR_FULL, DOOR_LINK_UNKNOWN, doorRegistrationInputSchema, registerAtDoor } from "@/lib/core/standaloneWalkIns";
 
 /**
@@ -12,7 +13,9 @@ import { DOOR_ENDED, DOOR_FULL, DOOR_LINK_UNKNOWN, doorRegistrationInputSchema, 
  * "On-the-spot registration"). Public and signed-out: the door key in the
  * body is the capability. Same-origin JSON only, capped at 64 KiB, and
  * limited like every public sign-up (`rsvpIp`, `rsvpEmail`, `rsvpIpDaily`)
- * before the key is looked up. An unknown, malformed, replaced or turned-off
+ * and per door link and address (`doorRegistrationKeyHourly`,
+ * `doorRegistrationKeyDaily`, `doorRegistrationIpDaily`, with or without an
+ * email) before the key is looked up. An unknown, malformed, replaced or turned-off
  * key, another event's key and an event that isn't live share one 404. The
  * key is never logged or echoed. Without an email the answer carries the
  * new ticket token, the guest's own ticket; with an email it is always
@@ -30,7 +33,10 @@ export const POST = withApiMonitoring("POST /api/door-registration", async (requ
   if (!("value" in read)) return NextResponse.json({ ok: false, error: "Invalid JSON." }, { status: 400, headers: noStore });
   const body = read.value;
   const email = typeof body === "object" && body !== null && typeof (body as { email?: unknown }).email === "string" ? (body as { email: string }).email.trim().toLowerCase() : null;
-  const limit = await registrationRateLimit(getClientIpFromHeaders(request.headers), email || null);
+  // The door link's own hourly and daily caps and the address's daily cap apply with or without an email.
+  const rawKey = typeof body === "object" && body !== null ? (body as { key?: unknown }).key : null;
+  const doorKey = typeof rawKey === "string" && isDoorKeyShape(rawKey.trim()) ? rawKey.trim() : null;
+  const limit = await registrationRateLimit(getClientIpFromHeaders(request.headers), email || null, 1, { doorKey });
   if (!limit.ok) return NextResponse.json({ ok: false, error: limit.message }, { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds), ...noStore } });
   const parsed = doorRegistrationInputSchema.safeParse(body);
   if (!parsed.success) {

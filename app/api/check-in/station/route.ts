@@ -19,10 +19,10 @@ import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInPr
 import { admitWalkIn, previewWalkIn, WALK_IN_CLOSED } from "@/lib/core/walkInEntry";
 import { addStandaloneWalkIn, walkInPersonSchema, walkInRefusalMessage } from "@/lib/core/standaloneWalkIns";
 import { allowsWalkIns, walkInFullMessage } from "@/lib/walkInRules";
-import { isScanCodeShape } from "@/lib/passPaths";
+import { isPassScanCodeShape } from "@/lib/passPaths";
 import { listRecentCheckIns } from "@/lib/checkInRecent";
 import { readSignedStationProof, stationRateLimitKey } from "@/lib/stationProofSignature";
-import { badgeQrValue, NOT_REGISTERED_MESSAGE, resolvePassScanCode } from "@/lib/core/passScan";
+import { badgeQrValue, isOwnScannedCode, NOT_REGISTERED_MESSAGE, resolvePassScanCode, scannedTicketWhere } from "@/lib/core/passScan";
 import { mainEntryNoteFields } from "@/lib/core/mainEntryNote";
 import { checkInBookingInContext, loadBookingCompanions } from "@/lib/core/checkin";
 import { dayCheckInTime, dayCheckInTimes, loadCheckInStats, stationCheckInDay } from "@/lib/checkInDayState";
@@ -81,22 +81,25 @@ function stationAttendance(check: { response: AttendanceResponseValue | null } |
 }
 type StationRsvp = Prisma.RSVPGetPayload<{ include: typeof rsvpInclude }>;
 /**
- * Whether this request itself carried the guest's ticket token or pass scan
- * code (a scan or typed code), as opposed to an id from search or Recent.
+ * Whether this request itself carried one of the guest's own codes (their
+ * check-in code, the ticket token of an older QR, or their pass scan code:
+ * a scan or typed code), as opposed to an id from search or Recent.
  */
 function wasScanned(rsvp: StationRsvp, supplied: string | null) {
-  return Boolean(supplied) && (supplied === rsvp.checkInToken || supplied === rsvp.pass?.scanCode);
+  return isOwnScannedCode(rsvp, supplied);
 }
 /**
- * The badge QR the station may print. A pass's scan code only checks its
- * holder in (it opens and changes nothing), so pass holders always get it.
- * An ordinary ticket token is the guest's bearer link to their ticket page
- * (cancel, team and submission links), so the station returns it only when
- * this request supplied that same token; never for a guest found by search.
+ * The badge QR the station may print: always a check-in code
+ * (`badgeQrValue`), never the ticket token, which is the guest's bearer link
+ * to their ticket page (cancel, team and submission links). A scanned older
+ * QR that held the token therefore prints a badge with the check-in code.
+ * Pass holders always get their pass code; for an ordinary ticket the
+ * station returns the code only when this request supplied one of that
+ * guest's codes, never for a guest found by search.
  */
 function stationBadgeQrValue(rsvp: StationRsvp, supplied: string | null): string | null {
   if (rsvp.pass) return badgeQrValue(rsvp);
-  return supplied && supplied === rsvp.checkInToken ? rsvp.checkInToken : null;
+  return wasScanned(rsvp, supplied) ? badgeQrValue(rsvp) : null;
 }
 /**
  * `shown` is the check-in the station reports: for events with per-day
@@ -251,7 +254,7 @@ export async function POST(request: Request) {
   // Fast scan mode (no confirm tap): a pass at an event this station may add
   // walk-ins to goes through admitWalkIn, never overriding capacity; anything
   // else is checked in like a confirmed preview, never with the waitlist override.
-  const fastWalkIn = input.action === "fastScan" && Boolean(event.eventGroupId) && allowsWalkIns(event) && event.stationCanAdmitWalkIns && isScanCodeShape(parseCheckInPayload(input.rawInput!));
+  const fastWalkIn = input.action === "fastScan" && Boolean(event.eventGroupId) && allowsWalkIns(event) && event.stationCanAdmitWalkIns && isPassScanCodeShape(parseCheckInPayload(input.rawInput!));
   if (input.action === "previewWalkIn" || input.action === "admitWalkIn" || fastWalkIn) {
     // Walk-in entry (docs/EVENT_GROUPS.md): only when the event takes walk-ins
     // and an admin allowed this station to add them; otherwise the same
@@ -297,8 +300,8 @@ export async function POST(request: Request) {
     const added = await prisma.rSVP.findFirst({ where: { id: outcome.rsvpId, eventId: event.id }, include: rsvpInclude });
     if (!added) return failure("RSVP not found.", 404);
     // This request created the walk-in from what the station typed, so it
-    // gets their full name and email and, for the badge, their ticket code.
-    const data = toData(added, outcome.checkedInAt, day, added.checkInToken);
+    // gets their full name and email and, for the badge, their check-in code.
+    const data = toData(added, outcome.checkedInAt, day, added.scanCode);
     revalidatePath(`/${event.organisation.slug}/${event.slug}/check-in`);
     return NextResponse.json({ ok: true, data: { ...data, gate: undefined, walkIn: "added", placesTaken: outcome.placesTaken, capacity: event.capacity } });
   }
@@ -314,7 +317,8 @@ export async function POST(request: Request) {
     const token = input.rawInput ? parseCheckInPayload(input.rawInput) : null;
     if (!token) return failure("Could not read a ticket code from that input.");
     supplied = token;
-    rsvp = await prisma.rSVP.findFirst({ where: { eventId: event.id, checkInToken: token }, include: rsvpInclude });
+    // A ticket's check-in code, or the ticket token an older QR carries; this event's registrations only.
+    rsvp = await prisma.rSVP.findFirst({ where: { eventId: event.id, ...scannedTicketWhere(token) }, include: rsvpInclude });
     if (!rsvp) {
       // An event-group pass QR (lib/core/passScan.ts): this event's registration for that pass.
       const scanned = await resolvePassScanCode(event, token);

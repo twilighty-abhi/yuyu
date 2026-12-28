@@ -1,7 +1,7 @@
 import type { RsvpStatus } from "@prisma/client";
 import type { AttendanceState } from "@/lib/attendanceCheck";
 import { gateCheckInForStatus } from "@/lib/checkIn";
-import { isScanCodeShape } from "@/lib/passPaths";
+import { isScanCodeShape, isTicketScanCodeShape } from "@/lib/passPaths";
 import { operatingDayOf, type CheckInDay } from "@/lib/checkInDays";
 
 export type OfflineAttendee = {
@@ -10,7 +10,11 @@ export type OfflineAttendee = {
    * Roster version 5: SHA-256 (hex) of the ticket token and of the pass QR.
    * Scans are hashed (`hashOfflineCode`) and matched against these, so the
    * device never stores the bearer tokens themselves (docs/SECURITY.md).
+   * Version 6 adds `scanCodeHash`, the hash of the registration's check-in
+   * code (what a ticket QR holds now); `ticketTokenHash` still matches QR
+   * codes issued before check-in codes existed.
    */
+  scanCodeHash?: string;
   ticketTokenHash?: string;
   passScanCodeHash?: string | null;
   /** Rosters saved before version 5 only (they expire within 24 hours). Bearer value. */
@@ -45,8 +49,11 @@ export type OfflineAttendee = {
  * 3: rosters of events with per-day check-in carry their days and per-day check-ins.
  * 4: pass registrations carry `bookingKey`, for "Check in all" offline.
  * 5: rows carry SHA-256 hashes of the ticket token and pass QR, never the codes.
+ * 6: rows carry `scanCodeHash`, the hash of the ticket's check-in code.
  */
-export const OFFLINE_ROSTER_VERSION = 5;
+export const OFFLINE_ROSTER_VERSION = 6;
+/** The first roster version whose rows carry the hash of the ticket's check-in code. */
+const TICKET_SCAN_CODE_ROSTER_VERSION = 6;
 /** The first roster version whose rows carry pass scan codes. */
 const PASS_CODE_ROSTER_VERSION = 2;
 
@@ -101,25 +108,31 @@ export async function hashOfflineCode(code: string): Promise<string | null> {
 }
 
 /**
- * The badge QR for an offline result: the code this scan carried (the roster
- * holds no codes since version 5), or a pre-version-5 roster's own value.
- * Null for a person picked from search, so no badge QR is printed.
+ * The badge QR for an offline result: the check-in code or pass code this
+ * scan carried (the roster holds no codes since version 5), or a
+ * pre-version-5 roster's own pass code. Null for a person picked from
+ * search, and for a scan of an older QR that held the ticket token: a badge
+ * never carries the ticket token (docs/SECURITY.md, "Ticket check-in
+ * codes"), so that badge is printed once the desk is online again.
  */
-export function offlineBadgeQr(attendee: Pick<OfflineAttendee, "passScanCode" | "ticketToken">, scanned: string | null): string | null {
-  return attendee.passScanCode ?? attendee.ticketToken ?? (scanned || null);
+export function offlineBadgeQr(attendee: Pick<OfflineAttendee, "passScanCode">, scanned: string | null): string | null {
+  return attendee.passScanCode ?? (scanned && isScanCodeShape(scanned) ? scanned : null);
 }
 
 /**
- * Finds the attendee for a scanned code in an offline roster: an RSVP ticket
- * token first, then an event-group pass scan code. `tokenHash` is
+ * Finds the attendee for a scanned code in an offline roster: a ticket's
+ * check-in code or (older QR codes) its ticket token first, then an
+ * event-group pass scan code. `tokenHash` is
  * `hashOfflineCode(token)`; rows saved before version 5 match the raw code.
  * Pure, so it is unit tested.
  */
 export function matchOfflineAttendee(roster: Pick<OfflineRoster, "rows" | "version" | "isGrouped">, token: string, tokenHash: string | null = null): OfflineMatch {
   if (!token) return { kind: "not-found" };
-  const byTicket = roster.rows.find((row) => (tokenHash != null && row.ticketTokenHash === tokenHash) || (row.ticketToken != null && row.ticketToken === token));
+  const byTicket = roster.rows.find((row) => (tokenHash != null && (row.scanCodeHash === tokenHash || row.ticketTokenHash === tokenHash)) || (row.ticketToken != null && row.ticketToken === token));
   if (byTicket) return { kind: "found", attendee: byTicket };
   if (!isScanCodeShape(token)) return { kind: "not-found" };
+  // A ticket's check-in code is never a pass: unknown here, unless the roster predates these codes.
+  if (isTicketScanCodeShape(token)) return (roster.version ?? 1) < TICKET_SCAN_CODE_ROSTER_VERSION ? { kind: "stale-roster" } : { kind: "not-found" };
   const byPass = roster.rows.find((row) => (tokenHash != null && row.passScanCodeHash != null && row.passScanCodeHash === tokenHash) || (row.passScanCode != null && row.passScanCode === token));
   if (byPass) return { kind: "found", attendee: byPass };
   // Events outside any group never accept pass codes: the same answer as an unknown ticket.

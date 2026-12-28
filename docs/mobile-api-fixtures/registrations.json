@@ -9,6 +9,7 @@
         "registeredAt": "2030-04-02T18:21:00.000Z",
         "canCancel": true,
         "ticketToken": "tkEXAMPLEownerTicketToken01",
+        "scanCode": "yyp_t_EXAMPLEcheckInCode000000001",
         "event": {
           "id": "clevent000000000000000001",
           "slug": "spring-hack-night",
@@ -46,6 +47,7 @@
         "registeredAt": "2030-04-03T08:00:00.000Z",
         "canCancel": true,
         "ticketToken": null,
+        "scanCode": null,
         "event": {
           "id": "clseries00000000000000001",
           "slug": "weekly-coffee",

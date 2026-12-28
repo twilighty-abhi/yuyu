@@ -334,7 +334,7 @@ export type BadgePrintAttendee = {
   rsvpId: string;
   displayName: string;
   email: string | null;
-  /** Bearer value: the ticket token, or the pass QR. Drawn into the badge only; never stored. */
+  /** The registration's check-in code, or the pass QR (`badgeQrValue`); never the ticket token. Drawn into the badge only; never stored. */
   checkInQrToken: string;
   checkInDetails: CheckInDetail[];
   registrationDetails: RegistrationDetail[];
@@ -378,7 +378,7 @@ export async function loadBadgePrintBatchForUser(actorUserId: string | null, inp
           status: true,
           guestName: true,
           guestEmail: true,
-          checkInToken: true,
+          scanCode: true,
           user: { select: { name: true, email: true } },
           team: { select: { name: true } },
           crewMember: { select: { foodPreference: true } },

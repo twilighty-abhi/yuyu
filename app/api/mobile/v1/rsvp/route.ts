@@ -52,14 +52,16 @@ export const POST = mobileRoute("POST /api/mobile/v1/rsvp", async (request, _par
     // an address that is already registered and one that belongs to an account
     // get the same answer (lib/rsvpPublicResult.ts): no registration
     // id and no ticket.
-    return mobileOk(rsvpResultDtoSchema.parse({ rsvpId: "", status, ticketToken: null }));
+    return mobileOk(rsvpResultDtoSchema.parse({ rsvpId: "", status, ticketToken: null, scanCode: null }));
   }
   const ticketToken = result.data.ticketToken;
-  const rsvp = ticketToken ? await prisma.rSVP.findUnique({ where: { checkInToken: ticketToken }, select: { id: true } }) : null;
+  const rsvp = ticketToken ? await prisma.rSVP.findUnique({ where: { checkInToken: ticketToken }, select: { id: true, scanCode: true } }) : null;
   if (!rsvp) return mobileError("INTERNAL_ERROR");
   return mobileOk(rsvpResultDtoSchema.parse({
     rsvpId: rsvp.id,
     status,
     ticketToken: status === RsvpStatus.CONFIRMED ? ticketToken : null,
+    // What the app draws as the ticket's QR (contract 1.12.0): it only checks the holder in.
+    scanCode: status === RsvpStatus.CONFIRMED ? rsvp.scanCode : null,
   }));
 }, { optionalAuth: true });

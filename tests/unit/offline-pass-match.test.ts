@@ -74,3 +74,33 @@ describe("offline roster matching by hash (roster version 5)", () => {
     expect(offlineBadgeQr(row({ passScanCode: pass }), null)).toBe(pass);
   });
 });
+
+describe("offline roster matching of ticket check-in codes (roster version 6)", () => {
+  const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
+  const code = `yyp_t_${"k".repeat(27)}`;
+  const olderToken = "a".repeat(64);
+  const ticketRow = row({ rsvpId: "rsvp_ticket", ticketToken: undefined, scanCodeHash: sha256(code), ticketTokenHash: sha256(olderToken) });
+  const roster = { version: OFFLINE_ROSTER_VERSION, isGrouped: true, rows: [ticketRow] };
+
+  it("matches a ticket by its check-in code, and by the ticket token of an older QR", async () => {
+    expect(matchOfflineAttendee(roster, code, await hashOfflineCode(code))).toEqual({ kind: "found", attendee: ticketRow });
+    expect(matchOfflineAttendee(roster, olderToken, await hashOfflineCode(olderToken))).toEqual({ kind: "found", attendee: ticketRow });
+  });
+
+  it("answers not found for an unknown check-in code, never as a pass, and asks to refresh an older roster", async () => {
+    const stranger = `yyp_t_${"z".repeat(27)}`;
+    const hash = await hashOfflineCode(stranger);
+    // Even at a grouped event: a ticket's code is never another event's pass.
+    expect(matchOfflineAttendee(roster, stranger, hash)).toEqual({ kind: "not-found" });
+    // A roster saved before check-in codes can't know this ticket's code.
+    expect(matchOfflineAttendee({ version: 5, isGrouped: false, rows: [row({ ticketToken: undefined, ticketTokenHash: sha256(olderToken) })] }, code, await hashOfflineCode(code))).toEqual({ kind: "stale-roster" });
+  });
+
+  it("never puts a ticket token on an offline badge", () => {
+    expect(offlineBadgeQr(ticketRow, code)).toBe(code);
+    expect(offlineBadgeQr(ticketRow, olderToken)).toBeNull();
+    expect(offlineBadgeQr(ticketRow, "tz4a98xxat96iws9zmbrgj3a")).toBeNull();
+    // A roster saved before version 5 held the token itself: it is not used either.
+    expect(offlineBadgeQr(row({ ticketToken: olderToken }), null)).toBeNull();
+  });
+});

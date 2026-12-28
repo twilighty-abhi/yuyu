@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { z } from "@/lib/zod";
 import { canAccessEvent, canViewEventDashboard } from "@/lib/eventAccess";
 import { parseCheckInPayload } from "@/lib/checkIn";
+import { scannedTicketWhere } from "@/lib/core/passScan";
 import { ticketTokenSchema } from "@/lib/validators";
 import { escapeLikePattern } from "@/lib/core/teams";
 import { MAX_CREW_MEMBERS, summariseFoodPreferences } from "@/lib/core/crew";
@@ -515,7 +516,8 @@ export async function shiftDeskScan(ctx: VolunteerContext, input: unknown, now: 
   if (parsed.data.rawInput) {
     const token = parseCheckInPayload(parsed.data.rawInput);
     if (!token || !ticketTokenSchema.safeParse(token).success) return fail("Could not read a ticket code from that input.");
-    const rsvp = await prisma.rSVP.findUnique({ where: { checkInToken: token }, select: { eventId: true, isCrew: true, crewMember: { select: memberSelect } } });
+    // The crew ticket's check-in code, or the ticket token an older QR carries.
+    const rsvp = await prisma.rSVP.findUnique({ where: scannedTicketWhere(token), select: { eventId: true, isCrew: true, crewMember: { select: memberSelect } } });
     if (!rsvp || rsvp.eventId !== ctx.eventId) return fail("No crew ticket for this event matches that code.");
     if (!rsvp.isCrew || !rsvp.crewMember) return fail("This is a guest ticket, not a crew ticket. Use Entry to check guests in.");
     member = rsvp.crewMember;

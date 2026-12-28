@@ -245,9 +245,10 @@ describe.sequential("on-the-spot registration", () => {
     const added = await stationCall(open, { action: "addWalkIn", person: person("Di Station", { email: "di@example.test" }) });
     expect(added.status).toBe(200);
     expect(added.body.data).toMatchObject({ displayName: "Di Station", email: "di@example.test", walkIn: "added", placesTaken: 1 });
-    // The station created this person, so it gets their ticket code for the badge.
+    // The station created this person, so it gets their check-in code for the badge, never their ticket token.
     const row = await prisma.rSVP.findFirstOrThrow({ where: { eventId: open.id } });
-    expect(added.body.data.checkInQrToken).toBe(row.checkInToken);
+    expect(added.body.data.checkInQrToken).toBe(row.scanCode);
+    expect(JSON.stringify(added.body)).not.toContain(row.checkInToken);
     const full = await stationCall(open, { action: "addWalkIn", person: person("Ed Station"), overrideCapacity: true });
     expect(full).toMatchObject({ status: 409, body: { code: "CAPACITY_FULL" } });
     // Never the existing registration's id or ticket for a repeated email.

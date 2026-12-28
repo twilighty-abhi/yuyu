@@ -296,7 +296,7 @@ describe.sequential("mobile API integration", () => {
     expect(JSON.stringify(registrations)).not.toContain(theirs.checkInToken);
 
     const page = await (await publicEvent(get("/x", attendee.accessToken), params({ orgSlug: slugs.orgA, eventSlug: slugs.eventA }))).json();
-    expect(page.data.registration.myRsvp).toEqual({ rsvpId: mine.id, status: "CONFIRMED", ticketToken: mine.checkInToken });
+    expect(page.data.registration.myRsvp).toEqual({ rsvpId: mine.id, status: "CONFIRMED", ticketToken: mine.checkInToken, scanCode: mine.scanCode });
     expect(JSON.stringify(page)).not.toContain(theirs.checkInToken);
     const anonymous = await (await publicEvent(get("/x"), params({ orgSlug: slugs.orgA, eventSlug: slugs.eventA }))).json();
     expect(anonymous.data.registration.myRsvp).toBeNull();

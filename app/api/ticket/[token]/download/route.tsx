@@ -38,8 +38,11 @@ export async function GET(request: Request, context: RouteContext<"/api/ticket/[
   const start = event?.startDateTime ?? instance!.startDateTime;
   const when = start.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone, timeZoneName: "short" });
   const attendee = rsvp.user?.name?.trim() || rsvp.guestName?.trim() || rsvp.guestEmail?.split("@")[0] || "Guest";
+  // The QR holds the check-in code, never the ticket token in the URL: a
+  // shared or photographed image must not carry the link that opens the ticket.
+  const qrValue = rsvp.scanCode;
   // Everything drawn on the ticket is in the key (hashed, never stored as is).
-  const key = renderCacheKey({ token: safeToken, title, org, when, attendee, location: event?.location || "" });
+  const key = renderCacheKey({ token: safeToken, qr: qrValue, title, org, when, attendee, location: event?.location || "" });
   let jpeg = readRenderCache("ticket", key);
   if (!jpeg) {
     // Only renders count against the per-IP limit; repeat downloads are free.
@@ -53,7 +56,7 @@ export async function GET(request: Request, context: RouteContext<"/api/ticket/[
     writeRenderCache("ticket", key, jpeg, TICKET_CACHE);
   }
   async function renderTicket() {
-    const qr = await QRCode.toString(safeToken, { type: "svg", width: 520, margin: 0, color: { dark: "#111111", light: "#ffffff" } });
+    const qr = await QRCode.toString(qrValue, { type: "svg", width: 520, margin: 0, color: { dark: "#111111", light: "#ffffff" } });
     const svg = `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1400" viewBox="0 0 1200 1400"><style>text{font-family:'DejaVu Sans',sans-serif}.title{font-size:64px;font-weight:700;fill:#1d1b20}.label{font-size:28px;fill:#49454f}.detail{font-size:42px;fill:#1d1b20}</style><rect width="1200" height="1400" fill="#ffffff"/><text x="80" y="95" fill="#1d1b20" font-size="40">${esc(org)}</text><text x="80" y="180" fill="#1d1b20" font-size="70" font-weight="700">EVENT TICKET</text><text class="title" x="80" y="340">${esc(title)}</text><text class="label" x="80" y="450">ATTENDEE</text><text class="detail" x="80" y="510">${esc(attendee)}</text><text class="label" x="80" y="610">WHEN</text><text class="detail" x="80" y="670">${esc(when)}</text><text class="label" x="80" y="750">${esc(event?.location || "")}</text><rect x="310" y="790" width="580" height="580" rx="18" fill="#fff" stroke="#cac4d0" stroke-width="3"/><g transform="translate(340 820)">${qr}</g></svg>`;
     return withHeavyImageSlot(() => sharp(Buffer.from(svg)).flatten({ background: "#ffffff" }).jpeg({ quality: 92, chromaSubsampling: "4:4:4" }).toBuffer());
   }

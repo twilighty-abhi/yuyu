@@ -52,7 +52,7 @@ describe("mobile team DTOs", () => {
 
   it("lets a registration carry a team but nothing else extra", () => {
     const base = {
-      rsvpId: "r1", status: "CONFIRMED", checkedInAt: null, registeredAt: new Date().toISOString(), canCancel: true, ticketToken: null, instanceId: null,
+      rsvpId: "r1", status: "CONFIRMED", checkedInAt: null, registeredAt: new Date().toISOString(), canCancel: true, ticketToken: null, scanCode: null, instanceId: null,
       event: {
         id: "e1", slug: "e", title: "E", coverImageUrl: null, startDateTime: new Date().toISOString(), endDateTime: new Date().toISOString(), timezone: "UTC",
         location: "", mapLinkUrl: null, isOnline: false, accentColor: null, status: "PUBLISHED", registrationMode: "TEAM",

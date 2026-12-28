@@ -5,7 +5,7 @@ import { CUSTOM_ROLE_GRANT_SELECT, orgPermissionsCoverGrant, orgPermissionsFor }
 import { prisma } from "@/lib/db";
 import { setRsvpChangeReason } from "@/lib/rsvpStatusHistory";
 import { recordAuditEvent } from "@/lib/audit";
-import { isScanCodeShape } from "@/lib/passPaths";
+import { isPassScanCodeShape } from "@/lib/passPaths";
 import { takesCapacity } from "@/lib/teamUnits";
 import { commitCheckInProjectionTx, type CheckInSource } from "@/lib/checkInMutations";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
@@ -87,7 +87,7 @@ export type WalkInPreview = {
 
 /** This event group's pass for a scanned code, or null (unknown, or another group/organisation). */
 async function findGroupPass(client: Prisma.TransactionClient | typeof prisma, event: WalkInEvent, code: string) {
-  if (!event.eventGroupId || !isScanCodeShape(code)) return null;
+  if (!event.eventGroupId || !isPassScanCodeShape(code)) return null;
   const pass = await client.pass.findUnique({
     where: { scanCode: code },
     select: { id: true, name: true, eventGroupId: true, booking: { select: { contactEmail: true } }, eventGroup: { select: { organisationId: true } } },

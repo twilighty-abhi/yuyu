@@ -22,7 +22,9 @@ a super admin turns them on, [live updates](#live-updates) (version 2).
   venue (or "Online"), the guest's name, the organisation, the event colour as
   the background, the event cover as the strip image (Apple) or hero image
   (Google), the organisation logo when there is one, and the same QR value as
-  the ticket. A crew ticket says so.
+  the ticket: the registration's check-in code
+  ([Ticket check-in codes](SECURITY.md#ticket-check-in-codes)), which only
+  lets staff check the holder in. A crew ticket says so.
 - With venue coordinates on the event, Apple Wallet suggests the pass on the
   lock screen near the venue.
 - **Static** while live updates are off (the default): if the event changes,
@@ -147,9 +149,25 @@ Super admin → **Settings** → **Wallet passes** (`app/actions/wallet-settings
   the holder's name, its state) go to Google too, and Apple's push service
   learns only that a pass type's device should check for an update. The
   built-in privacy policy says both.
-- The QR value is the same bearer value as on the ticket page. It is never
-  logged, audited, put in a webhook, an error, an identifier or a URL other
-  than the guest's own save link.
+- The QR value is the same value as on the ticket page: the registration's
+  check-in code, never the ticket token that the wallet route takes in its
+  path. The QR value is never logged, audited, put in a webhook, an error,
+  an identifier or a URL other than the guest's own save link.
+- A pass saved before check-in codes existed holds the ticket token in its
+  barcode; check-in accepts both, but that barcode contains the guest's
+  ticket link. The digests carry a constant that says which kind of value
+  the QR holds (`TICKET_QR_GENERATION` in `lib/wallet/content.ts`, never the
+  value), so older passes are replaced as follows:
+  - **Live updates on.** The migration that added check-in codes marks the
+    live passes of confirmed registrations due, and the update worker
+    delivers each one again once: Apple devices are pushed and download the
+    pass with the check-in code, and the Google object is patched with it.
+    This runs at the worker's usual pace (see [Live updates](#live-updates)).
+  - **Live updates off (static passes).** Nothing reaches a pass that is
+    already saved. An Apple pass keeps its old barcode until the guest adds
+    it again from the ticket page. A Google pass that is saved again gets a
+    new object with the check-in code (its id includes the digest); the
+    older object stays in the guest's wallet until they remove it.
 
 ## Venue coordinates
 

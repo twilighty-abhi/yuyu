@@ -502,7 +502,7 @@ export default async function TicketPage({ params }: Props) {
 
         {confirmed ? (
           // Once checked in, the QR is never rendered again: the card shows its torn, checked-in state.
-          <LiveTicketCard main={ticketMain} stub={isCheckedIn ? null : <TicketQrPanel token={rsvp.checkInToken} />} timeZone={timeZone} />
+          <LiveTicketCard main={ticketMain} stub={isCheckedIn ? null : <TicketQrPanel token={rsvp.scanCode} />} timeZone={timeZone} />
         ) : (
           <article className="overflow-hidden rounded-xl border border-line bg-canvas shadow-raised">
             {ticketMain}

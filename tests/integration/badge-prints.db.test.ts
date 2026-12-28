@@ -42,7 +42,7 @@ const ids = {
 let orgASlug = "";
 let orgBSlug = "";
 const userIds: string[] = [];
-const rsvp: Record<string, { id: string; checkInToken: string }> = {};
+const rsvp: Record<string, { id: string; checkInToken: string; scanCode: string }> = {};
 
 async function makeEvent(organisationId: string, label: string, extra: Partial<Prisma.EventUncheckedCreateInput> = {}) {
   const event = await prisma.event.create({
@@ -84,7 +84,7 @@ async function addRsvp(key: string, eventId: string, data: Partial<Prisma.RSVPUn
       createdAt: new Date(Date.UTC(2034, 11, 1, 9, minute)),
       ...data,
     },
-    select: { id: true, checkInToken: true },
+    select: { id: true, checkInToken: true, scanCode: true },
   });
   rsvp[key] = created;
   return created;
@@ -299,7 +299,7 @@ describe.sequential("bulk badge printing", () => {
       status: "CONFIRMED", crew: "any", checkedIn: "any", team: false, list: null, printed: "any",
     });
     const stored = JSON.stringify(audit.metadata);
-    for (const secret of Object.values(rsvp).map((row) => row.checkInToken)) expect(stored).not.toContain(secret);
+    for (const secret of Object.values(rsvp).flatMap((row) => [row.checkInToken, row.scanCode])) expect(stored).not.toContain(secret);
     expect(stored).not.toMatch(/Zo|Kumar|@example/);
   });
 
@@ -312,12 +312,14 @@ describe.sequential("bulk badge printing", () => {
       rsvpId: rsvp.zoe.id,
       displayName: "Zoë Adams",
       email: `zoe-${suffix}@example.test`,
-      checkInQrToken: rsvp.zoe.checkInToken,
+      checkInQrToken: rsvp.zoe.scanCode,
       checkInDetails: [],
       registrationDetails: [{ key: "track", label: "Track", value: "Robotics" }],
       teamName: null,
     });
     expect(result.data.attendees[2].email).toBe(`badge-run-guest-account-${suffix}@example.test`);
+    // A batch carries check-in codes only: no badge holds the guest's ticket link.
+    for (const row of Object.values(rsvp)) expect(JSON.stringify(result)).not.toContain(row.checkInToken);
 
     // Even an owner cannot fetch someone else's run; past the last batch is missing too.
     for (const actor of [ids.owner, ids.admin]) expect(await batch(actor, runId, 0)).toEqual({ ok: false, error: BADGE_PRINT_RUN_NOT_FOUND_MESSAGE });

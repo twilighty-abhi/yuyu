@@ -828,11 +828,15 @@ events.
 Every place that reads a ticket code uses one resolver,
 `lib/core/passScan.ts`:
 
-1. The scanned value is first tried as an ordinary RSVP ticket token, so
+1. The scanned value is first tried as an ordinary registration's code
+   (`scannedTicketWhere`): its check-in code (`RSVP.scanCode`, `yyp_t_`…),
+   or the ticket token that QR codes issued earlier hold
+   ([Ticket check-in codes](SECURITY.md#ticket-check-in-codes)), so
    existing tickets behave exactly as before.
 2. Otherwise, if it has the pass scan-code shape (`yyp_` plus 160 random
-   bits), it is looked up as a `Pass.scanCode` whose group is this event's
-   group (and so the same organisation).
+   bits) and is not a ticket's check-in code, it is looked up as a
+   `Pass.scanCode` whose group is this event's group (and so the same
+   organisation).
 3. The pass resolves to this event's own registration for that pass, which
    then goes through the normal status gate and `commitCheckInProjection`.
    The check-in is recorded for this event only; the person's registrations
@@ -855,7 +859,7 @@ Where it applies:
 | PIN venue station | `previewToken` in `app/api/check-in/station/route.ts` |
 | Food, swag and other check-in lists | `checkInToListForUser` in `lib/core/checkinLists.ts` |
 | Offline roster | `downloadOfflineCheckInRosterForUser` adds `passScanCodeHash` (SHA-256) to pass registrations (the raw `passScanCode` only in the mobile roster, deprecated); `matchOfflineAttendee` in `lib/offline-checkin.client.ts` matches the hash of the scan |
-| Printed badges | the desk result's `checkInQrToken` is the pass scan code for a pass registration (`badgeQrValue`) |
+| Printed badges | the desk result's `checkInQrToken` is the pass scan code for a pass registration, and the registration's own check-in code otherwise (`badgeQrValue`); never the ticket token |
 
 Offline rosters saved before this change carry no pass codes (and no
 `version`); scanning a pass against one asks the operator to refresh the
@@ -863,8 +867,10 @@ roster instead of saying the ticket is unknown. The mobile roster DTO gains
 an optional `passScanCode`, handled like `ticketToken`. Since roster version
 5 (mobile contract 1.4.0) rows carry `ticketTokenHash` and `passScanCodeHash`
 instead: the web desk receives only the hashes and hashes each scan with Web
-Crypto before matching; the mobile roster keeps the raw values, deprecated,
-until the Android release that matches hashes.
+Crypto before matching; the mobile roster keeps the raw pass code,
+deprecated. Roster version 6 (mobile contract 1.12.0) adds `scanCodeHash`,
+the hash of an ordinary registration's check-in code, and no roster carries
+a ticket token ([Ticket check-in codes](SECURITY.md#ticket-check-in-codes)).
 
 Offline check-in: a cancelled registration is not in the offline roster, so
 a pass whose registration for this event was cancelled shows "This pass isn't

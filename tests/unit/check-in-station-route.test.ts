@@ -68,6 +68,7 @@ const rsvp = {
   status: "CONFIRMED",
   checkedInAt: null,
   checkInToken: "opaque-token-123",
+  scanCode: "yyp_t_AAAAAAAAAAAAAAAAAAAAAAAAAAA",
   guestName: "Guest",
   guestEmail: "guest@example.test",
   user: null,
@@ -221,9 +222,18 @@ describe("venue check-in station route", () => {
     expect(JSON.stringify(checkInBody)).not.toContain(rsvp.checkInToken);
   });
 
-  it("returns the ticket token and full email only when the request scanned that same ticket", async () => {
+  it("returns the check-in code and full email only when the request scanned that same ticket", async () => {
+    const preview = await POST(request("previewToken", { rawInput: rsvp.scanCode }));
+    expect(await preview.json()).toMatchObject({ ok: true, data: { rsvpId: rsvp.id, checkInQrToken: rsvp.scanCode, email: "guest@example.test" } });
+    expect(mocks.rsvpFindFirst.mock.calls.at(-1)![0].where).toEqual({ eventId: "event_1", scanCode: rsvp.scanCode });
+  });
+
+  it("still accepts the ticket token of an older QR, and answers with the check-in code, never the token", async () => {
     const preview = await POST(request("previewToken", { rawInput: rsvp.checkInToken }));
-    expect(await preview.json()).toMatchObject({ ok: true, data: { rsvpId: rsvp.id, checkInQrToken: rsvp.checkInToken, email: "guest@example.test" } });
+    const body = await preview.json();
+    expect(body).toMatchObject({ ok: true, data: { rsvpId: rsvp.id, checkInQrToken: rsvp.scanCode, email: "guest@example.test" } });
+    expect(mocks.rsvpFindFirst.mock.calls.at(-1)![0].where).toEqual({ eventId: "event_1", checkInToken: rsvp.checkInToken });
+    expect(JSON.stringify(body)).not.toContain(rsvp.checkInToken);
   });
 
   it("gives a pass holder's pass scan code, never their ticket token, even when found by search", async () => {

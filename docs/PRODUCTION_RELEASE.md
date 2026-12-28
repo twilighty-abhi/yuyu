@@ -2485,3 +2485,86 @@ if they really are invalid. A cleared image simply disappears from its page.
   `creator_lost_access` as plainly **Disabled**, and turning it back on
   works. An image-only rollback is safe. To remove the column after rolling
   back for good: `ALTER TABLE "EventCollaborator" DROP COLUMN "grantedByUserId";`
+
+### `20270212070000_ticket_scan_code`
+
+- **What it adds.** [Ticket check-in codes](SECURITY.md#ticket-check-in-codes):
+  the SQL function `ticket_scan_code()` (`yyp_t_` plus 27 base64url
+  characters from the server's cryptographic random source), the column
+  `RSVP.scanCode TEXT NOT NULL DEFAULT ticket_scan_code()`, the CHECK
+  `RSVP_scan_code_shape` and the unique index `RSVP_scanCode_key`. Every
+  existing registration gets its own code in the same statement, and live
+  wallet passes are marked for one refresh (below). From this
+  release on a ticket's QR (ticket page, downloaded image, wallet pass,
+  printed badge) holds that code instead of the ticket token, and check-in
+  accepts both. No enum value, no new table, no new outbox kind.
+  `npm run db:verify` checks the column, its default, the CHECK, the index
+  and the function.
+- **Locks.** One `ALTER TABLE "RSVP"` with a volatile default: PostgreSQL
+  rewrites the table and rebuilds every index on it under ACCESS EXCLUSIVE,
+  held until the migration commits, and the unique index is built under the
+  same lock. Registration, check-in and every read of `RSVP` (the dashboard,
+  ticket pages) wait for it. Measured on a test database with 500,000 synthetic registrations
+  (PostgreSQL 15 on a laptop): about 26 seconds for the rewrite and 2 for
+  the index, so allow roughly 5 seconds per 100,000 registrations and
+  rehearse on a copy of the latest backup. The rewrite needs free disk space of about the size of `RSVP` and
+  its indexes, released when it commits. It was chosen over adding a
+  nullable column and running `UPDATE`, which would fire the row triggers on
+  `RSVP` (one `AuditEvent` per registration), leave the table twice its size
+  and still hold the same lock. Run the migration outside doors-open hours,
+  with the lock timeout from the
+  [lock checklist](production-operations.md#lock-checklist-for-the-team-judging-and-large-event-migrations).
+- **While both releases run.** The previous release's inserts get a code
+  from the default. Until every replica runs this release, a replica of the
+  previous one does not recognise a check-in code at the desk ("No matching
+  ticket found"); searching by name works. Finish the rollout before doors
+  open.
+- **Saved offline guest lists.** An offline roster saved before the upgrade
+  holds no hash of the new codes. The web desk answers "The saved list is
+  out of date" for a new QR; the mobile apps have no such hint and answer
+  not found (or that the code needs a connection, at an event in a group).
+  Ask check-in staff to download their guest lists again after the upgrade
+  (**Refresh roster** on the desk, the roster download in the apps).
+- **Wallet passes.** The same migration marks the live wallet passes of
+  confirmed registrations due (`UPDATE "WalletPass" … SET "refreshAt"`), row
+  locks on that table only; it has one row per pass handed out while **Keep
+  wallet passes up to date** was on, and none if it never was. The update
+  worker of this release then delivers each of those passes again, once,
+  with the check-in code in its barcode. It is paced as usual: every
+  minute, 50 passes a batch within a 40-second budget, at most 120 Apple
+  devices pushed a run (each pushed phone downloads its pass from the
+  PassKit web service, one build and signature each) and one Google object
+  PATCH per pass saved to Google Wallet; the event's shared Google class is
+  patched once per run. So expect roughly one minute per 120 Apple devices,
+  for example about 20 minutes for 2,500 passes, with no extra work once
+  each pass is done. Passes of cancelled, waitlisted or checked-in tickets
+  show no QR and are not touched. With live updates off nothing is sent:
+  static passes change only when the guest adds them again
+  ([Wallet passes](WALLET_PASSES.md#privacy)).
+  During a rolling upgrade a worker of the previous release may check a
+  marked pass first, find nothing changed and clear the mark. Once every
+  replica runs this release, run the statement again (it is safe to repeat;
+  a pass already refreshed is checked and left alone):
+  `UPDATE "WalletPass" w SET "refreshAt" = (now() AT TIME ZONE 'UTC')::timestamp(3) FROM "RSVP" r WHERE w."rsvpId" = r."id" AND r."status" = 'CONFIRMED' AND (w."refreshAt" IS NULL OR w."refreshAt" > (now() AT TIME ZONE 'UTC')::timestamp(3));`
+- **QR codes made before the upgrade.** They keep working at check-in and
+  still contain the ticket link ([Security](SECURITY.md#ticket-check-in-codes)).
+  Reprinting badges after the upgrade prints check-in codes.
+- **Mobile API.** Contract 1.12.0 ([Mobile API](MOBILE_API.md)): additive
+  fields; the roster's deprecated raw `ticketToken` now holds the check-in
+  code. Clients that match roster hashes keep working unchanged, online and
+  offline: that is the released Android app. A client that matches the raw
+  roster `ticketToken` offline, which is what the current iOS build does,
+  finds new QR codes offline but no longer finds QR codes that hold the
+  ticket token (older tickets, and the QR the apps themselves draw from
+  `Registration.ticketToken`) until it matches hashes; online, check-in
+  accepts both. The apps' own ticket screens show a QR with the ticket
+  token until they draw `scanCode`.
+- **Rollback.** The previous release never names the column, so its inserts
+  get the default and an image-only rollback keeps working. One caveat:
+  tickets viewed, downloaded, saved to a wallet or printed on a badge while
+  this release ran carry check-in codes, which the previous release cannot
+  read at the desk, the station or in the apps. After such a rollback, check
+  those guests in by name, or roll forward. Tickets issued earlier are
+  unaffected. To remove the column for good (only together with the release
+  that added it):
+  `ALTER TABLE "RSVP" DROP COLUMN "scanCode"; DROP FUNCTION ticket_scan_code();`.

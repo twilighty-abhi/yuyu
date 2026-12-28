@@ -112,7 +112,8 @@ describe("desk on an event with per-day check-in", () => {
     const rsvp = await register(event.id);
     clockAt("2035-03-06T12:00:00Z");
 
-    const day1 = await checkInByTokenForUser(ownerId, { ...target(event.id), rawInput: rsvp.checkInToken });
+    // Day 1 by the ticket's check-in code (what its QR holds); the scans below use the ticket token of an older QR.
+    const day1 = await checkInByTokenForUser(ownerId, { ...target(event.id), rawInput: rsvp.scanCode });
     expect(day1.ok).toBe(true);
     expect(day1.ok && day1.data).toMatchObject({ alreadyCheckedIn: false, checkInDay: { date: DAY1, number: 1 } });
     const firstAt = day1.ok ? day1.data!.checkedInAt : null;

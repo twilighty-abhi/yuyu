@@ -33,7 +33,7 @@
         { "id": "clfield000000000000000001", "key": "attending_dinner", "label": "Staying for dinner?", "type": "CHECKBOX", "required": false, "helpText": null, "placeholder": null, "options": [], "settings": {}, "showIf": null },
         { "id": "clfield000000000000000002", "key": "dietary", "label": "Dietary needs", "type": "MULTI_SELECT", "required": false, "helpText": "Tell us so we can plan food.", "placeholder": null, "options": ["Vegetarian", "Vegan", "Gluten-free"], "settings": { "allowOther": true, "maxSelections": 3 }, "showIf": { "fieldKey": "attending_dinner", "values": ["Yes"] } }
       ],
-      "myRsvp": { "rsvpId": "clrsvp000000000000000001", "status": "CONFIRMED", "ticketToken": "tkEXAMPLEownerTicketToken01" }
+      "myRsvp": { "rsvpId": "clrsvp000000000000000001", "status": "CONFIRMED", "ticketToken": "tkEXAMPLEownerTicketToken01", "scanCode": "yyp_t_EXAMPLEcheckInCode000000001" }
     },
     "schedule": [
       {

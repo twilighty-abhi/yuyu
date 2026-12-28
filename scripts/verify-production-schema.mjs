@@ -766,6 +766,22 @@ try {
     ...(doorConstraints.some((row) => row.conname === "EventDoorRegistration_eventId_fkey" && row.confdeltype === "c") ? [] : ["EventDoorRegistration_eventId_fkey:ON DELETE CASCADE"]),
     ...(doorIndexes.length > 0 ? [] : ["EventDoorRegistration_keyHash_key"]),
   );
+  // Ticket check-in codes (20270212070000_ticket_scan_code): every
+  // registration's QR value, its generator and the shape and unique rules.
+  const [scanCodeColumns, scanCodeConstraints, scanCodeIndexes, scanCodeFunctions] = await Promise.all([
+    prisma.$queryRaw`SELECT is_nullable, column_default FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'RSVP' AND column_name = 'scanCode'`,
+    prisma.$queryRaw`SELECT conname FROM pg_constraint WHERE conname = 'RSVP_scan_code_shape' AND convalidated`,
+    prisma.$queryRaw`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'RSVP_scanCode_key'`,
+    prisma.$queryRaw`SELECT proname FROM pg_proc WHERE proname = 'ticket_scan_code' AND pronamespace = 'public'::regnamespace`,
+  ]);
+  missing.push(
+    ...(scanCodeColumns.length > 0 ? [] : ["RSVP.scanCode"]),
+    ...(scanCodeColumns.length > 0 && scanCodeColumns[0].is_nullable !== "NO" ? ["RSVP.scanCode:NOT NULL"] : []),
+    ...(scanCodeColumns.length > 0 && !String(scanCodeColumns[0].column_default ?? "").includes("ticket_scan_code()") ? ["RSVP.scanCode:DEFAULT ticket_scan_code()"] : []),
+    ...(scanCodeConstraints.length > 0 ? [] : ["RSVP_scan_code_shape"]),
+    ...(scanCodeIndexes.length > 0 ? [] : ["RSVP_scanCode_key"]),
+    ...(scanCodeFunctions.length > 0 ? [] : ["ticket_scan_code()"]),
+  );
   // Retention policies (20270204130100_retention_policies).
   const [retentionColumns, retentionTables, retentionConstraints, retentionIndexes] = await Promise.all([
     prisma.$queryRaw`

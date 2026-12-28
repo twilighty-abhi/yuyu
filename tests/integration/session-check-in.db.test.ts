@@ -319,7 +319,10 @@ describe.sequential("room mode at the desk", () => {
     await checkInByRsvpIdForUser(ids.owner, { ...ref, rsvpId: late.id });
     expect(await checkInToRoomForUser(ids.owner, { ...scan, rawInput: late.checkInToken })).toMatchObject({ ok: false, code: "NO_SESSION" });
     await prisma.eventSession.update({ where: { id: running.id }, data: { delayMinutes: 15 } });
+    // The ticket's check-in code (what its QR holds) works in room mode like the ticket token of an older QR.
+    expect(await checkInToRoomForUser(ids.owner, { ...scan, rawInput: late.scanCode })).toMatchObject({ ok: true, data: { sessionId: running.id } });
     expect(await checkInToRoomForUser(ids.owner, { ...scan, rawInput: late.checkInToken })).toMatchObject({ ok: true, data: { sessionId: running.id } });
+    expect(await checkInToRoomForUser(ids.checker, { ...scan, rawInput: stranger.scanCode })).toMatchObject({ ok: false, error: "This ticket is not for this event." });
 
     // The waitlist needs the Override, as at entry.
     const waiting = await makeRsvp(event.id, RsvpStatus.WAITLISTED);
@@ -370,7 +373,7 @@ describe.sequential("lists and rooms at the PIN door station", () => {
     expect(swagScan).toMatchObject({ status: 200, body: { ok: true, data: { listId: swagId, listName: "Swag", displayName: guest.guestName, alreadyCheckedIn: false, sessionTitle: null } } });
     expect(JSON.stringify(swagScan.body)).not.toContain(guest.checkInToken);
     expect(JSON.stringify(swagScan.body)).not.toContain(guest.guestEmail!);
-    const roomScan = await stationCall(event, { action: "checkIn", trackId: hall.id, rawInput: guest.checkInToken });
+    const roomScan = await stationCall(event, { action: "checkIn", trackId: hall.id, rawInput: guest.scanCode });
     expect(roomScan).toMatchObject({ status: 200, body: { ok: true, data: { sessionTitle: "Now on", alreadyCheckedIn: false } } });
     expect(await prisma.checkInListRecord.findMany({ where: { rsvpId: guest.id }, select: { source: true, actorUserId: true } })).toEqual([
       { source: "venue-station", actorUserId: null },

@@ -9,11 +9,15 @@ function firstEntry(dayCheckIns: Record<string, string>): string | null {
   return times[0] ?? null;
 }
 
-/** The offline roster includes ticket tokens (deprecated) and their hashes; it requires the exact CHECK_IN permission (checked in the core). */
+/**
+ * The offline roster holds hashes of every code a scan can carry, and never
+ * the ticket token (contract 1.12.0, docs/MOBILE_API.md). It requires the
+ * exact CHECK_IN permission (checked in the core).
+ */
 export const GET = eventRoute("GET /api/mobile/v1/orgs/:orgSlug/events/:eventId/check-in/roster", null, async (_request, _params, { auth, event }) => {
-  // Raw ticket tokens and pass QR stay in the mobile roster until the Android
-  // release that matches the hashes (contract 1.4.0, docs/MOBILE_API.md).
-  const result = await downloadOfflineCheckInRosterForUser(auth.userId, { organisationSlug: event.organisation.slug, eventId: event.event.id }, { includeRawTokens: true });
+  // The raw check-in code and pass QR stay for apps that match raw values
+  // offline; both only let staff check their holder in.
+  const result = await downloadOfflineCheckInRosterForUser(auth.userId, { organisationSlug: event.organisation.slug, eventId: event.event.id }, { includeRawScanCodes: true });
   if (!result.ok) return mobileActionError(result);
   if (!result.data) return mobileError("INTERNAL_ERROR");
   const data = result.data;
@@ -34,10 +38,17 @@ export const GET = eventRoute("GET /api/mobile/v1/orgs/:orgSlug/events/:eventId/
       isGuest: row.isGuest ?? false,
       ...(row.teamName ? { teamName: row.teamName } : {}),
       ...(row.dayCheckIns ? { dayCheckIns: row.dayCheckIns, firstCheckedInAt: firstEntry(row.dayCheckIns) } : {}),
-      ticketToken: row.ticketToken!,
+      // 1.12.0: the deprecated `ticketToken` field carries the check-in code
+      // (what the QR holds), never the ticket token, so an app that matches
+      // this raw value still finds new QR codes and holds no ticket link.
+      ticketToken: row.scanCode!,
+      scanCodeHash: row.scanCodeHash,
+      // Matches QR codes issued before check-in codes existed.
       ticketTokenHash: row.ticketTokenHash,
       ...(row.passScanCode ? { passScanCode: row.passScanCode } : {}),
-      ...(row.passScanCodeHash ? { passScanCodeHash: row.passScanCodeHash } : {}),
+      // For an ordinary registration this is the check-in code's hash again:
+      // apps released before 1.12.0 look a `yyp_`-shaped scan up here.
+      passScanCodeHash: row.passScanCodeHash ?? row.scanCodeHash,
       checkInDetails: row.checkInDetails,
       registrationDetails: row.registrationDetails.map(({ label, value }) => ({ label, value })),
     })),

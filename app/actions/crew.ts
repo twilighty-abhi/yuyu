@@ -4,6 +4,7 @@ import { z } from "@/lib/zod";
 import { auth } from "@/lib/auth";
 import { recordAuditEvent } from "@/lib/audit";
 import { isActionRateLimited, isRegistrationRateLimited } from "@/lib/actionRateLimit";
+import { REGISTRATION_MAILBOX_LIMIT_MESSAGE, recordGuestConfirmation } from "@/lib/rateLimit";
 import { createSafeWebpDerivative } from "@/lib/imageValidation";
 import { isUserEmailVerified } from "@/lib/permissions";
 import { getPublicUrl, uploadFile } from "@/lib/storage";
@@ -182,9 +183,12 @@ export async function joinCrew(input: unknown): Promise<ActionResult<{ eventTitl
   if (!parsed.success) return { ok: false, error: "Invalid input." };
   const email = typeof parsed.data.member === "object" && parsed.data.member && "email" in parsed.data.member ? String((parsed.data.member as { email: unknown }).email) : undefined;
   const limited = await isRegistrationRateLimited(email);
-  if (limited) return { ok: false, error: limited };
+  // The crew link has no signed-in way through, so the mailbox answer leaves that part out.
+  if (limited) return { ok: false, error: limited === REGISTRATION_MAILBOX_LIMIT_MESSAGE ? "Too many sign-ups for this email for now. Please try again later." : limited };
   const result = await joinCrewWithLink(parsed.data.token, parsed.data.member);
   if (!result.ok) return result;
+  // An accepted sign-up answers the same for every address and may email it: count it per mailbox.
+  await recordGuestConfirmation(email);
   const page = await loadCrewJoinPage(parsed.data.token);
   if (page) {
     await recordAuditEvent({ action: "EVENT_CREW_JOINED_WITH_LINK", organisationId: page.organisationId, targetType: "Event", targetId: page.eventId });

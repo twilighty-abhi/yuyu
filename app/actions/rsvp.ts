@@ -5,6 +5,7 @@ import { auth } from "@/lib/auth";
 import { submitRsvpCore } from "@/lib/rsvpCore";
 import { publicRsvpResult, type PublicRsvpResult } from "@/lib/rsvpPublicResult";
 import { isRegistrationRateLimited } from "@/lib/actionRateLimit";
+import { recordGuestConfirmation } from "@/lib/rateLimit";
 import type { ActionResult } from "./org";
 
 export async function submitRsvp(
@@ -19,6 +20,8 @@ export async function submitRsvp(
   if (limited) return { ok: false, error: limited };
   const userId = session?.user?.id ?? null;
   const result = await submitRsvpCore(input, { userId });
+  // An accepted guest sign-up queues an email to the typed address: count it per mailbox.
+  if (result.ok && !userId) await recordGuestConfirmation(subject);
 
   if (result.ok) {
     const orgSlug =

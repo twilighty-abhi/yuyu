@@ -8,7 +8,7 @@ import { refuseCrossSiteJsonMutation } from "@/lib/sameOriginGuard";
 import { MAX_CHILDREN_PER_REGISTRATION, childRegistrationSchema, teamRegistrationIntentSchema, type ChildRegistration, type TeamRegistrationIntent } from "@/lib/validators";
 import { flattenZodErrors } from "@/app/actions/utils";
 import { withApiMonitoring } from "@/lib/apiMonitor";
-import { getClientIpFromHeaders, registrationRateLimit } from "@/lib/rateLimit";
+import { getClientIpFromHeaders, recordGuestConfirmation, registrationRateLimit } from "@/lib/rateLimit";
 import { visitSourceSchema } from "@/lib/pageAnalytics/normalize";
 import { recordRegistrationSource } from "@/lib/pageAnalytics/record";
 import { funnelTarget, type FormOutcome } from "@/lib/formAnalytics/normalize";
@@ -99,6 +99,9 @@ export const POST = withApiMonitoring("POST /api/rsvp", async (request: Request)
 
   const result = await submitRsvpCore(body, { userId, team, children });
   countOutcome(() => formOutcome(result));
+  // An accepted guest sign-up queues an email to the typed address (a ticket,
+  // or a notice for an address already registered): count it per mailbox.
+  if (result.ok && !userId) await recordGuestConfirmation(guestEmail);
 
   if (result.ok && result.data) {
     const orgSlug =

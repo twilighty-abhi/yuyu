@@ -16,7 +16,8 @@ import { asksAtDoor, doorRegistrationState, doorRegistrationWindow, takesStandal
 import { hashDoorKey, isDoorKeyShape, walkInAttendeeKey } from "@/lib/doorRegistrationKey";
 import { toFieldDefinition } from "@/lib/registrationFields";
 import { CAPACITY_TRANSACTION_OPTIONS, isTransactionBusyError, REGISTRATION_BUSY_MESSAGE } from "@/lib/transactionBusy";
-import { checkRateLimitById, rateLimitSubject } from "@/lib/rateLimit";
+import { checkRateLimitById, rateLimitSubject, recordDoorRegistration } from "@/lib/rateLimit";
+import { reportOpsAlert } from "@/lib/opsAlerts";
 
 /**
  * On-the-spot registration for individual events outside an event group
@@ -435,6 +436,19 @@ export async function registerAtDoor(input: z.infer<typeof doorRegistrationInput
     if (email && error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return { state: "emailed" };
     throw error;
   }
-  if (committed.rsvpId) emitWebhookEvent({ type: "registration.created", rsvpId: committed.rsvpId });
+  if (committed.rsvpId) {
+    emitWebhookEvent({ type: "registration.created", rsvpId: committed.rsvpId });
+    // The link's hourly and daily caps count registrations made, nothing else
+    // (docs/SECURITY.md). The one that fills a window tells the operators once.
+    const { reached } = await recordDoorRegistration(input.key);
+    if (reached) {
+      reportOpsAlert({
+        level: "warning",
+        source: "registration",
+        title: `A door registration link reached its limit for the ${reached}: guests are sent to the desk until the window ends or the link is replaced`,
+        context: { event: located.id, window: reached },
+      });
+    }
+  }
   return committed.outcome;
 }

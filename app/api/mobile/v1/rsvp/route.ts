@@ -5,7 +5,7 @@ import { submitRsvpCore } from "@/lib/rsvpCore";
 import { mobileActionError, mobileError, mobileOk, readJsonBody } from "@/lib/mobile/http";
 import { mobileRoute } from "@/lib/mobile/route";
 import { rsvpResultDtoSchema } from "@/lib/mobile/schemas";
-import { getClientIpFromHeaders, registrationRateLimit } from "@/lib/rateLimit";
+import { getClientIpFromHeaders, recordGuestConfirmation, registrationRateLimit } from "@/lib/rateLimit";
 
 function stringField(body: unknown, key: string) {
   return typeof body === "object" && body !== null && key in body && typeof (body as Record<string, unknown>)[key] === "string"
@@ -31,6 +31,8 @@ export const POST = mobileRoute("POST /api/mobile/v1/rsvp", async (request, _par
   // event group fails with PASS_REQUIRED (register on the group page).
   const result = await submitRsvpCore(body.value, { userId: auth?.userId ?? null });
   if (!result.ok) return mobileActionError(result);
+  // An accepted guest sign-up queues an email to the typed address: count it per mailbox.
+  if (!auth) await recordGuestConfirmation(guestEmail);
   if (!result.data) return mobileError("INTERNAL_ERROR");
 
   const orgSlug = stringField(body.value, "orgSlug");

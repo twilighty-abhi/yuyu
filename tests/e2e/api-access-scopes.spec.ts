@@ -195,7 +195,9 @@ test("an owner grants write scopes; the credential registers and checks in once 
   const checkIn = await page.request.post(`/api/v1/events/${eventId}/registrations/${registration.data.id}/check-in`, { headers: { ...headers, "Idempotency-Key": randomUUID() }, data: {} });
   expect(checkIn.status()).toBe(200);
   const checkInText = await checkIn.text();
-  expect(checkInText).not.toMatch(/token|ticket|qr/i);
+  expect(checkInText).not.toMatch(/token|ticket/i);
+  // "qr" is looked for in field names only: generated ids in a response contain it by chance.
+  expect(checkInText).not.toMatch(/[a-z_]*qr[a-z_]*":/i);
   expect(checkInText).not.toContain(walkUp);
   expect(JSON.parse(checkInText)).toMatchObject({ data: { registrationId: registration.data.id, alreadyCheckedIn: false } });
   await expect(prisma.checkInEvent.findFirst({ where: { rsvpId: registration.data.id, action: "CHECKED_IN" }, select: { source: true, actorApiClientId: true } })).resolves.toMatchObject({ source: "api", actorApiClientId: expect.any(String) });

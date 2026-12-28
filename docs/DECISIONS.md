@@ -18,9 +18,19 @@ raised; entries of 2026-11-03 and 2026-12-22). This narrows two rules of the
   the batch unless an account message was the last email sent
   (`accountMailGoesFirst`, two `DeliveryTurn` rows under the queue
   `email-class`), so the halves hold across passes however few emails one
-  pass sends. If only one class is waiting it uses the whole batch. A
+  pass sends. The memory is stamped by PostgreSQL when a message of the
+  class uses one of the pass's sends (handed over, bounced, failed with an
+  attempt, or dropped; not when it is put back unsent). If only one class is
+  waiting it uses the whole batch. With no backlog of account mail, a
   password reset or verification email queued behind a backlog of tickets
-  still leaves with the next send or the one after.
+  still leaves with the first or second send of the next batch.
+- **Cost: account mail drains at half the rate while other mail waits**,
+  about 10 a minute at the default rate instead of 20. Account mail is still
+  sent oldest first across its kinds, so during a burst of verification or
+  invitation mail a password reset waits behind that burst about twice as
+  long as before, and reset and verification links expire within the hour.
+  Accepted so that neither class can take every send; weigh it when the
+  order inside the account class is revisited.
 - **Turns are per owner, not per organisation.** Organisations whose first
   owner (the earliest `OWNER` membership, by `createdAt` then `id`) is the
   same account share one turn. Inside that turn the owner's organisations
@@ -30,8 +40,9 @@ raised; entries of 2026-11-03 and 2026-12-22). This narrows two rules of the
   unchanged. Mail without an organisation is still one group; mail of
   organisations that no longer have an owner (deleted ones) is one more.
   Within a turn, the owner served least recently goes first: the latest
-  `DeliveryTurn` time of any organisation the account owns, read in the
-  query, so no account id is stored in `DeliveryTurn`.
+  `DeliveryTurn` time of any organisation whose first owner the account is
+  (whether or not it has mail due now), read in the query, so no account id
+  is stored in `DeliveryTurn`.
 - **No schema change.** The owner is read from `Membership` once per
   organisation with due mail, through the existing indexes. An instance with
   one organisation per owner sends in the same order as before.
@@ -46,12 +57,15 @@ organisations may hold: refusing or dropping a guest's confirmation changes
 registration itself (guests get their ticket only by email), which needs an
 owner decision. The per-event pace of 300 an hour (2027-01-03) still applies.
 Webhook, integration and push delivery still take turns per organisation.
-Account mail is still sent oldest first across its kinds.
+Account mail is still sent oldest first across its kinds (see the cost
+above).
 
 **Revisit when** an account that is the first owner of many unrelated
 organisations (an agency) needs a share for each (then record a billing or
 operator-approved "sending group" on the organisation instead of reading the
-owner), or a queue limit per owner is decided.
+owner), a queue limit per owner is decided, or a burst of account mail
+delays password resets (then take turns between kinds inside the account
+class).
 
 ## 2026-12-26: An email template's required value must be shown, not only tested
 

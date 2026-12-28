@@ -225,6 +225,12 @@ organisation's other owners are emailed what was disconnected. To keep
 syncing, an owner or admin connects an account again and adds the syncs
 again; what was already copied stays in the outside service.
 
+The delete cascades to one `IntegrationSyncRow` per registration per sync,
+so the membership transactions and the Disconnect button pass an explicit
+60-second transaction limit (`INTEGRATION_DISCONNECT_TRANSACTION`) rather
+than the default 5 seconds; in tests 500,000 rows take about a quarter of a
+second.
+
 `saveIntegrationConnection` reads `integrations.manage` again inside its
 transaction, under the member's row lock, and answers `not-found` when the
 member no longer holds it, so a connection cannot be saved while its member

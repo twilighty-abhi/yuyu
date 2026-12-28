@@ -59,7 +59,14 @@ followers and agenda items do not exist yet; when they ship they register in
 the personal data registry and go with the account.
 
 While pending, nothing else changes: registrations, tickets, memberships and
-organisations stay as they are. Leaving an organisation does not count a
+organisations stay as they are. That includes what the person set up for
+their organisations: integration accounts they connected keep syncing and
+webhook endpoints they answer for keep delivering through the grace period,
+because the person can still keep the account and the membership still
+exists. They stop only when the account is actually deleted (step 4 below),
+as when the person leaves ([Permissions](PERMISSIONS.md#when-a-member-loses-access)).
+An owner or admin who wants them stopped sooner removes the member, or
+disconnects and switches them off by hand. Leaving an organisation does not count a
 pending co-owner as an owner either.
 
 ## Keep my account

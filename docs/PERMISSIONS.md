@@ -86,7 +86,7 @@ organisation, and other members' objects, are never touched:
 | Lost permission | What happens | Audit |
 | --- | --- | --- |
 | `integrations.manage` | Every connection the member made (`IntegrationConnection.connectedByUserId`) is disconnected through the ordinary disconnect path (`lib/integrations/disconnect.ts`): the stored credentials, its syncs, row maps and quota window are deleted in the transaction. The provider is not asked to revoke the grant ([why](INTEGRATIONS.md#when-the-member-who-connected-it-loses-access)). Copies already made stay in the outside service | `INTEGRATION_DISCONNECTED` per connection (`automatic: true`, `reason: connector_<path>`) |
-| `webhooks.manage` | Every endpoint the member created (`WebhookEndpoint.createdByUserId`) that is on is **paused**, not deleted: `enabled = false`, `disabledReason = "creator_lost_access"`, queued deliveries marked failed. The webhooks page shows **Paused: needs review** with the reason; anyone holding `webhooks.manage` turns it back on (recent sign-in) and becomes its recorded creator. Endpoints a person had switched off, or that were auto-disabled, stay as they were | `WEBHOOK_ENDPOINT_PAUSED` per endpoint (host, `automatic: true`, `reason: creator_<path>`) |
+| `webhooks.manage` | Every endpoint the member answers for is **paused**, not deleted: `enabled = false`, `disabledReason = "creator_lost_access"`, queued deliveries marked failed. The member who answers for an endpoint is `WebhookEndpoint.createdByUserId`: its creator, or whoever last changed its URL or event types, rotated its secret, or turned it back on after a pause (each of those is a takeover). The webhooks page shows **Paused: needs review** with the reason; anyone holding `webhooks.manage` turns it back on (recent sign-in) and answers for it from then on. An endpoint that was already off (switched off or auto-disabled) gets the same reason, with its deliveries untouched, so turning it on later is the same reviewed takeover; it is not counted as paused | `WEBHOOK_ENDPOINT_PAUSED` per endpoint (host, `automatic: true`, `reason: creator_<path>`, `alreadyOff` when it was off) |
 | `events.collaborators` | The member's unused co-organiser invites are deleted (above). Grants they already **gave** to other accounts are other people's access and are never deleted automatically: `EventCollaborator.grantedByUserId` records who gave each grant (the creator of the accepted invite, or whoever last changed or confirmed it), and grants whose giver no longer holds `events.collaborators` are listed for review on the Members page and marked **Needs review** in the event's co-organisers card (`loadCollaboratorGrantsForReview`). An owner or admin chooses **Keep access** (`confirmEventCollaborator`, which makes them the recorded giver) or **Remove access** | `coOrganiserGrantsToReview` on the membership event; `EVENT_COLLABORATOR_CONFIRMED` on keep |
 | `members.invite` | The member's unused invite links are deleted (above) | `invitesRevoked` |
 | `api.manage` | Nothing stops: machine API clients belong to the organisation ([Machine API clients](#machine-api-clients)). Active clients the member created (read from `API_CLIENT_CREATED` audit events; the client row records no creator) are counted so the owners can rotate credentials | `apiClientsKept` |
@@ -110,12 +110,20 @@ key, so a grant still shows for review after its giver's account is deleted.
 A grant leaves the review list when it is kept, changed or removed, and when
 its giver holds `events.collaborators` again.
 
-Creating a connection, a webhook endpoint or a co-organiser invite reads the
-member's permission again inside its transaction, under the member's `User`
-row lock and their custom role `FOR SHARE` (`memberStillHolds` in
+Creating a connection, a webhook endpoint, a member invite link or a
+co-organiser invite, and taking a webhook endpoint over (changing its URL or
+event types, rotating its secret, turning it on), read the member's
+permission again inside the transaction, under the member's `User` row lock
+and their custom role `FOR SHARE` (`memberStillHolds` in
 `lib/memberInviteCleanup.ts`), the locks removal, leaving and role changes
-take. A creation that races one of them either commits first and is cleaned
-up, or is refused.
+take. One that races them either commits first and is cleaned up, or is
+refused. Every path takes the member's row lock before the organisation's.
+
+Disconnecting deletes one `IntegrationSyncRow` per registration per sync by
+cascade, so these transactions pass an explicit 60-second limit
+(`MEMBERSHIP_CHANGE_TRANSACTION`) rather than Prisma's default 5 seconds. A
+removal with 40,000 such rows takes about 20 ms and one with 500,000 about
+250 ms on a development laptop.
 
 ## Event dashboard
 

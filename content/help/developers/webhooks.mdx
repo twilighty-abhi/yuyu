@@ -91,7 +91,7 @@ Each endpoint page lists **Recent deliveries**: the last 50, with time, event, r
 
 ## Paused: needs review
 
-An endpoint can send your guests' events to any address, including a server only the person who added it controls. So when the person who created an endpoint is removed from the organisation, leaves it, deletes their account, or has their role changed so they can no longer manage webhooks, Yuyu pauses every endpoint they created that was on. It shows **Paused: needs review** in the list, and the endpoint page says why.
+An endpoint can send your guests' events to any address, including a server only the person who added it controls. Each endpoint has one person who answers for it: whoever created it, or whoever last changed its address or events, rotated its secret, or turned it back on after a pause. When that person is removed from the organisation, leaves it, deletes their account, or has their role changed so they can no longer manage webhooks, Yuyu pauses every endpoint they answer for that was on. It shows **Paused: needs review** in the list, and the endpoint page says why.
 
 Nothing is deleted. Events that were waiting are marked failed, and no new ones are sent while it's paused.
 
@@ -104,7 +104,7 @@ Nothing is deleted. Events that were waiting are marked failed, and no new ones 
 
 </Steps>
 
-Once you turn it back on, the endpoint counts as yours, so it isn't paused again because of the person who first created it. Endpoints other people created, and ones that were already off, aren't affected. The organisation's other owners get an email when endpoints are paused this way.
+Once you turn it back on, the endpoint counts as yours, so it isn't paused again because of the person who set it up before. Endpoints other people answer for aren't affected. An endpoint of theirs that was already off stays off and is marked **Paused: needs review** too, so you check it before anyone turns it on. The organisation's other owners get an email when endpoints are paused this way.
 
 Test sends and redeliveries are limited to 20 an hour. Endpoint changes are recorded in the audit log with the host name only.
 

@@ -89,6 +89,23 @@ Each endpoint page lists **Recent deliveries**: the last 50, with time, event, r
 - **Disable** stops new events, and anything still queued is marked failed. **Enable** turns it back on.
 - **Delete** removes the endpoint and its delivery history. This can't be undone.
 
+## Paused: needs review
+
+An endpoint can send your guests' events to any address, including a server only the person who added it controls. So when the person who created an endpoint is removed from the organisation, leaves it, deletes their account, or has their role changed so they can no longer manage webhooks, Yuyu pauses every endpoint they created that was on. It shows **Paused: needs review** in the list, and the endpoint page says why.
+
+Nothing is deleted. Events that were waiting are marked failed, and no new ones are sent while it's paused.
+
+<Steps>
+
+1. Open the endpoint and check that its address still belongs to your organisation.
+2. If the person may have a copy of the signing secret, choose **Rotate secret** and update your receiver.
+3. Choose **Enable** to turn it back on (Yuyu asks you to sign in again if you haven't recently), or **Delete** it.
+4. Use **Redeliver** on any failed deliveries you still need.
+
+</Steps>
+
+Once you turn it back on, the endpoint counts as yours, so it isn't paused again because of the person who first created it. Endpoints other people created, and ones that were already off, aren't affected. The organisation's other owners get an email when endpoints are paused this way.
+
 Test sends and redeliveries are limited to 20 an hour. Endpoint changes are recorded in the audit log with the host name only.
 
 To read data on demand instead, see [the machine API](/help/developers/api). For the technical reference, see the [developer docs](https://yuyu-wiki.hi-480.workers.dev/).

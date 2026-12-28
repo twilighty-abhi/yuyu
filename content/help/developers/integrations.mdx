@@ -116,6 +116,21 @@ Services limit how many requests Yuyu may make each minute, so very large events
 
 **Disconnect** revokes Yuyu's access at the service, deletes the stored sign-in and stops every sync of that account. Spreadsheets and databases already created stay in your account. If the service doesn't confirm the revocation, Yuyu still deletes its copy of the sign-in and asks you to remove its access in your account settings there too. A Notion internal integration token can't be revoked from Yuyu: after disconnecting, delete the integration or remove it from your page in Notion.
 
+## When the person who connected an account leaves
+
+A connected account is signed in as the person who connected it. When that person is removed from the organisation, leaves it, deletes their Yuyu account, or is changed from an admin to a member, Yuyu disconnects every account they connected here: it deletes the stored sign-in, and every sync using it stops. The organisation's other owners get an email saying so.
+
+- Spreadsheets and databases already created stay where they are, in that person's Google or Notion account. Ask them to share or transfer anything you still need.
+- To keep syncing, an owner or admin chooses **Connect** with their own account and adds each sync again. A new spreadsheet or database is created.
+- Accounts connected by other owners and admins aren't affected, and neither are that person's connections in other organisations.
+- Yuyu doesn't remove itself from that person's Google or Notion account, because at Google that would also cut off their connections in other organisations. It simply no longer holds a sign-in for yours. They can remove Yuyu in their own account settings.
+
+<Callout kind="tip">
+
+If a sync matters to your organisation, have an owner connect the account rather than someone who may move on. **Connect again** by another owner or admin, with their own account, takes a connection over.
+
+</Callout>
+
 ## Good to know
 
 - Connecting, disconnecting, adding a sync and changing its columns are recorded in Yuyu's audit trail with the column names, never the values.

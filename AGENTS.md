@@ -301,6 +301,18 @@ field, constraint, or cascade from a component alone.
   `IntegrationProviderError` with safe text, and write values literally.
   Registration changes reach syncs through `emitWebhookEvent` and
   `markIntegrationRowsDirtyLater`; mark new edit paths too.
+- What a member sets up stops with their power to set it up
+  (`lib/core/memberAccessCleanup.ts`, `docs/PERMISSIONS.md` "When a member
+  loses access"). Every path that removes a membership or lowers a role
+  calls `endMembershipAccess` or `cleanUpLostPermissions` in the same
+  transaction: integration connections the member made are disconnected,
+  webhook endpoints they created are paused, their unused invites are
+  deleted, and co-organiser grants they gave are listed for review, never
+  deleted. A new object that keeps sending data out, or keeps giving access,
+  on one member's say-so records that member and gets a rule there, keyed to
+  the permission it needs; its create path re-reads the permission with
+  `memberStillHolds` inside its transaction. Never revoke at a provider from
+  that module: a per-account revoke reaches other organisations.
 - Machine API clients are tenant-bound bearer identities, not Auth.js users.
   Require explicit scopes, resolve the tenant solely from the credential, use
   explicit DTOs/selects, and never log or persist a raw credential. Core

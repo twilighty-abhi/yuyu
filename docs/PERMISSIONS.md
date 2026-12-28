@@ -43,6 +43,8 @@ Grants and invites follow changes to the people behind them:
   change or custom role edit deletes only the kind the person can no longer
   create (`revokeInvitesForLostPermissions`): member links with
   `members.invite`, co-organiser invites with `events.collaborators`.
+- The same paths stop what the person set up with a permission they no
+  longer hold: see [When a member loses access](#when-a-member-loses-access).
 - Revoking a co-organiser or changing their grants deletes the unused invites
   for their email on that event or series; a new invite replaces earlier
   unused ones for the same email and target, and accepting one retires the
@@ -62,6 +64,58 @@ Grants and invites follow changes to the people behind them:
 | `REVIEW_PROPOSALS` | Proposal review ([Call for speakers](SPEAKER_CALL.md#reviewing-proposals)), shown as **Review proposals** in the grant picker: the event's proposal list and pages, writing, changing and removing one's own score, recommendation and private comment. Reviewers see submitted and decided proposals they are not a speaker on (never withdrawn ones, never email addresses or EMAIL/PHONE answers, never other reviewers' scores or comments, and no speaker names with anonymous review). Standalone events only (refused on a series, like `JUDGE`) and web-only (left out of the mobile API). It is isolated like `JUDGE`: it satisfies no other check, and a non-member whose grants are only isolated ones including it is *reviewer-only*: the dashboard shows the review link (and the judging workspace if they also judge) and nothing else (`isReviewerOnly`). `events.manage` covers it. Running the call (settings, formats, questions, opening and closing), every review, the averages and the CSV stay with owners and admins (`events.manage`). Not a column in the matrix below: its rows say where it applies⁸ |
 | `MANAGE_SPEAKERS` | The speaker portal ([Speaker portal](SPEAKER_PORTAL.md)), shown as **Speakers** in the grant picker: Event page · Speakers, speakers' private email addresses and portal links, the portal settings, approving or declining speakers' profile changes (which changes the public page), the private speaker questions and every speaker's answers, showing or hiding slides and downloading them, sending and removing speaker tickets, and emailing a speaker's share kit. Standalone events only (refused on a series) and web-only (left out of the mobile API). `events.manage` covers it; **Edit details** alone does not reach it. Not a column in the matrix below⁹ |
 | `MANAGE_SPONSORS` | The sponsor portal ([Sponsor portal](SPONSOR_PORTAL.md)), shown as **Sponsors** in the grant picker: Event page · Sponsors, sponsor contacts and their portal links, approving or declining sponsors' profile changes (which changes the public sponsor profile), the deliverables checklist, reviewing and downloading what sponsors sent, emailing share kits, and each sponsor's staff passes (setting the limit and removing passes, which cancels those tickets; `MANAGE_REGISTRATIONS` does not cover them, and Guests · People refuses to edit or remove them), each sponsor's lead capture (turning it on or off and replacing the booth code; the lead count only, never who shared), and each sponsor's report (reading its counts and showing it in the sponsor's portal). Standalone events only (refused on a series, like `JUDGE`) and web-only (the mobile API ignores it). It satisfies no other check: adding, editing and publishing sponsors in Page & programme stays `EDIT_DETAILS`. The table below has no column for it; it unlocks only the rows marked ⁷ |
+
+## When a member loses access
+
+What a member set up stops with their power to set it up. One module,
+`lib/core/memberAccessCleanup.ts`, is called inside the transaction of every
+path where a member loses an organisation permission:
+
+| Path | Function | Permissions treated as lost |
+| --- | --- | --- |
+| Removed (`removeMember`) | `endMembershipAccess` | all |
+| Leaves (`leaveOrganisation`) | `endMembershipAccess` | all |
+| Account deleted (`deleteAccountNow`, for each organisation they were still in) | `endMembershipAccess` | all |
+| Role changed (`setMemberRole`) | `cleanUpLostPermissions` | the difference between the old and new role |
+| Custom role edited or archived (`updateOrganisationRole`, `archiveOrganisationRole`) | `cleanUpLostPermissions`, for every member holding the role | what the role no longer gives |
+
+Each rule is keyed to the permission the object needs, and every query
+carries the organisation id, so the same person's objects in another
+organisation, and other members' objects, are never touched:
+
+| Lost permission | What happens | Audit |
+| --- | --- | --- |
+| `integrations.manage` | Every connection the member made (`IntegrationConnection.connectedByUserId`) is disconnected through the ordinary disconnect path (`lib/integrations/disconnect.ts`): the stored credentials, its syncs, row maps and quota window are deleted in the transaction. The provider is not asked to revoke the grant ([why](INTEGRATIONS.md#when-the-member-who-connected-it-loses-access)). Copies already made stay in the outside service | `INTEGRATION_DISCONNECTED` per connection (`automatic: true`, `reason: connector_<path>`) |
+| `webhooks.manage` | Every endpoint the member created (`WebhookEndpoint.createdByUserId`) that is on is **paused**, not deleted: `enabled = false`, `disabledReason = "creator_lost_access"`, queued deliveries marked failed. The webhooks page shows **Paused: needs review** with the reason; anyone holding `webhooks.manage` turns it back on (recent sign-in) and becomes its recorded creator. Endpoints a person had switched off, or that were auto-disabled, stay as they were | `WEBHOOK_ENDPOINT_PAUSED` per endpoint (host, `automatic: true`, `reason: creator_<path>`) |
+| `events.collaborators` | The member's unused co-organiser invites are deleted (above). Grants they already **gave** to other accounts are other people's access and are never deleted automatically: `EventCollaborator.grantedByUserId` records who gave each grant (the creator of the accepted invite, or whoever last changed or confirmed it), and grants whose giver no longer holds `events.collaborators` are listed for review on the Members page and marked **Needs review** in the event's co-organisers card (`loadCollaboratorGrantsForReview`). An owner or admin chooses **Keep access** (`confirmEventCollaborator`, which makes them the recorded giver) or **Remove access** | `coOrganiserGrantsToReview` on the membership event; `EVENT_COLLABORATOR_CONFIRMED` on keep |
+| `members.invite` | The member's unused invite links are deleted (above) | `invitesRevoked` |
+| `api.manage` | Nothing stops: machine API clients belong to the organisation ([Machine API clients](#machine-api-clients)). Active clients the member created (read from `API_CLIENT_CREATED` audit events; the client row records no creator) are counted so the owners can rotate credentials | `apiClientsKept` |
+
+The membership's own audit event (`MEMBER_REMOVED`,
+`ORGANISATION_MEMBER_LEFT`, `MEMBERSHIP_ROLE_CHANGED`,
+`ORGANISATION_ROLE_UPDATED`, `ORGANISATION_ROLE_ARCHIVED`, or
+`MEMBER_ACCESS_ENDED` with no actor for an account deletion) carries the
+counts: `integrationsDisconnected`, `integrationSyncsStopped`,
+`webhooksPaused`, `coOrganiserGrantsToReview`, `apiClientsKept`. Audit
+metadata holds counts, provider names and webhook hosts only.
+
+When anything was disconnected or paused, or needs review, every other owner
+gets a `member-access-notice` email (essential; counts only, never who the
+member was; dropped at delivery unless the recipient still owns the
+organisation).
+
+`grantedByUserId` is nullable and was not backfilled: grants made before it
+was recorded have no giver and are never listed for review. It has no foreign
+key, so a grant still shows for review after its giver's account is deleted.
+A grant leaves the review list when it is kept, changed or removed, and when
+its giver holds `events.collaborators` again.
+
+Creating a connection, a webhook endpoint or a co-organiser invite reads the
+member's permission again inside its transaction, under the member's `User`
+row lock and their custom role `FOR SHARE` (`memberStillHolds` in
+`lib/memberInviteCleanup.ts`), the locks removal, leaving and role changes
+take. A creation that races one of them either commits first and is cleaned
+up, or is refused.
 
 ## Event dashboard
 
@@ -416,7 +470,7 @@ a listed file no longer has one, or a listed file enforces a permission.
 | `components/account/organisations/data.ts` | none | Target rule: the only owner cannot leave |
 | `components/members/MemberRoleActions.tsx` | none | Display: the current choice in the role menu; the owner's row is never editable |
 | `components/members/memberSummary.ts` | none | Display: the "admins" filter |
-| `lib/accountLifecycleMail.ts` | none | Recipient rule: a crew removal notice goes only to someone who is still an owner or admin |
+| `lib/accountLifecycleMail.ts` | none | Recipient rules: a crew removal notice goes only to someone who is still an owner or admin, a member access notice only to someone who is still an owner |
 | `lib/core/organisationRoles.ts` | none | Target rules: the owner's role never changes, custom roles are for members |
 | `lib/dashboardHome.ts` | none | Display: the role label on organisation cards |
 | `lib/help/access.ts` | none | Which help articles to show |

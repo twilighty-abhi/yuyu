@@ -5,7 +5,7 @@ vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 import { doorRegistrationPath, generateDoorKey, hashDoorKey, isDoorKeyShape, walkInAttendeeKey } from "@/lib/doorRegistrationKey";
 import { doorRegistrationInputSchema, walkInPersonSchema, walkInRefusalMessage } from "@/lib/core/standaloneWalkIns";
 import { registrationClosedReason, WALK_IN_ONLY_CLOSED_REASON } from "@/lib/core/registrationWindow";
-import { fieldSettingsSchema, settingsForType } from "@/lib/registrationFields";
+import { ANSWERS_MAX, fieldSettingsSchema, settingsForType } from "@/lib/registrationFields";
 import { doorQrFileName } from "@/lib/walkInRules";
 import { walkInPersonErrors } from "@/components/door/WalkInPersonFields";
 
@@ -57,7 +57,7 @@ describe("the walk-in input", () => {
     expect(walkInPersonSchema.safeParse({ name: "Ana", email: "not-an-email" }).success).toBe(false);
     expect(walkInPersonSchema.safeParse({ name: "Ana\u0000" }).success).toBe(false);
     expect(walkInPersonSchema.safeParse({ name: "Ana", status: "CONFIRMED" }).success).toBe(false);
-    expect(walkInPersonSchema.safeParse({ name: "Ana", answers: Object.fromEntries(Array.from({ length: 201 }, (_, index) => [`q${index}`, "x"])) }).success).toBe(false);
+    expect(walkInPersonSchema.safeParse({ name: "Ana", answers: Object.fromEntries(Array.from({ length: ANSWERS_MAX + 1 }, (_, index) => [`q${index}`, "x"])) }).success).toBe(false);
   });
 
   it("takes only the door form's fields on the public route", () => {

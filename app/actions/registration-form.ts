@@ -8,7 +8,7 @@ import { prisma } from "@/lib/db";
 import { requireOrgPermission } from "@/lib/permissions";
 import { recordAuditEvent } from "@/lib/audit";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
-import { fieldSettingsSchema, fieldTypeMeta, generateFieldKey, resolveShowIfRule, settingsForType } from "@/lib/registrationFields";
+import { ANSWERS_MAX, MAX_EVENT_QUESTIONS, fieldSettingsSchema, fieldTypeMeta, generateFieldKey, resolveShowIfRule, settingsForType } from "@/lib/registrationFields";
 
 /** A user-facing refusal (a "show only if" rule, or a grouped event). */
 class ConditionError extends Error {}
@@ -130,6 +130,9 @@ export async function upsertEventRegistrationField(
         return { id: fieldId, formId: form.id };
       }
 
+      // Only adding is refused: a form that already has more can still be edited and trimmed.
+      if (siblings.length >= MAX_EVENT_QUESTIONS) throw new ConditionError(`A form can have up to ${MAX_EVENT_QUESTIONS} questions. Remove one before adding another.`);
+
       const max = await tx.eventRegistrationField.aggregate({
         where: { formId: form.id },
         _max: { sortOrder: true },
@@ -226,7 +229,8 @@ export async function deleteEventRegistrationField(
 const reorderSchema = z.object({
   organisationSlug: z.string().trim().min(1),
   eventId: z.string().trim().min(1),
-  fieldIds: z.array(z.string().trim().min(1)).min(1).max(200).refine((ids) => new Set(ids).size === ids.length, "Field IDs must be unique."),
+  // Up to what a registration can answer (ANSWERS_MAX), so a form made before MAX_EVENT_QUESTIONS can still be reordered.
+  fieldIds: z.array(z.string().trim().min(1)).min(1).max(ANSWERS_MAX).refine((ids) => new Set(ids).size === ids.length, "Field IDs must be unique."),
 });
 
 export async function reorderEventRegistrationFields(

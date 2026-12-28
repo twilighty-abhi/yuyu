@@ -9,7 +9,7 @@ import { prisma } from "@/lib/db";
 import { createSafeWebpDerivative } from "@/lib/imageValidation";
 import { issueSpeakerTicket, lockSpeaker } from "@/lib/core/speakerTickets";
 import { revalidateEventWebsitePaths } from "@/lib/core/eventProgramme";
-import { toFieldDefinition } from "@/lib/registrationFields";
+import { submittedAnswersSchema, toFieldDefinition } from "@/lib/registrationFields";
 import { sanitizeRichText, richTextToPlainText } from "@/lib/richText";
 import { validateAndNormalizeAnswers } from "@/lib/rsvpCore";
 import { loadSpeakerShareCard } from "@/lib/shareKitData";
@@ -37,7 +37,6 @@ import { downloadPrivateFile, getPublicUrl, uploadFile, uploadPrivateFile } from
 import { releaseUploads } from "@/lib/uploadCleanup";
 import { takesOnlineRegistration } from "@/lib/walkInRules";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
-import { z } from "@/lib/zod";
 import type { RegistrationFieldDefinition } from "@/components/rsvp/registrationTypes";
 
 /*
@@ -485,7 +484,7 @@ export async function confirmSpeakerSession(credential: SpeakerCredential, input
 
 /* ---------- Private questions ---------- */
 
-const answersSchema = z.record(z.string().max(64), z.unknown());
+const answersSchema = submittedAnswersSchema;
 
 /**
  * The speaker answers the event's private questions (travel, AV needs,
@@ -499,7 +498,7 @@ export async function saveSpeakerAnswers(credential: SpeakerCredential, input: u
   if (!gated.ok) return gated;
   const { speaker } = gated;
   const parsed = answersSchema.safeParse(input);
-  if (!parsed.success || Object.keys(parsed.data).length > 200) return { ok: false, error: "Check your answers and try again." };
+  if (!parsed.success) return { ok: false, error: "Check your answers and try again." };
   const outcome = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${speaker.eventId} FOR SHARE`;
     const fields = await tx.eventSpeakerQuestion.findMany({ where: { eventId: speaker.eventId }, orderBy: { sortOrder: "asc" }, select: { id: true, key: true, label: true, type: true, required: true, options: true, settings: true } });

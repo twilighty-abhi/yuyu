@@ -130,6 +130,74 @@ export function settingsForType(type: RegistrationFieldType, settings: FieldSett
 export const DEFAULT_MAX_LENGTH: Partial<Record<RegistrationFieldType, number>> = { TEXT: 200, TEXTAREA: 5000 };
 export const OTHER_MAX_LENGTH = 200;
 
+/* ---------- Submitted answers ---------- */
+
+/*
+ * Outer limits for one submitted set of answers, checked when the request is
+ * parsed and before any answer is looked at. They sit above everything a
+ * form can ask for (MAX_EVENT_QUESTIONS questions, a key of at most 64
+ * characters, a paragraph answer of 5,000 after trimming, a question with
+ * 100 options plus "Other"), so no real answer is refused, and at or above
+ * what the machine API accepts for the same answers. `validateAndNormalizeAnswers` (lib/rsvpCore.ts) applies each
+ * question's own, smaller limit afterwards.
+ */
+/** Twice the longest question key, and what the machine API accepts for a key (lib/api/v1/schemas.ts). */
+export const ANSWER_KEY_MAX = 128;
+/**
+ * Questions one event's registration form can hold. Checked when a NEW
+ * question is added (app/actions/registration-form.ts); a form that already
+ * has more keeps working and can still be edited, reordered and trimmed.
+ * Event groups (MAX_GROUP_QUESTIONS, 100), speaker calls
+ * (MAX_CALL_QUESTIONS, 50) and the speaker portal have lower caps of their own.
+ */
+export const MAX_EVENT_QUESTIONS = 300;
+/**
+ * Keys in one submitted set of answers. A form sends one key per visible
+ * question, so this must stay above MAX_EVENT_QUESTIONS and every other
+ * question cap (tests/unit/answer-input-limits.test.ts checks it); the
+ * margin leaves room for a form made before the cap existed.
+ */
+export const ANSWERS_MAX = 500;
+export const ANSWER_TEXT_MAX = 10_000;
+export const ANSWER_CHOICES_MAX = 200;
+export const ANSWER_CHOICE_TEXT_MAX = 1_000;
+/** An email address is at most 254 characters (RFC 5321). */
+export const EMAIL_ANSWER_MAX_LENGTH = 254;
+/** Raw text of a phone, number or date answer; far above any real value. */
+export const ANSWER_PHONE_TEXT_MAX = 64;
+export const ANSWER_NUMBER_TEXT_MAX = 64;
+export const ANSWER_DATE_TEXT_MAX = 128;
+
+function answerWithinLimits(value: unknown): boolean {
+  if (typeof value === "string") return value.length <= ANSWER_TEXT_MAX;
+  if (Array.isArray(value)) return value.length <= ANSWER_CHOICES_MAX && value.every((item) => typeof item !== "string" || item.length <= ANSWER_CHOICE_TEXT_MAX);
+  return true;
+}
+
+/**
+ * Answers keyed by question key, as every registration form sends them
+ * (events, door registration, event groups, speaker calls and the speaker
+ * portal). Bounded in the number of keys, key length and value size; what
+ * each value must be is decided per question later.
+ */
+export const submittedAnswersSchema = z
+  .record(z.string().max(ANSWER_KEY_MAX), z.unknown())
+  .refine((answers) => Object.keys(answers).length <= ANSWERS_MAX, { message: "Too many answers." })
+  .refine((answers) => Object.values(answers).every(answerWithinLimits), { message: "An answer is too long." });
+
+/**
+ * The sanity check for an email answer: no spaces, one "@" with text before
+ * it, and a dot inside what follows with text on both sides. Not RFC-perfect
+ * by design. Reads the value a fixed number of times, whatever its content.
+ */
+export function isBasicEmailAddress(value: string): boolean {
+  if (/\s/.test(value)) return false;
+  const at = value.indexOf("@");
+  if (at < 1 || at !== value.lastIndexOf("@")) return false;
+  const dot = value.indexOf(".", at + 2);
+  return dot !== -1 && dot < value.length - 1;
+}
+
 /* ---------- Keys ---------- */
 
 /** "Dietary needs?" → "dietary_needs"; unique within `taken` by adding _2, _3… */

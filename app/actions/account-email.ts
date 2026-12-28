@@ -40,7 +40,7 @@ const confirmSchema = z.object({ token: z.string().max(128) }).strict();
 export async function confirmEmailChangeAction(input: unknown): Promise<ActionResult<{ email: string }>> {
   const session = await auth();
   const userId = session?.user?.id;
-  if (!userId) return { ok: false, error: EMAIL_CHANGE_SIGN_IN_REQUIRED };
+  if (!userId) return { ok: false, error: EMAIL_CHANGE_SIGN_IN_REQUIRED, reauthRequired: true };
   const parsed = confirmSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "This link is invalid or has expired." };
   if (await isActionRateLimited("auth", userId)) return { ok: false, error: RATE_LIMITED };

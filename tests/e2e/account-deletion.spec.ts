@@ -130,6 +130,15 @@ test("change the account email from its confirmation link", async ({ page, brows
     await expect(refusal).not.toContainText(suffix);
     await stillPending();
     expect((await prisma.user.findUniqueOrThrow({ where: { id: otherUserId }, select: { email: true } })).email).toBe(otherEmail);
+
+    // "Use a different account" signs out and comes back here after the next sign-in.
+    await visitor.getByRole("button", { name: "Use a different account" }).click();
+    await expect(visitor).toHaveURL(/\/login\?callbackUrl=/);
+    expect(await (await visitor.request.get("/api/auth/session")).json()).toBeNull();
+    await fillSignIn(visitor, email);
+    await expect(visitor).toHaveURL(/\/confirm-email\?token=/);
+    await expect(visitor.getByText(/signed in as/)).toContainText(email);
+    await stillPending();
   } finally {
     await context.close();
   }

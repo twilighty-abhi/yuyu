@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import { confirmEmailChangeAction } from "@/app/actions/account-email";
 import { signOutAndClearDevice as signOut } from "@/lib/signOut.client";
 import { Button } from "@/components/ui/button";
@@ -15,17 +16,20 @@ export function ConfirmEmailChangeForm({ token, signedInAs, loginHref }: { token
   const [pending, startTransition] = useTransition();
   const [switching, startSwitch] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  // The session ended after the page rendered (expiry, or a sign-out in another tab).
+  const [signedOut, setSignedOut] = useState(false);
   return (
     <form
       className="flex w-full flex-col gap-5 text-left"
       onSubmit={(event) => {
         event.preventDefault();
         setError(null);
+        setSignedOut(false);
         startTransition(async () => {
           let result;
           try { result = await confirmEmailChangeAction({ token }); }
           catch { setError("Email change is temporarily unavailable. Please try again."); return; }
-          if (!result.ok) { setError(result.error); return; }
+          if (!result.ok) { setError(result.error); setSignedOut(result.reauthRequired === true); return; }
           // The change signed the account out everywhere; clear this browser's cookie too.
           await signOut({ callbackUrl: "/login?notice=email-changed" });
         });
@@ -39,7 +43,12 @@ export function ConfirmEmailChangeForm({ token, signedInAs, loginHref }: { token
         This works only from the account that asked for the change.
       </p>
       {error ? <Callout tone="danger" role="alert">{error}</Callout> : null}
-      <Button type="submit" variant="primary" size="lg" fullWidth disabled={pending || switching}>
+      {signedOut ? (
+        <Button asChild variant="primary" size="lg" fullWidth>
+          <Link href={loginHref}>Sign in to continue</Link>
+        </Button>
+      ) : null}
+      <Button type="submit" variant={signedOut ? "secondary" : "primary"} size="lg" fullWidth disabled={pending || switching}>
         {pending ? "Confirming…" : "Confirm new email"}
       </Button>
       <Button

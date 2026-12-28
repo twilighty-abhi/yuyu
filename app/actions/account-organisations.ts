@@ -6,8 +6,8 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { recordAuditEvent } from "@/lib/audit";
-import { lockUserRow, removeCoOrganiserAccess, revokeInvitesCreatedBy } from "@/lib/memberInviteCleanup";
-import { revokeMcpGrantsForMembership } from "@/lib/core/mcpConnections";
+import { lockUserRow } from "@/lib/memberInviteCleanup";
+import { accessLossAuditMetadata, endMembershipAccess } from "@/lib/core/memberAccessCleanup";
 import type { ActionResult } from "./org";
 import { flattenZodErrors } from "./utils";
 
@@ -65,12 +65,11 @@ export async function leaveOrganisation(input: unknown): Promise<ActionResult> {
     // Scoped to the caller's own user id as well as the row id.
     const removed = await tx.membership.deleteMany({ where: { id: membership.id, userId, organisationId: org.id } });
     if (removed.count !== 1) return "not-member" as const;
-    // Invites the leaver created stop working with them, and their co-organiser access here ends.
-    const revoked = await revokeInvitesCreatedBy(tx, org.id, userId);
+    // Leaving ends all their access here, as removal does: invites they created, their
+    // co-organiser grants and AI assistants, and the integrations and webhooks they set up
+    // (docs/PERMISSIONS.md, "When a member loses access").
     const user = await tx.user.findUnique({ where: { id: userId }, select: { email: true } });
-    const access = await removeCoOrganiserAccess(tx, org.id, { id: userId, email: user?.email ?? null });
-    // Their AI assistants here stop too, and do not come back if they rejoin (docs/MCP.md).
-    const assistants = await revokeMcpGrantsForMembership(tx, org.id, userId);
+    const ended = await endMembershipAccess(tx, { organisationId: org.id, user: { id: userId, email: user?.email ?? null }, reason: "left", actorUserId: userId });
     await recordAuditEvent({
       action: "ORGANISATION_MEMBER_LEFT",
       actorUserId: userId,
@@ -79,9 +78,9 @@ export async function leaveOrganisation(input: unknown): Promise<ActionResult> {
       targetId: membership.id,
       metadata: {
         role: membership.role,
-        invitesRevoked: revoked.organisationInvites + revoked.collaboratorInvites + access.invitesRevoked,
-        coOrganiserGrantsRemoved: access.grantsRemoved,
-        assistantConnectionsRevoked: assistants,
+        ...accessLossAuditMetadata(ended),
+        coOrganiserGrantsRemoved: ended.coOrganiserGrantsRemoved,
+        assistantConnectionsRevoked: ended.assistantConnectionsRevoked,
       },
       client: tx,
     });

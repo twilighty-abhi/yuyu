@@ -11,6 +11,7 @@ import { Dropdown, Field, Input } from "@/components/ui/field";
 import {
   createEventCollaboratorInvite,
   cancelEventCollaboratorInvite,
+  confirmEventCollaborator,
   revokeEventCollaborator,
   updateEventCollaboratorPermissions,
 } from "@/app/actions/event-collaborators";
@@ -29,6 +30,8 @@ type Collaborator = {
   name: string | null;
   email: string | null;
   permissions: EventPermission[];
+  /** The member who gave this access no longer manages co-organisers here; an admin keeps or removes it. */
+  needsReview?: boolean;
 };
 type PendingInvite = { id: string; email: string; expiresAt: string; permissions?: EventPermission[] };
 
@@ -140,6 +143,12 @@ export function CollaboratorInvitePanel({
       setCancelTarget(null);
       refreshAfter("Invite cancelled");
     });
+  const keepAccess = (collaboratorId: string) =>
+    startTransition(async () => {
+      const result = await confirmEventCollaborator({ organisationSlug, eventId, collaboratorId });
+      if (!result.ok) return showToast(result.error, "error");
+      refreshAfter("Co-organiser access kept");
+    });
   const savePermissions = (collaboratorId: string) =>
     startTransition(async () => {
       const result = await updateEventCollaboratorPermissions({
@@ -186,7 +195,7 @@ export function CollaboratorInvitePanel({
                     {collaborator.name && collaborator.email ? <p className="truncate text-[13px] text-ink-muted" title={collaborator.email}>{collaborator.email}</p> : null}
                   </div>
                   <PermissionChips permissions={collaborator.permissions} />
-                  <Chip size="sm" tone="success">Active</Chip>
+                  {collaborator.needsReview ? <Chip size="sm" tone="warning">Needs review</Chip> : <Chip size="sm" tone="success">Active</Chip>}
                   <div className="flex shrink-0 gap-1">
                     <Button size="sm" variant="quiet" aria-expanded={editing} aria-label={`Edit permissions for ${display}`} onClick={() => (editing ? setEditingId(null) : startEditing(collaborator))} disabled={pending}>
                       Edit
@@ -196,6 +205,16 @@ export function CollaboratorInvitePanel({
                     </Button>
                   </div>
                 </div>
+                {collaborator.needsReview ? (
+                  <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-warning-bg px-3.5 py-3 text-body-ui text-warning-fg">
+                    <p className="min-w-0 flex-[1_1_240px]">
+                      The person who invited {display} was removed, left, or no longer manages co-organisers here. This access was not changed: keep it or remove it.
+                    </p>
+                    <Button size="sm" variant="secondary" aria-label={`Keep access for ${display}`} onClick={() => keepAccess(collaborator.id)} disabled={pending}>
+                      Keep access
+                    </Button>
+                  </div>
+                ) : null}
                 {editing ? (
                   <div className="mt-3 flex flex-col gap-3 rounded-xl bg-subtle p-3.5">
                     <PermissionToggles label={`What ${display} can do`} selected={editedPermissions} onChange={setEditedPermissions} disabled={pending} />

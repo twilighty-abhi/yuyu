@@ -8,7 +8,8 @@ import { cachedDateTimeFormat } from "@/lib/format/intlCache";
  * scheduled" email with its Keep my account link, the link that confirms a
  * new email address, the notice to the old address after a change, and the
  * notice to organisers that a crew member left because they deleted their
- * account, and the one-hour link a guest without an account asks for at
+ * account, the notice to owners that what a former organiser set up was
+ * stopped, and the one-hour link a guest without an account asks for at
  * /my-data. All essential mail (lib/email/categories.ts): no unsubscribe link.
  *
  * Builders are pure so tests can read the wording; senders never log a link.
@@ -92,6 +93,57 @@ export function buildCrewRemovedNoticeEmail(params: { eventTitle: string; role: 
   return { subject, text, html: layout("A crew member left", lines, { label: "Open the crew list", url: params.crewUrl }) };
 }
 
+export type MemberAccessNoticeParams = {
+  organisationName: string;
+  reason: "removed" | "left" | "role_changed" | "account_deleted";
+  integrationsDisconnected: number;
+  webhooksPaused: number;
+  coOrganiserGrantsToReview: number;
+  apiClientsKept: number;
+  dashboardUrl: string;
+};
+
+const counted = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+/**
+ * To the owners, after a member lost access and something they had set up
+ * was stopped or needs a look (docs/PERMISSIONS.md, "When a member loses
+ * access"). Counts only: the member is never named here; the Members page
+ * and the audit log say who.
+ */
+export function buildMemberAccessNoticeEmail(params: MemberAccessNoticeParams, accountName = peekInstanceBranding().name): BuiltEmail {
+  const subject = `Check what a former organiser set up in ${params.organisationName}`;
+  const what = {
+    removed: "A member was removed from",
+    left: "A member left",
+    role_changed: "A member's role was lowered in",
+    account_deleted: `A member deleted their ${accountName} account and so left`,
+  }[params.reason];
+  const lines = [`${what} ${params.organisationName}. ${accountName} stopped what they had set up there that could keep sending guests' details outside the organisation:`];
+  if (params.integrationsDisconnected > 0) {
+    lines.push(
+      `${counted(params.integrationsDisconnected, "integration account they connected was", "integration accounts they connected were")} disconnected, and the syncs using ${params.integrationsDisconnected === 1 ? "it" : "them"} stopped. What was already copied stays in the outside service. To keep syncing, connect an account again under Settings → Integrations.`,
+    );
+  }
+  if (params.webhooksPaused > 0) {
+    lines.push(
+      `${counted(params.webhooksPaused, "webhook they created was", "webhooks they created were")} paused. Check where ${params.webhooksPaused === 1 ? "it sends" : "they send"} under Settings → Webhooks, then turn ${params.webhooksPaused === 1 ? "it" : "them"} back on or delete ${params.webhooksPaused === 1 ? "it" : "them"}.`,
+    );
+  }
+  if (params.coOrganiserGrantsToReview > 0) {
+    lines.push(
+      `${counted(params.coOrganiserGrantsToReview, "co-organiser they invited still has", "co-organisers they invited still have")} access to your events. Nothing was removed: review ${params.coOrganiserGrantsToReview === 1 ? "it" : "them"} on the Members page and keep or remove each one.`,
+    );
+  }
+  if (params.apiClientsKept > 0) {
+    lines.push(
+      `${counted(params.apiClientsKept, "API client they created is", "API clients they created are")} still active. API clients belong to the organisation and keep working; if they may have a copy of a credential, rotate it under Settings → API.`,
+    );
+  }
+  const text = `${subject}\n\n${lines.join("\n\n")}\n\nOpen ${params.organisationName}:\n${params.dashboardUrl}\n\n${emailSenderName()}`;
+  return { subject, text, html: layout("Check what a former organiser set up", lines, { label: "Open the dashboard", url: params.dashboardUrl }) };
+}
+
 /**
  * The link a guest asked for at /my-data (docs/ACCOUNT_DELETION.md#guests-without-an-account).
  * Anyone can type any address on that form, so the email says what the link
@@ -133,6 +185,10 @@ export function sendEmailChangedNoticeEmail(params: { to: string; maskedNewEmail
 
 export function sendCrewRemovedNoticeEmail(params: { to: string; eventTitle: string; role: string; crewUrl: string; messageId?: string }) {
   return send(params.to, buildCrewRemovedNoticeEmail(params), params.messageId, "crew removal notice");
+}
+
+export function sendMemberAccessNoticeEmail(params: MemberAccessNoticeParams & { to: string; messageId?: string }) {
+  return send(params.to, buildMemberAccessNoticeEmail(params), params.messageId, "member access notice");
 }
 
 export function sendGuestDataLinkEmail(params: { to: string; linkUrl: string; expiresAt: Date; messageId?: string }) {

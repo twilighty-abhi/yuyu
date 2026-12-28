@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { Prisma } from "@prisma/client";
+import { CUSTOM_ROLE_GRANT_SELECT, hasOrgPermission, type OrgPermission } from "@/lib/permissionCatalogue";
 
 /**
  * Unused invites a person created for one organisation stop working when that
@@ -28,6 +29,34 @@ export async function revokeInvitesCreatedBy(
     }),
   ]);
   return { organisationInvites: organisationInvites.count, collaboratorInvites: collaboratorInvites.count };
+}
+
+/**
+ * Unused invites a person created stop working when they lose the
+ * permission that let them create them: member invite links with
+ * `members.invite`, co-organiser invites with `events.collaborators`.
+ * Accepted invites and existing grants are left alone.
+ */
+export async function revokeInvitesForLostPermissions(
+  tx: Prisma.TransactionClient,
+  organisationId: string,
+  userIds: readonly string[],
+  lost: ReadonlySet<OrgPermission> | readonly OrgPermission[],
+): Promise<number> {
+  const gone = new Set(lost);
+  if (userIds.length === 0 || gone.size === 0) return 0;
+  let revoked = 0;
+  if (gone.has("members.invite")) {
+    const result = await tx.organisationInvite.deleteMany({ where: { organisationId, createdByUserId: { in: [...userIds] }, usedAt: null } });
+    revoked += result.count;
+  }
+  if (gone.has("events.collaborators")) {
+    const result = await tx.eventCollaboratorInvite.deleteMany({
+      where: { createdByUserId: { in: [...userIds] }, usedAt: null, OR: [{ event: { organisationId } }, { series: { organisationId } }] },
+    });
+    revoked += result.count;
+  }
+  return revoked;
 }
 
 /**
@@ -98,4 +127,26 @@ export async function retireCollaboratorInvites(
     },
   });
   return deleted.count;
+}
+
+/**
+ * Inside a transaction that creates something only a holder of `permission`
+ * may create (an integration connection, a webhook endpoint, a co-organiser
+ * invite): take the member's row lock, and their custom role FOR SHARE, then
+ * read the membership again. Removal, leaving, role changes and custom role
+ * edits take the same locks before they clean up what the member set up
+ * (lib/core/memberAccessCleanup.ts), so a creation that races one of them
+ * either commits first (and is cleaned up) or is refused here.
+ *
+ * Callers that also lock the Organisation row take it after this, the order
+ * removal and role changes reach it in (their audit rows reference it).
+ */
+export async function memberStillHolds(tx: Prisma.TransactionClient, userId: string, organisationId: string, permission: OrgPermission): Promise<boolean> {
+  await lockUserRow(tx, userId);
+  const key = { userId_organisationId: { userId, organisationId } };
+  const assigned = await tx.membership.findUnique({ where: key, select: { customRoleId: true } });
+  if (!assigned) return false;
+  if (assigned.customRoleId) await tx.$queryRaw`SELECT "id" FROM "OrganisationRole" WHERE "id" = ${assigned.customRoleId} FOR SHARE`;
+  const membership = await tx.membership.findUnique({ where: key, select: { role: true, organisationId: true, customRole: CUSTOM_ROLE_GRANT_SELECT } });
+  return hasOrgPermission(membership, permission);
 }

@@ -1,0 +1,11 @@
+-- Who gave each co-organiser grant (docs/PERMISSIONS.md, "When a member loses access").
+-- The member who created the accepted invite, or the member who last changed
+-- or confirmed the grant. Nullable with no default and no backfill: grants
+-- that already exist keep NULL ("not recorded") and are never guessed.
+-- No foreign key, like "EventCollaboratorInvite"."createdByUserId": the id
+-- must outlive that member's account so the grant still shows for review.
+--
+-- Lock: ALTER TABLE ... ADD COLUMN (nullable, no default) is a catalogue-only
+-- change under a brief ACCESS EXCLUSIVE lock on "EventCollaborator"; no
+-- rewrite, no scan, no index build. Not a registration or check-in write table.
+ALTER TABLE "EventCollaborator" ADD COLUMN "grantedByUserId" TEXT;

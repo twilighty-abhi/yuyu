@@ -9,7 +9,8 @@ import { canManageWebhooks, getMembership } from "@/lib/permissions";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { hasRecentAuthentication } from "@/lib/reauth";
 import { recordAuditEvent } from "@/lib/audit";
-import { MAX_WEBHOOK_ENDPOINTS_PER_ORGANISATION, WEBHOOK_EVENT_TYPES } from "@/lib/webhooks/eventTypes";
+import { MAX_WEBHOOK_ENDPOINTS_PER_ORGANISATION, WEBHOOK_CREATOR_LOST_ACCESS_REASON, WEBHOOK_EVENT_TYPES } from "@/lib/webhooks/eventTypes";
+import { memberStillHolds } from "@/lib/memberInviteCleanup";
 import { generateWebhookSecret } from "@/lib/webhooks/signature";
 import { encryptWebhookSecret } from "@/lib/webhooks/secrets";
 import {
@@ -100,6 +101,11 @@ export async function createWebhookEndpoint(input: unknown): Promise<ActionResul
 
   const secret = generateWebhookSecret();
   const created = await prisma.$transaction(async (tx) => {
+    // An endpoint is paused when its creator loses `webhooks.manage` (lib/core/memberAccessCleanup.ts),
+    // so the permission is read again under the member's row lock: one created while they are
+    // being removed or demoted must not slip past that. The member's lock comes before the
+    // organisation's, the order removal and role changes use.
+    if (!(await memberStillHolds(tx, access.userId, access.organisation.id, "webhooks.manage"))) return "forbidden" as const;
     // Serialise creations per organisation so the endpoint cap holds under races.
     await tx.$queryRaw`SELECT "id" FROM "Organisation" WHERE "id" = ${access.organisation.id} FOR UPDATE`;
     const count = await tx.webhookEndpoint.count({ where: { organisationId: access.organisation.id } });
@@ -126,6 +132,7 @@ export async function createWebhookEndpoint(input: unknown): Promise<ActionResul
     });
     return endpoint;
   });
+  if (created === "forbidden") return { ok: false, error: "You do not have permission to manage webhooks." };
   if (!created) return { ok: false, error: `An organisation can have up to ${MAX_WEBHOOK_ENDPOINTS_PER_ORGANISATION} webhook endpoints.` };
   revalidate(access.organisation.slug, created.id);
   return { ok: true, data: { endpointId: created.id, secret } };
@@ -230,10 +237,13 @@ export async function setWebhookEndpointEnabled(input: unknown): Promise<ActionR
   if ("error" in access) return { ok: false, error: access.error };
   const existing = await prisma.webhookEndpoint.findFirst({
     where: { id: parsed.data.endpointId, organisationId: access.organisation.id },
-    select: { id: true, url: true, enabled: true },
+    select: { id: true, url: true, enabled: true, disabledReason: true },
   });
   if (!existing) return { ok: false, error: NOT_FOUND };
   if (existing.enabled === parsed.data.enabled) return { ok: true };
+  // Turning on an endpoint that was paused because its creator lost access is taking it over:
+  // the person who checked it becomes its recorded creator (docs/WEBHOOKS.md).
+  const takeOver = parsed.data.enabled && existing.disabledReason === WEBHOOK_CREATOR_LOST_ACCESS_REASON;
   if (parsed.data.enabled) {
     const reauth = await requireRecentSignIn();
     if (reauth) return reauth;
@@ -242,7 +252,7 @@ export async function setWebhookEndpointEnabled(input: unknown): Promise<ActionR
     await tx.webhookEndpoint.update({
       where: { id: existing.id },
       data: parsed.data.enabled
-        ? { enabled: true, disabledReason: null, disabledAt: null, consecutiveFailures: 0 }
+        ? { enabled: true, disabledReason: null, disabledAt: null, consecutiveFailures: 0, ...(takeOver ? { createdByUserId: access.userId } : {}) }
         : { enabled: false, disabledReason: null, disabledAt: new Date() },
     });
     if (!parsed.data.enabled) {
@@ -258,7 +268,7 @@ export async function setWebhookEndpointEnabled(input: unknown): Promise<ActionR
       organisationId: access.organisation.id,
       targetType: "WebhookEndpoint",
       targetId: existing.id,
-      metadata: { host: webhookHostLabel(existing.url) },
+      metadata: { host: webhookHostLabel(existing.url), ...(takeOver ? { afterCreatorLostAccess: true } : {}) },
       client: tx,
     });
   });

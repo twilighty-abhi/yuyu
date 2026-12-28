@@ -8,6 +8,7 @@ import {
   sendEmailChangedNoticeEmail,
   sendEmailChangeVerificationEmail,
   sendGuestDataLinkEmail,
+  sendMemberAccessNoticeEmail,
 } from "@/lib/email/accountLifecycle";
 import { guestDataIdentifier } from "@/lib/guestData/rules";
 
@@ -26,8 +27,9 @@ export const EMAIL_CHANGE_VERIFICATION_KIND = "email-change-verification";
 export const EMAIL_CHANGED_NOTICE_KIND = "email-changed-notice";
 export const CREW_REMOVED_NOTICE_KIND = "crew-removed-notice";
 export const GUEST_DATA_LINK_KIND = "guest-data-link";
+export const MEMBER_ACCESS_NOTICE_KIND = "member-access-notice";
 
-export const ACCOUNT_LIFECYCLE_OUTBOX_KINDS = [ACCOUNT_DELETION_SCHEDULED_KIND, EMAIL_CHANGE_VERIFICATION_KIND, EMAIL_CHANGED_NOTICE_KIND, CREW_REMOVED_NOTICE_KIND, GUEST_DATA_LINK_KIND] as const;
+export const ACCOUNT_LIFECYCLE_OUTBOX_KINDS = [ACCOUNT_DELETION_SCHEDULED_KIND, EMAIL_CHANGE_VERIFICATION_KIND, EMAIL_CHANGED_NOTICE_KIND, CREW_REMOVED_NOTICE_KIND, GUEST_DATA_LINK_KIND, MEMBER_ACCESS_NOTICE_KIND] as const;
 
 /** Kinds whose payload holds a private link: the row is removed once delivered (lib/outbox.ts `containsCapability`). */
 export const ACCOUNT_LIFECYCLE_CAPABILITY_KINDS: readonly string[] = [ACCOUNT_DELETION_SCHEDULED_KIND, EMAIL_CHANGE_VERIFICATION_KIND, GUEST_DATA_LINK_KIND];
@@ -38,6 +40,20 @@ export type AccountDeletionScheduledPayload = { to: string; userId: string; keep
 export type EmailChangeVerificationPayload = { to: string; userId: string; confirmUrl: string; expiresAt: string };
 export type EmailChangedNoticePayload = { to: string; maskedNewEmail: string };
 export type CrewRemovedNoticePayload = { to: string; userId: string; organisationId: string; eventId: string; role: string };
+/**
+ * Counts only: what stopped or needs review after a member lost access
+ * (lib/core/memberAccessCleanup.ts). Never who the member was.
+ */
+export type MemberAccessNoticePayload = {
+  to: string;
+  userId: string;
+  organisationId: string;
+  reason: "removed" | "left" | "role_changed" | "account_deleted";
+  integrationsDisconnected: number;
+  webhooksPaused: number;
+  coOrganiserGrantsToReview: number;
+  apiClientsKept: number;
+};
 /** `to` is the normalised address the link was made for; `linkUrl` holds the raw token (never logged). */
 export type GuestDataLinkPayload = { to: string; linkUrl: string; expiresAt: string };
 
@@ -57,6 +73,13 @@ export function enqueueCrewRemovedNotices(client: OutboxClient, payloads: readon
   if (payloads.length === 0) return Promise.resolve({ count: 0 });
   return client.outboxMessage.createMany({
     data: payloads.map((payload) => ({ kind: "crew-removed-notice", payload: payload as Prisma.InputJsonValue, organisationId: payload.organisationId })),
+  });
+}
+
+export function enqueueMemberAccessNotices(client: OutboxClient, payloads: readonly MemberAccessNoticePayload[]) {
+  if (payloads.length === 0) return Promise.resolve({ count: 0 });
+  return client.outboxMessage.createMany({
+    data: payloads.map((payload) => ({ kind: "member-access-notice", payload: payload as Prisma.InputJsonValue, organisationId: payload.organisationId })),
   });
 }
 
@@ -104,6 +127,26 @@ export function asCrewRemovedNoticePayload(value: Prisma.JsonValue): CrewRemoved
   const payload = record(value);
   if (!payload || !isEmail(payload.to) || !bounded(payload.userId, 64) || !bounded(payload.organisationId, 64) || !bounded(payload.eventId, 64) || typeof payload.role !== "string" || payload.role.length > 200) return null;
   return { to: payload.to, userId: payload.userId, organisationId: payload.organisationId, eventId: payload.eventId, role: payload.role };
+}
+
+const MEMBER_ACCESS_REASONS: readonly string[] = ["removed", "left", "role_changed", "account_deleted"];
+const isCount = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 100_000;
+
+export function asMemberAccessNoticePayload(value: Prisma.JsonValue): MemberAccessNoticePayload | null {
+  const payload = record(value);
+  if (!payload || !isEmail(payload.to) || !bounded(payload.userId, 64) || !bounded(payload.organisationId, 64)) return null;
+  if (typeof payload.reason !== "string" || !MEMBER_ACCESS_REASONS.includes(payload.reason)) return null;
+  if (!isCount(payload.integrationsDisconnected) || !isCount(payload.webhooksPaused) || !isCount(payload.coOrganiserGrantsToReview) || !isCount(payload.apiClientsKept)) return null;
+  return {
+    to: payload.to,
+    userId: payload.userId,
+    organisationId: payload.organisationId,
+    reason: payload.reason as MemberAccessNoticePayload["reason"],
+    integrationsDisconnected: payload.integrationsDisconnected,
+    webhooksPaused: payload.webhooksPaused,
+    coOrganiserGrantsToReview: payload.coOrganiserGrantsToReview,
+    apiClientsKept: payload.apiClientsKept,
+  };
 }
 
 export function asGuestDataLinkPayload(value: Prisma.JsonValue): GuestDataLinkPayload | null {
@@ -162,6 +205,29 @@ export async function deliverAccountLifecycleMessage(kind: string, value: Prisma
     if (!membership || !event || !sameAddress(membership.user.email, payload.to)) return "drop";
     const crewUrl = `${appBaseUrl()}/dashboard/${encodeURIComponent(membership.organisation.slug)}/event/${encodeURIComponent(payload.eventId)}?tab=guests&sub=crew`;
     await sendCrewRemovedNoticeEmail({ to: payload.to, eventTitle: event.title, role: payload.role, crewUrl, messageId });
+    return "sent";
+  }
+  if (kind === MEMBER_ACCESS_NOTICE_KIND) {
+    const payload = asMemberAccessNoticePayload(value);
+    if (!payload) return "invalid";
+    // Only to someone who still owns the organisation, at their current address.
+    const membership = await prisma.membership.findFirst({
+      where: { organisationId: payload.organisationId, userId: payload.userId, role: "OWNER" },
+      select: { user: { select: { email: true } }, organisation: { select: { slug: true, name: true } } },
+    });
+    if (!membership || !sameAddress(membership.user.email, payload.to)) return "drop";
+    const dashboardUrl = `${appBaseUrl()}/dashboard/${encodeURIComponent(membership.organisation.slug)}`;
+    await sendMemberAccessNoticeEmail({
+      to: payload.to,
+      organisationName: membership.organisation.name,
+      reason: payload.reason,
+      integrationsDisconnected: payload.integrationsDisconnected,
+      webhooksPaused: payload.webhooksPaused,
+      coOrganiserGrantsToReview: payload.coOrganiserGrantsToReview,
+      apiClientsKept: payload.apiClientsKept,
+      dashboardUrl,
+      messageId,
+    });
     return "sent";
   }
   if (kind === GUEST_DATA_LINK_KIND) {

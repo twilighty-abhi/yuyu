@@ -296,7 +296,7 @@ try {
   ]);
   const inviteColumnNames = new Set(inviteColumns.map((row) => `${row.table_name}.${row.column_name}`));
   missing.push(
-    ...["OrganisationInvite.tokenHash", "EventCollaborator.updatedAt"].filter((column) => !inviteColumnNames.has(column)),
+    ...["OrganisationInvite.tokenHash", "EventCollaborator.updatedAt", "EventCollaborator.grantedByUserId"].filter((column) => !inviteColumnNames.has(column)),
     ...(inviteConstraints.length > 0 ? [] : ["OrganisationInvite_token_hash_shape"]),
     ...(inviteIndexes.length > 0 ? [] : ["OrganisationInvite_tokenHash_key"]),
   );

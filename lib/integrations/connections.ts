@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
 import { credentialsExpiry, encryptIntegrationCredentials, type IntegrationCredentials } from "@/lib/integrations/credentials";
 import { MAX_INTEGRATION_CONNECTIONS_PER_ORGANISATION } from "@/lib/integrations/providers";
+import { memberStillHolds } from "@/lib/memberInviteCleanup";
 
 /*
  * Saving a connection after a provider's sign-in (docs/INTEGRATIONS.md,
@@ -13,6 +14,13 @@ import { MAX_INTEGRATION_CONNECTIONS_PER_ORGANISATION } from "@/lib/integrations
  * the signed-in member holds `integrations.manage` in this organisation and
  * signed in recently, and that the OAuth `state` matches. The credentials
  * are encrypted here and never returned.
+ *
+ * The permission is read once more inside the transaction, under the
+ * member's row lock: a connection belongs to the member who made it and is
+ * disconnected when they lose `integrations.manage`
+ * (lib/core/memberAccessCleanup.ts), so one saved while they are being
+ * removed or demoted must not slip past that. A member who no longer holds
+ * it gets the same answer as an unknown connection ("not-found").
  */
 
 const LABEL_MAX = 200;
@@ -49,6 +57,8 @@ export async function saveIntegrationConnection(input: SaveConnectionInput): Pro
     refreshingUntil: null,
   };
   return prisma.$transaction(async (tx): Promise<SaveConnectionResult> => {
+    // The member's row lock first, then the organisation's: the order removal and role changes use.
+    if (!(await memberStillHolds(tx, input.connectedByUserId, input.organisationId, "integrations.manage"))) return { ok: false, error: "not-found" };
     // Serialise per organisation so the connection cap holds under races.
     await tx.$queryRaw`SELECT "id" FROM "Organisation" WHERE "id" = ${input.organisationId} FOR UPDATE`;
     let connectionId: string;

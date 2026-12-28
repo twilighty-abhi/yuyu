@@ -300,9 +300,9 @@ export const personalDataRegistry = {
   EventCollaborator: {
     personal: true,
     about: "A co-organiser's grants on one event or series.",
-    fields: ["userId", "permissions"],
+    fields: ["userId", "permissions", "grantedByUserId"],
     exportForUser: { section: "collaborations", load: loadCollaborations, note: "Event or series, permissions and when they were given." },
-    deleteForUser: { action: "cascade", from: "User", note: "Deleted with the account." },
+    deleteForUser: { action: "cascade", from: "User", note: "Deleted with the account. On grants the person gave to others, `grantedByUserId` keeps their opaque id (no name or email) so owners can still review that access." },
     anonymise: NOT_FROM_REGISTRATION,
     retention: { action: "keep", reason: "Kept while the grant exists; organisers remove it." },
   },
@@ -665,7 +665,7 @@ export const personalDataRegistry = {
     "The member who created a webhook.",
     ["createdByUserId"],
     "Organisation settings.",
-    "The webhook stays; its creator is cleared.",
+    "The webhook stays and its creator is cleared; one that was still on is paused first, as when its creator leaves the organisation (lib/core/memberAccessCleanup.ts).",
     { retention: ORGANISATION_LIFETIME },
   ),
   WebhookDelivery: {
@@ -780,7 +780,7 @@ export const personalDataRegistry = {
     deleteForUser: {
       action: "set-null",
       from: "User",
-      note: "The connection belongs to the organisation and stays; who connected it is cleared. The account label (often the outside account's address) is kept on purpose: the stored sign-in still acts as that outside account, so owners and admins need it to know what they would disconnect and where to revoke access. Disconnecting deletes the label with the connection.",
+      note: "A connection the person made in an organisation they still belong to is disconnected just before the account goes, as when they leave it (lib/core/memberAccessCleanup.ts): the credentials, label and syncs are deleted. The foreign key only clears who connected a row that is left, which there should be none of.",
     },
     anonymise: NOT_FROM_REGISTRATION,
     retention: ORGANISATION_LIFETIME,

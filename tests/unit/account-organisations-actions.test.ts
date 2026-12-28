@@ -39,9 +39,13 @@ const tx = {
   },
   organisationInvite: { deleteMany: mocks.orgInviteDeleteMany },
   eventCollaboratorInvite: { deleteMany: mocks.collaboratorInviteDeleteMany },
-  eventCollaborator: { deleteMany: mocks.collaboratorDeleteMany },
+  eventCollaborator: { deleteMany: mocks.collaboratorDeleteMany, count: async () => 0 },
   user: { findUnique: mocks.userFindUnique },
   mcpOAuthGrant: { updateMany: async () => ({ count: 0 }) },
+  // What the leaver set up (lib/core/memberAccessCleanup.ts): nothing, in these tests.
+  integrationConnection: { findMany: async () => [] },
+  webhookEndpoint: { findMany: async () => [] },
+  auditEvent: { findMany: async () => [] },
 };
 
 beforeEach(() => {
@@ -137,7 +141,7 @@ describe("leaveOrganisation", () => {
       organisationId: "org_1",
       targetType: "membership",
       targetId: "membership_1",
-      metadata: { role: "MEMBER", invitesRevoked: 0, coOrganiserGrantsRemoved: 0, assistantConnectionsRevoked: 0 },
+      metadata: { role: "MEMBER", invitesRevoked: 0, integrationsDisconnected: 0, integrationSyncsStopped: 0, webhooksPaused: 0, coOrganiserGrantsToReview: 0, apiClientsKept: 0, coOrganiserGrantsRemoved: 0, assistantConnectionsRevoked: 0 },
       client: tx,
     });
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/account/organisations");

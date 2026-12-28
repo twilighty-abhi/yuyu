@@ -10,6 +10,8 @@ import { OrgPageHeader } from "@/components/dashboard/org/OrgPageHeader";
 import { OrgInviteLinkPanel } from "@/components/members/OrgInviteLinkPanel";
 import { MemberStat, RolesCard } from "@/components/members/MemberSections";
 import { TeamList } from "@/components/members/TeamList";
+import { CollaboratorReviewCard } from "@/components/members/CollaboratorReviewCard";
+import { loadCollaboratorGrantsForReview } from "@/lib/core/memberAccessCleanup";
 import { firstName, roleBreakdown, roleDots, type RoleCounts, type TeamMemberRow } from "@/components/members/memberSummary";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/display";
@@ -87,6 +89,10 @@ export default async function OrgMembersPage({ params, searchParams }: Props) {
     });
     for (const grant of grants) coOrganiserRoles.set(grant.userId, (coOrganiserRoles.get(grant.userId) ?? 0) + 1);
   }
+
+  // Co-organiser access given by someone who no longer manages co-organisers here: shown for
+  // review to members who do (events.collaborators), never removed automatically.
+  const grantsForReview = hasOrgPermission(membership, "events.collaborators") ? await loadCollaboratorGrantsForReview(prisma, organisation.id, { take: 50 }) : [];
 
   const openInviteWhere = {
     organisationId: organisation.id,
@@ -166,6 +172,11 @@ export default async function OrgMembersPage({ params, searchParams }: Props) {
         <MemberStat label={`Joined in the last ${RECENT_DAYS} days`} value={recentCount} hint={recentHint} />
         {adminView ? <MemberStat label="Open invite links" value={openInviteCount} hint="Each link works once" /> : null}
       </section>
+
+      <CollaboratorReviewCard
+        organisationSlug={organisation.slug}
+        rows={grantsForReview.map((grant) => ({ id: grant.id, eventId: grant.eventId, eventSeriesId: grant.eventSeriesId, title: grant.title, name: grant.user.name, email: grant.user.email, permissions: grant.permissions }))}
+      />
 
       <div className="grid gap-7 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         <div className="flex min-w-0 flex-col gap-4">

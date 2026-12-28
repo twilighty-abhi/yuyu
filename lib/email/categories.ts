@@ -67,6 +67,7 @@ export const OUTBOX_KIND_CATEGORIES = {
   "guest-data-link": "essential",
   // Told to an organisation's owners and admins when a crew member deletes their account.
   "crew-removed-notice": "essential",
+  "member-access-notice": "essential",
   // Notices to an organisation's owners about their own organisation's data.
   "retention-notice": "essential",
   // Tests an organiser sends to their own address.

@@ -1473,7 +1473,7 @@ async function deliverBatch(limit: number, options: OutboxBatchOptions): Promise
           messageId: stableMessageId,
           organisationId: message.organisationId,
         });
-      } else if (message.kind === "account-deletion-scheduled" || message.kind === "email-change-verification" || message.kind === "email-changed-notice" || message.kind === "crew-removed-notice" || message.kind === "guest-data-link") {
+      } else if (message.kind === "account-deletion-scheduled" || message.kind === "email-change-verification" || message.kind === "email-changed-notice" || message.kind === "crew-removed-notice" || message.kind === "guest-data-link" || message.kind === "member-access-notice") {
         // Account deletion, email change and guests' data links (lib/accountLifecycleMail.ts).
         const outcome = await deliverAccountLifecycleMessage(message.kind, message.payload, stableMessageId);
         if (outcome === "invalid") throw new PermanentOutboxError();

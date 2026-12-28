@@ -126,6 +126,12 @@ export function WebhookEndpointDetail(props: {
         </Callout>
       ) : null}
 
+      {endpoint.state === "paused_creator" ? (
+        <Callout tone="warning" title="Paused: the person who created it no longer manages webhooks here">
+          Yuyu stopped sending to this endpoint{endpoint.disabledLabel ? ` (${endpoint.disabledLabel})` : ""} because the member who created it was removed, left, or had their role lowered. Check that the URL still belongs to your organisation. Turn it back on to keep it, with a new signing secret if they may have a copy, or delete it.
+        </Callout>
+      ) : null}
+
       <Card as="section" aria-labelledby="webhook-endpoint-title" className="flex flex-col gap-5">
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2">

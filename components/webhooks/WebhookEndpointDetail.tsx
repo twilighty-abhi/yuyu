@@ -127,8 +127,8 @@ export function WebhookEndpointDetail(props: {
       ) : null}
 
       {endpoint.state === "paused_creator" ? (
-        <Callout tone="warning" title="Paused: the person who created it no longer manages webhooks here">
-          Yuyu stopped sending to this endpoint{endpoint.disabledLabel ? ` (${endpoint.disabledLabel})` : ""} because the member who created it was removed, left, or had their role lowered. Check that the URL still belongs to your organisation. Turn it back on to keep it, with a new signing secret if they may have a copy, or delete it.
+        <Callout tone="warning" title="Paused: the person who set it up no longer manages webhooks here">
+          This endpoint is off{endpoint.disabledLabel ? ` (${endpoint.disabledLabel})` : ""} and needs a review: the member who created it, or last changed where it sends, was removed, left, or had their role lowered. Check that the URL still belongs to your organisation. Turn it back on to keep it, with a new signing secret if they may have a copy, or delete it.
         </Callout>
       ) : null}
 

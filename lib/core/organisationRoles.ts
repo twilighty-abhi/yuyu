@@ -6,7 +6,7 @@ import { recordAuditEvent } from "@/lib/audit";
 import { getMembership, hasOrgPermission } from "@/lib/permissions";
 import { diffOrgPermissions, grantableOrgPermissions, orgPermissionsFor, type OrgPermission } from "@/lib/permissionCatalogue";
 import { lockUserRow } from "@/lib/memberInviteCleanup";
-import { cleanUpLostPermissions, nonZeroAccessLossMetadata } from "@/lib/core/memberAccessCleanup";
+import { cleanUpLostPermissions, MEMBERSHIP_CHANGE_TRANSACTION, nonZeroAccessLossMetadata } from "@/lib/core/memberAccessCleanup";
 import { MAX_COLLABORATOR_PRESETS, MAX_CUSTOM_ROLES, orderedGrants } from "@/lib/organisationRoleRules";
 
 /*
@@ -150,7 +150,7 @@ export async function updateOrganisationRole(
         client: tx,
       });
       return { gained, lost, members: holders.length };
-    });
+    }, MEMBERSHIP_CHANGE_TRANSACTION);
     return { ok: true, data: result };
   }, ROLE_NAME_TAKEN);
 }
@@ -182,7 +182,7 @@ export async function archiveOrganisationRole(ctx: RolesContext, input: { roleId
         client: tx,
       });
       return holders.length;
-    });
+    }, MEMBERSHIP_CHANGE_TRANSACTION);
     return { ok: true, data: { members } };
   }, ROLE_NAME_TAKEN);
 }
@@ -256,7 +256,7 @@ export async function setMemberRole(
         client: tx,
       });
       return { gained, lost };
-    });
+    }, MEMBERSHIP_CHANGE_TRANSACTION);
     return { ok: true, data: { gained: result.gained, lost: result.lost } };
   }, ROLE_NAME_TAKEN);
 }

@@ -105,8 +105,11 @@ describe("leaveOrganisation", () => {
     mocks.membershipCount.mockResolvedValue(0);
     const result = await leaveOrganisation({ organisationSlug: "acme" });
     expect(result).toMatchObject({ ok: false, error: expect.stringContaining("delete it in its settings") });
-    expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
-    expect(mocks.queryRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.membershipCount.mock.invocationCallOrder[0]!);
+    // The member's row lock, then the organisation's, both before the owner count.
+    expect(mocks.queryRaw).toHaveBeenCalledTimes(2);
+    expect(String(mocks.queryRaw.mock.calls[0]![0])).toContain('"User"');
+    expect(String(mocks.queryRaw.mock.calls[1]![0])).toContain('"Organisation"');
+    expect(mocks.queryRaw.mock.invocationCallOrder[1]).toBeLessThan(mocks.membershipCount.mock.invocationCallOrder[0]!);
     // Other owners only, and not those whose account deletion is pending (they are leaving too).
     expect(mocks.membershipCount).toHaveBeenCalledWith({ where: { organisationId: "org_1", role: "OWNER", userId: { not: "user_1" }, user: { deleteScheduledAt: null } } });
     expect(mocks.membershipDeleteMany).not.toHaveBeenCalled();

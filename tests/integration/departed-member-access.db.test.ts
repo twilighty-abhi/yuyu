@@ -15,12 +15,16 @@ vi.mock("@/lib/publicUrl", () => ({ getRequestOrigin: async () => "https://event
 process.env.MFA_ENCRYPTION_KEY ||= Buffer.alloc(32, 7).toString("base64");
 process.env.AUTH_SECRET ||= "integration-auth-secret-with-at-least-32-characters";
 process.env.NEXT_PUBLIC_BASE_URL ||= "https://events.example.test";
+// Webhook URLs in this file never receive anything; the save-time check must not need DNS.
+process.env.WEBHOOKS_ALLOW_PRIVATE_TARGETS = "1";
 
 import { prisma } from "@/lib/db";
 import { removeMember, updateMemberRole } from "@/app/actions/membership";
 import { leaveOrganisation } from "@/app/actions/account-organisations";
 import { confirmEventCollaborator, createEventCollaboratorInvite, revokeEventCollaborator, updateEventCollaboratorPermissions } from "@/app/actions/event-collaborators";
-import { createWebhookEndpoint, setWebhookEndpointEnabled } from "@/app/actions/webhooks";
+import { createWebhookEndpoint, rotateWebhookSecret, setWebhookEndpointEnabled, updateWebhookEndpoint } from "@/app/actions/webhooks";
+import { createOrgInvite } from "@/app/actions/org-invites";
+import { memberStillHolds } from "@/lib/memberInviteCleanup";
 import { archiveOrganisationRole, updateOrganisationRole } from "@/lib/core/organisationRoles";
 import { deleteAccountNow } from "@/lib/core/accountDeletion";
 import { loadCollaboratorGrantsForReview } from "@/lib/core/memberAccessCleanup";
@@ -96,7 +100,7 @@ async function endpointBy(userId: string, organisationId = orgId) {
   const endpoint = await prisma.webhookEndpoint.create({
     data: {
       organisationId,
-      url: `https://hooks-${(tokenCounter += 1)}.example.test/yuyu`,
+      url: `http://127.0.0.1:9/hooks-${(tokenCounter += 1)}`,
       eventTypes: ["registration.created"],
       secretEncrypted: encryptWebhookSecret(`whsec_${suffix}`),
       createdByUserId: userId,
@@ -427,15 +431,118 @@ describe.sequential("what a member set up stops when they lose access", () => {
     expect(await endpointState(endpointId)).toBe("enabled");
   });
 
-  it("an endpoint a person switched off stays as it was", async () => {
+  it("an endpoint that was already off is marked for the same review, without touching its deliveries", async () => {
     const admin = await makeMember("off-admin", "ADMIN");
     const endpointId = await endpointBy(admin.id);
-    await prisma.webhookEndpoint.update({ where: { id: endpointId }, data: { enabled: false, disabledReason: null, disabledAt: new Date() } });
+    const switchedOffAt = new Date("2030-01-01T00:00:00.000Z");
+    await prisma.webhookEndpoint.update({ where: { id: endpointId }, data: { enabled: false, disabledReason: null, disabledAt: switchedOffAt } });
+    const autoDisabledId = await endpointBy(admin.id);
+    await prisma.webhookEndpoint.update({ where: { id: autoDisabledId }, data: { enabled: false, disabledReason: "auto_disabled", disabledAt: switchedOffAt } });
+    const colleagueOffId = await endpointBy(stayingAdminId);
+    await prisma.webhookEndpoint.update({ where: { id: colleagueOffId }, data: { enabled: false, disabledReason: null, disabledAt: switchedOffAt } });
+
     identity.id = ownerId;
     await expect(removeMember({ organisationSlug: orgSlug, targetUserId: admin.id })).resolves.toEqual({ ok: true });
-    expect(await endpointState(endpointId)).toBe("disabled");
+    for (const id of [endpointId, autoDisabledId]) {
+      expect(await endpointState(id)).toBe("paused_creator");
+      expect(await prisma.webhookEndpoint.findUniqueOrThrow({ where: { id } })).toMatchObject({ enabled: false, disabledReason: "creator_lost_access", disabledAt: switchedOffAt });
+      // Nothing was sending, so nothing is failed.
+      expect(await prisma.webhookDelivery.count({ where: { endpointId: id, status: WebhookDeliveryStatus.PENDING } })).toBe(1);
+      expect((await latestAudit("WEBHOOK_ENDPOINT_PAUSED", { targetId: id }))?.metadata).toMatchObject({ automatic: true, alreadyOff: true, reason: "creator_removed" });
+    }
+    expect(await endpointState(colleagueOffId)).toBe("disabled");
+    // Nothing stopped, so the count is zero and nobody is emailed.
     expect((await latestAudit("MEMBER_REMOVED"))?.metadata).toMatchObject({ webhooksPaused: 0 });
+    expect(await noticesFor()).toEqual([]);
+
+    // Turning one on later is a takeover, as for an endpoint that was paused.
+    await expect(setWebhookEndpointEnabled({ organisationSlug: orgSlug, endpointId, enabled: true })).resolves.toEqual({ ok: true });
+    expect(await prisma.webhookEndpoint.findUniqueOrThrow({ where: { id: endpointId } })).toMatchObject({ enabled: true, disabledReason: null, createdByUserId: ownerId });
   });
+
+  it("changing where an endpoint sends, or rotating its secret, makes the editor answer for it", async () => {
+    const admin = await makeMember("redirecting-admin", "ADMIN");
+    const redirectedId = await endpointBy(ownerId);
+    const rotatedId = await endpointBy(ownerId);
+    const describedId = await endpointBy(ownerId);
+    const original = await prisma.webhookEndpoint.findUniqueOrThrow({ where: { id: describedId } });
+
+    identity.id = admin.id;
+    await expect(updateWebhookEndpoint({ organisationSlug: orgSlug, endpointId: redirectedId, url: `http://127.0.0.1:9/elsewhere-${suffix}`, description: "", eventTypes: ["registration.created"] })).resolves.toEqual({ ok: true });
+    await expect(rotateWebhookSecret({ organisationSlug: orgSlug, endpointId: rotatedId })).resolves.toMatchObject({ ok: true });
+    // A description-only edit decides nothing about where data goes: the owner still answers for it.
+    await expect(updateWebhookEndpoint({ organisationSlug: orgSlug, endpointId: describedId, url: original.url, description: "Renamed", eventTypes: ["registration.created"] })).resolves.toEqual({ ok: true });
+    expect((await prisma.webhookEndpoint.findUniqueOrThrow({ where: { id: redirectedId } })).createdByUserId).toBe(admin.id);
+    expect((await prisma.webhookEndpoint.findUniqueOrThrow({ where: { id: rotatedId } })).createdByUserId).toBe(admin.id);
+    expect((await prisma.webhookEndpoint.findUniqueOrThrow({ where: { id: describedId } })).createdByUserId).toBe(ownerId);
+
+    // The admin is removed: the endpoints they redirected or re-keyed are paused, the owner's is not.
+    identity.id = ownerId;
+    await expect(removeMember({ organisationSlug: orgSlug, targetUserId: admin.id })).resolves.toEqual({ ok: true });
+    expect(await endpointState(redirectedId)).toBe("paused_creator");
+    expect(await endpointState(rotatedId)).toBe("paused_creator");
+    expect(await endpointState(describedId)).toBe("enabled");
+    expect((await latestAudit("MEMBER_REMOVED"))?.metadata).toMatchObject({ webhooksPaused: 2 });
+  });
+
+  it("re-reads the permission under the member's lock, for built-in and custom roles", async () => {
+    const role = await prisma.organisationRole.create({ data: { organisationId: orgId, name: `Lock ${suffix}`, description: "", permissions: ["webhooks.manage", "members.invite"] } });
+    const holder = await makeMember("lock-holder", "MEMBER", orgId, role.id);
+    const plain = await makeMember("lock-plain", "MEMBER");
+    const holds = (userId: string, permission: Parameters<typeof memberStillHolds>[3], organisationId = orgId) => prisma.$transaction((tx) => memberStillHolds(tx, userId, organisationId, permission));
+    await expect(holds(stayingAdminId, "webhooks.manage")).resolves.toBe(true);
+    await expect(holds(holder.id, "webhooks.manage")).resolves.toBe(true);
+    await expect(holds(holder.id, "integrations.manage")).resolves.toBe(false);
+    await expect(holds(plain.id, "webhooks.manage")).resolves.toBe(false);
+    await expect(holds(outsiderId, "webhooks.manage")).resolves.toBe(false);
+    // The owner of the other organisation holds nothing in this one.
+    await expect(holds(ownerId, "webhooks.manage", otherOrgId)).resolves.toBe(false);
+    await expect(archiveOrganisationRole({ organisationId: orgId, actorUserId: ownerId }, { roleId: role.id })).resolves.toMatchObject({ ok: true });
+    await expect(holds(holder.id, "webhooks.manage")).resolves.toBe(false);
+  });
+
+  it("a member invite link cannot be created by someone who no longer invites members", async () => {
+    const admin = await makeMember("link-admin", "ADMIN");
+    identity.id = admin.id;
+    const created = await createOrgInvite({ organisationSlug: orgSlug });
+    expect(created).toMatchObject({ ok: true });
+    expect(await prisma.organisationInvite.count({ where: { organisationId: orgId, createdByUserId: admin.id, usedAt: null } })).toBe(1);
+    expect((await latestAudit("ORGANISATION_INVITE_CREATED", { actorUserId: admin.id }))?.targetId).toBe(created.ok ? created.data?.inviteId : "");
+
+    identity.id = ownerId;
+    await expect(updateMemberRole({ organisationSlug: orgSlug, targetUserId: admin.id, role: "MEMBER" })).resolves.toEqual({ ok: true });
+    expect(await prisma.organisationInvite.count({ where: { organisationId: orgId, createdByUserId: admin.id } })).toBe(0);
+    identity.id = admin.id;
+    await expect(createOrgInvite({ organisationSlug: orgSlug })).resolves.toMatchObject({ ok: false });
+    expect(await prisma.organisationInvite.count({ where: { organisationId: orgId, createdByUserId: admin.id } })).toBe(0);
+  });
+
+  it("removes a member whose connection carries many sync rows well inside the transaction limit", async () => {
+    const ROWS_PER_SYNC = 20_000;
+    const admin = await makeMember("big-sync-admin", "ADMIN");
+    const connection = await connectAs(admin.id);
+    await prisma.integrationSync.create({ data: { organisationId: orgId, connectionId: connection.id, eventId, columns: ["name", "email"], createdByUserId: admin.id } });
+    const syncs = await prisma.integrationSync.findMany({ where: { connectionId: connection.id }, select: { id: true } });
+    expect(syncs).toHaveLength(2);
+    for (const sync of syncs) {
+      await prisma.$executeRaw`INSERT INTO "IntegrationSyncRow" ("id", "syncId", "externalId", "dirty", "version", "createdAt") SELECT ${`big-${suffix}-${sync.id}-`} || n, ${sync.id}, 'row-' || n, false, 1, now() FROM generate_series(1, ${ROWS_PER_SYNC}) AS n`;
+    }
+    expect(await prisma.integrationSyncRow.count({ where: { sync: { connectionId: connection.id } } })).toBe(2 * ROWS_PER_SYNC);
+    const colleague = await connectAs(stayingAdminId);
+
+    identity.id = ownerId;
+    const started = performance.now();
+    await expect(removeMember({ organisationSlug: orgSlug, targetUserId: admin.id })).resolves.toEqual({ ok: true });
+    const elapsed = performance.now() - started;
+
+    expect(await connectionExists(connection.id)).toBe(false);
+    expect(await prisma.integrationSyncRow.count({ where: { syncId: { in: syncs.map((sync) => sync.id) } } })).toBe(0);
+    expect(await connectionExists(colleague.id)).toBe(true);
+    expect((await latestAudit("MEMBER_REMOVED"))?.metadata).toMatchObject({ integrationsDisconnected: 1, integrationSyncsStopped: 2 });
+    // Measured on a development laptop (PostgreSQL 15): about 20 ms for these 40,000 rows and about
+    // 250 ms for 500,000. The explicit limit is 60 s (MEMBERSHIP_CHANGE_TRANSACTION).
+    expect(elapsed).toBeLessThan(30_000);
+  }, 120_000);
 
   it("a connection cannot be saved for someone who no longer manages integrations", async () => {
     const admin = await makeMember("late-connector", "ADMIN");

@@ -4,7 +4,7 @@ import { ApiClientStatus, MembershipRole, WebhookDeliveryStatus, type Prisma } f
 import { recordAuditEvent } from "@/lib/audit";
 import { enqueueMemberAccessNotices, type MemberAccessNoticePayload } from "@/lib/accountLifecycleMail";
 import { revokeMcpGrantsForMembership } from "@/lib/core/mcpConnections";
-import { deleteIntegrationConnection } from "@/lib/integrations/disconnect";
+import { deleteIntegrationConnection, INTEGRATION_DISCONNECT_TRANSACTION } from "@/lib/integrations/disconnect";
 import { removeCoOrganiserAccess, revokeInvitesCreatedBy, revokeInvitesForLostPermissions } from "@/lib/memberInviteCleanup";
 import { CUSTOM_ROLE_GRANT_SELECT, hasOrgPermission, ORG_PERMISSIONS, type OrgPermission } from "@/lib/permissionCatalogue";
 import { WEBHOOK_CREATOR_LOST_ACCESS_REASON } from "@/lib/webhooks/eventTypes";
@@ -27,9 +27,11 @@ import { webhookHostLabel } from "@/lib/webhooks/urlSafety";
  *   to revoke: a provider may revoke per outside account, which would end
  *   the same person's connection in another organisation
  *   (lib/integrations/disconnect.ts).
- * - `webhooks.manage`: endpoints the member created are paused, not
- *   deleted, with a reason the webhooks page shows. Whoever turns one back
- *   on becomes its recorded creator.
+ * - `webhooks.manage`: endpoints the member answers for (created, pointed
+ *   at a new URL, rotated the secret of, or turned back on after a pause)
+ *   are paused, not deleted, with a reason the webhooks page shows; ones
+ *   already off get the same reason. Whoever turns one back on answers for
+ *   it from then on.
  * - `events.collaborators`: the member's unused co-organiser invites are
  *   revoked. Grants they already gave to other accounts are other people's
  *   access and are never deleted here: they are counted, shown for review
@@ -41,6 +43,16 @@ import { webhookHostLabel } from "@/lib/webhooks/urlSafety";
  * Every query carries the organisation id. Audit metadata holds counts,
  * provider names and webhook hosts only.
  */
+
+/**
+ * Options for every transaction that calls this module. Disconnecting a
+ * connection deletes its syncs and, by cascade, one `IntegrationSyncRow` per
+ * registration per sync; for large events that can outlast Prisma's default
+ * 5-second interactive transaction, and a member who could not be removed
+ * until someone disconnected by hand would be worse than a longer
+ * transaction. Measured in tests/integration/departed-member-access.db.test.ts.
+ */
+export const MEMBERSHIP_CHANGE_TRANSACTION = INTEGRATION_DISCONNECT_TRANSACTION;
 
 export type AccessLossReason = "removed" | "left" | "role_changed" | "account_deleted";
 
@@ -90,14 +102,36 @@ async function disconnectIntegrationsOf(tx: Prisma.TransactionClient, ctx: Conte
 }
 
 async function pauseWebhooksOf(tx: Prisma.TransactionClient, ctx: Context, userIds: readonly string[]) {
+  // `createdByUserId` is the member who answers for the endpoint: its creator, or whoever last
+  // pointed it somewhere, rotated its secret or turned it back on after a pause (app/actions/webhooks.ts).
   const endpoints = await tx.webhookEndpoint.findMany({
-    where: { organisationId: ctx.organisationId, createdByUserId: { in: [...userIds] }, enabled: true },
-    select: { id: true, url: true },
+    where: { organisationId: ctx.organisationId, createdByUserId: { in: [...userIds] }, OR: [{ enabled: true }, { disabledReason: null }, { disabledReason: { not: WEBHOOK_CREATOR_LOST_ACCESS_REASON } }] },
+    select: { id: true, url: true, enabled: true },
     orderBy: { id: "asc" },
   });
   const now = new Date();
   let paused = 0;
   for (const endpoint of endpoints) {
+    if (!endpoint.enabled) {
+      // Already off (switched off or auto-disabled): nothing stops, but it gets the same reason, so
+      // turning it on later is a reviewed takeover too. Its deliveries and `disabledAt` are left alone.
+      const marked = await tx.webhookEndpoint.updateMany({
+        where: { id: endpoint.id, organisationId: ctx.organisationId, enabled: false },
+        data: { disabledReason: WEBHOOK_CREATOR_LOST_ACCESS_REASON },
+      });
+      if (marked.count === 1) {
+        await recordAuditEvent({
+          action: "WEBHOOK_ENDPOINT_PAUSED",
+          actorUserId: ctx.actorUserId,
+          organisationId: ctx.organisationId,
+          targetType: "WebhookEndpoint",
+          targetId: endpoint.id,
+          metadata: { host: webhookHostLabel(endpoint.url), automatic: true, alreadyOff: true, reason: `creator_${ctx.reason}` },
+          client: tx,
+        });
+        continue;
+      }
+    }
     const updated = await tx.webhookEndpoint.updateMany({
       where: { id: endpoint.id, organisationId: ctx.organisationId, enabled: true },
       data: { enabled: false, disabledReason: WEBHOOK_CREATOR_LOST_ACCESS_REASON, disabledAt: now },

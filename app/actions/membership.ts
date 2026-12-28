@@ -22,7 +22,7 @@ import { recordAuditEvent } from "@/lib/audit";
 import { hasRecentAuthentication } from "@/lib/reauth";
 import { purgeOrganisationUploads } from "@/lib/uploadCleanup";
 import { lockUserRow } from "@/lib/memberInviteCleanup";
-import { accessLossAuditMetadata, endMembershipAccess } from "@/lib/core/memberAccessCleanup";
+import { accessLossAuditMetadata, endMembershipAccess, MEMBERSHIP_CHANGE_TRANSACTION } from "@/lib/core/memberAccessCleanup";
 import { memberRemovalRefusal } from "@/lib/memberRemoval";
 import { CUSTOM_ROLE_GRANT_SELECT } from "@/lib/permissionCatalogue";
 
@@ -149,7 +149,7 @@ export async function removeMember(input: unknown): Promise<ActionResult> {
       client: tx,
     });
     return { ok: true as const };
-  });
+  }, MEMBERSHIP_CHANGE_TRANSACTION);
   if (!outcome.ok) return outcome;
 
   revalidatePath(`/dashboard/${org.slug}/members`);

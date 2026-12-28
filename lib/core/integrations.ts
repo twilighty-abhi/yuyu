@@ -7,7 +7,7 @@ import { recordAuditEvent } from "@/lib/audit";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { CUSTOM_ROLE_GRANT_SELECT, hasOrgPermission } from "@/lib/permissionCatalogue";
 import { auditColumnNames, isSyncColumnKey, MAX_SYNC_COLUMNS, syncColumnOptions, validateSyncColumns, type SyncColumnOption } from "@/lib/integrations/columns";
-import { deleteIntegrationConnection, revokeIntegrationGrant } from "@/lib/integrations/disconnect";
+import { deleteIntegrationConnection, INTEGRATION_DISCONNECT_TRANSACTION, revokeIntegrationGrant } from "@/lib/integrations/disconnect";
 import { MAX_INTEGRATION_SYNCS_PER_EVENT, MAX_INTEGRATION_SYNCS_PER_ORGANISATION } from "@/lib/integrations/providers";
 import type { ActionResult } from "@/app/actions/org";
 
@@ -268,6 +268,8 @@ export async function disconnectIntegration(userId: string | null, input: unknow
       actorUserId: access.userId,
       metadata: { revoked },
     }),
+    // The delete cascades to one row per registration per sync (lib/integrations/disconnect.ts).
+    INTEGRATION_DISCONNECT_TRANSACTION,
   );
   if (!deleted) return { ok: false, error: INTEGRATION_NOT_FOUND };
   return { ok: true, data: { revoked } };

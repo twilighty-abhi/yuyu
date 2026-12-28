@@ -22,6 +22,13 @@ import { connectionQuotaKey } from "@/lib/integrations/quota";
 
 const REVOKE_TIMEOUT_MS = 10_000;
 
+/**
+ * Deleting a connection cascades to its syncs and to one `IntegrationSyncRow`
+ * per registration per sync, which for large events can outlast Prisma's
+ * default 5-second interactive transaction.
+ */
+export const INTEGRATION_DISCONNECT_TRANSACTION = { timeout: 60_000, maxWait: 10_000 } as const;
+
 /** Ask the provider to revoke the grant, within 10 s. Never throws; false when it could not be confirmed. */
 export async function revokeIntegrationGrant(revocation: { organisationId: string; provider: IntegrationProvider; credentialsEncrypted: string }): Promise<boolean> {
   const adapter = integrationAdapterFor(revocation.provider);

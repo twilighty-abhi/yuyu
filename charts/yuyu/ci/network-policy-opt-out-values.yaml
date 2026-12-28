@@ -1,0 +1,8 @@
+# The explicit opt-outs: a NetworkPolicy that accepts every source on the
+# application port and allows the database and Redis ports to any address.
+networkPolicy:
+  ingress:
+    allowAllSources: true
+  egress:
+    backingServices:
+      allowAnyDestination: true

@@ -199,62 +199,122 @@ migration:
       cpu: "1"
       memory: 1Gi
 
-# Optional NetworkPolicy objects for the application pods and the migration Job.
-# Off by default: the right peers depend on the cluster (ingress controller
-# namespace, where PostgreSQL, Redis, object storage and SMTP live), and the
-# cluster's network plugin must enforce NetworkPolicy for it to have any effect.
-# See "Network policy" in the chart README before enabling.
+# NetworkPolicy objects for the application pods and the migration Job. On by
+# default, so that only the ingress controller reaches the application port and
+# the pods reach only what Yuyu needs. Two things depend on the cluster and have
+# to be stated before the chart renders:
+#   1. networkPolicy.ingress.from: who may call the application port;
+#   2. networkPolicy.egress.backingServices.to: where PostgreSQL and Redis are.
+# Each has an explicit opt-out below. The cluster's network plugin must enforce
+# NetworkPolicy for any of this to have an effect. See "Network policy" in the
+# chart README.
 networkPolicy:
-  enabled: false
+  enabled: true
   ingress:
-    # NetworkPolicyPeer entries that may reach the application port. Empty
-    # allows every source; set it to your ingress controller, for example:
-    #   - namespaceSelector:
-    #       matchLabels:
-    #         kubernetes.io/metadata.name: ingress-nginx
+    # NetworkPolicyPeer entries that may reach the application port: your
+    # ingress controller (and nothing else). The chart refuses to render while
+    # this is empty and allowAllSources is false. Examples:
+    #
+    #   ingress-nginx:
+    #     from:
+    #       - namespaceSelector:
+    #           matchLabels:
+    #             kubernetes.io/metadata.name: ingress-nginx
+    #         podSelector:
+    #           matchLabels:
+    #             app.kubernetes.io/name: ingress-nginx
+    #             app.kubernetes.io/component: controller
+    #
+    #   Traefik (k3s runs its bundled Traefik in kube-system, not traefik):
+    #     from:
+    #       - namespaceSelector:
+    #           matchLabels:
+    #             kubernetes.io/metadata.name: traefik
+    #         podSelector:
+    #           matchLabels:
+    #             app.kubernetes.io/name: traefik
+    #
+    # namespaceSelector and podSelector in ONE list item mean "these pods in
+    # that namespace"; as two items they mean "either". `namespaceSelector: {}`
+    # on its own means every pod in every namespace. Check the labels with
+    # `kubectl get pods -n <namespace> --show-labels`. A controller that runs
+    # with hostNetwork, or a cloud load balancer that sends traffic straight to
+    # pod addresses, needs an ipBlock with the node or load balancer range.
     from: []
+    # Opt-out. Must be a real boolean: a quoted "false" is refused.
+    # true lets every pod in the cluster (and anything else that can
+    # route to the pod) call the application port directly, without passing
+    # the ingress controller. Not recommended on a shared cluster.
+    allowAllSources: false
   egress:
-    # DNS lookups (UDP and TCP 53) to any resolver.
+    # DNS lookups (UDP and TCP 53).
     allowDns: true
-    # NetworkPolicyEgressRule entries for the application pods, rendered as
-    # written. A list in your values file replaces this one completely.
-    rules:
-      # PostgreSQL and Redis on their default ports, any address. Add a `to`
-      # with your database and Redis pods or addresses to narrow it.
-      - ports:
-          - protocol: TCP
-            port: 5432
-          - protocol: TCP
-            port: 6379
-      # HTTPS (object storage, Google sign-in, the alert webhook, organisation
-      # webhooks on 443 or 8443) and SMTP submission, to public IPv4 addresses
-      # only. Private, link-local (cloud metadata) and carrier-grade NAT ranges
-      # are excluded. Add your own rule for an S3 endpoint or SMTP relay that
-      # lives inside the cluster or on a private network.
-      - to:
-          - ipBlock:
-              cidr: 0.0.0.0/0
-              except:
-                - 10.0.0.0/8
-                - 100.64.0.0/10
-                - 169.254.0.0/16
-                - 172.16.0.0/12
-                - 192.168.0.0/16
-        ports:
-          - protocol: TCP
-            port: 443
-          - protocol: TCP
-            port: 8443
-          - protocol: TCP
-            port: 465
-          - protocol: TCP
-            port: 587
-  # Egress of the migration Job: DNS (when allowDns is true) plus these rules.
+    # NetworkPolicyPeer entries DNS may go to. Empty allows port 53 to any
+    # address. To allow the cluster resolver only:
+    #   dnsTo:
+    #     - namespaceSelector:
+    #         matchLabels:
+    #           kubernetes.io/metadata.name: kube-system
+    #       podSelector:
+    #         matchLabels:
+    #           k8s-app: kube-dns
+    # (with NodeLocal DNSCache, add an ipBlock for its link-local address).
+    dnsTo: []
+    # PostgreSQL and Redis. The chart refuses to render while `to` is empty
+    # and allowAnyDestination is false.
+    backingServices:
+      # NetworkPolicyPeer entries for the database and Redis, for example
+      #   in the cluster:
+      #     to:
+      #       - namespaceSelector:
+      #           matchLabels:
+      #             kubernetes.io/metadata.name: databases
+      #   managed services on a private network or a public address:
+      #     to:
+      #       - ipBlock:
+      #           cidr: 10.20.0.0/24
+      to: []
+      # Opt-out (a real boolean, as above): true allows the ports below to any address, including other
+      # namespaces of this cluster.
+      allowAnyDestination: false
+      # TCP ports the application pods may reach on those peers.
+      ports: [5432, 6379]
+    # HTTPS (object storage, Google sign-in, the alert webhook, organisation
+    # webhooks on 443 or 8443, web push, wallet passes) and SMTP submission, to
+    # public IPv4 addresses only. Private, link-local (cloud metadata) and
+    # carrier-grade NAT ranges are excluded, with three blocks that are never
+    # public. Add your cluster's pod, service and node CIDRs to `except` when
+    # they are outside these ranges.
+    public:
+      enabled: true
+      cidr: 0.0.0.0/0
+      except:
+        - 0.0.0.0/8
+        - 10.0.0.0/8
+        - 100.64.0.0/10
+        - 169.254.0.0/16
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 198.18.0.0/15
+        - 240.0.0.0/4
+      ports: [443, 8443, 465, 587]
+    # Further NetworkPolicyEgressRule entries for the application pods,
+    # rendered as written. Use it for an S3 endpoint or SMTP relay inside the
+    # cluster or on a private network, or an IPv6 ipBlock, for example:
+    #   rules:
+    #     - to:
+    #         - namespaceSelector:
+    #             matchLabels:
+    #               kubernetes.io/metadata.name: minio
+    #       ports:
+    #         - protocol: TCP
+    #           port: 9000
+    rules: []
+  # Egress of the migration Job: DNS (when allowDns is true), these TCP ports
+  # on the backingServices peers, plus any further rules.
   migrationEgress:
-    rules:
-      - ports:
-          - protocol: TCP
-            port: 5432
+    ports: [5432]
+    rules: []
 
 nodeSelector: {}
 tolerations: []

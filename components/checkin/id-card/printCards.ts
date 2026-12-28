@@ -15,6 +15,13 @@ import {
 } from "@/lib/idCardPrint";
 import { printableFields, safeLogoUrl, withMergeFields, type IdCardAttendee, type PrintableField } from "./shared";
 
+/** Flex alignment of an answers row (the same rule as the on-screen card's `detailsJustify`). */
+function detailsJustify(align: IdCardPrintSettings["elementAlign"]["details"], labelled: boolean) {
+  if (align === "center") return "center";
+  if (align === "right") return "flex-end";
+  return labelled ? "space-between" : "flex-start";
+}
+
 function escapeHtml(value: string) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
 }
@@ -40,14 +47,17 @@ function position(settings: IdCardPrintSettings, element: IdCardLayoutElement) {
 function textStyle(settings: IdCardPrintSettings, element: Exclude<IdCardLayoutElement, "qr" | "logo">, sizePt?: number) {
   const fontSize = element === "header" ? "" : `font-size:${sizePt ?? settings.elementTextSizes[element]}pt;`;
   const bold = settings.elementBold[element] || (element === "footer" && settings.template === "bold");
-  return `${position(settings, element)}width:${settings.elementSizes[element]}mm;font-weight:${bold ? 700 : 400};${fontSize}`;
+  return `${position(settings, element)}width:${settings.elementSizes[element]}mm;font-weight:${bold ? 700 : 400};text-align:${settings.elementAlign[element]};${fontSize}`;
 }
 
 function detailsHtml(fields: PrintableField[], settings: IdCardPrintSettings) {
   if (fields.length === 0) return "";
+  const align = settings.elementAlign.details;
   const rows = fields.map((detail) => {
     const label = settings.printFieldLabels[detail.key] ?? detail.label;
-    return `<div${label ? "" : ' class="label-free"'}>${label ? `<dt>${escapeHtml(label)}</dt>` : ""}<dd>${escapeHtml(detail.value)}</dd></div>`;
+    const style = `justify-content:${detailsJustify(align, Boolean(label))};gap:${align === "left" ? 4 : 1.5}mm;`;
+    const shownLabel = align === "left" ? label : `${label}:`;
+    return `<div style="${style}">${label ? `<dt>${escapeHtml(shownLabel)}</dt>` : ""}<dd style="text-align:${align === "left" ? "right" : align}">${escapeHtml(detail.value)}</dd></div>`;
   }).join("");
   return `<dl class="details ${settings.elementBold.details ? "is-bold" : "is-regular"}" style="${textStyle(settings, "details")}">${rows}</dl>`;
 }
@@ -66,9 +76,9 @@ function cardMarkup({ settings: designSettings, attendee, qrDataUrl, logoUrl }: 
     : "";
   const decor = idCardTemplateDecor(settings.template, settings.widthMm, settings.heightMm);
   const label = settings.showBadgeLabel && settings.badgeLabel.trim()
-    ? `<p class="label" style="font-size:${badgeLabelPt(settings.elementTextSizes.header)}pt;font-weight:${settings.elementBold.header ? 800 : 400}">${escapeHtml(settings.badgeLabel)}</p>`
+    ? `<p class="label" style="font-size:${badgeLabelPt(settings.elementTextSizes.header)}pt;font-weight:${settings.elementBold.header ? 800 : 400}${settings.showHeading && settings.heading.trim() ? "" : ";margin:0"}">${escapeHtml(settings.badgeLabel)}</p>`
     : "";
-  const heading = settings.heading.trim()
+  const heading = settings.showHeading && settings.heading.trim()
     ? `<h1 class="heading" style="font-size:${settings.elementTextSizes.header}pt;font-weight:${settings.elementBold.header ? 700 : 400}">${escapeHtml(settings.heading)}</h1>`
     : "";
   const footer = settings.showFooter && settings.footerText.trim()
@@ -78,7 +88,14 @@ function cardMarkup({ settings: designSettings, attendee, qrDataUrl, logoUrl }: 
     ? `<div class="top" style="${textStyle(settings, "header")}">${label}${heading}</div>`
     : "";
   const frame = decor.frame ? '<span class="frame" aria-hidden="true"></span>' : "";
-  return `${frame}${header}${logo}<p class="name" style="${textStyle(settings, "name", nameSizePt(settings, attendee.displayName))}">${name}</p>${email}${detailsHtml(printableFields(settings, attendee), settings)}<div class="qr-block" style="${position(settings, "qr")}"><img class="qr" src="${escapeHtml(qrDataUrl)}" alt="Check-in QR code"></div>${footer}`;
+  // Background artwork prints only on blank stock; on pre-printed cards it is a guide in the designer.
+  const background = settings.stock === "blank" && settings.backgroundImageUrl
+    ? `<img class="bg" src="${escapeHtml(settings.backgroundImageUrl)}" alt="">`
+    : "";
+  const qr = settings.showQr
+    ? `<div class="qr-block" style="${position(settings, "qr")}"><img class="qr" src="${escapeHtml(qrDataUrl)}" alt="Check-in QR code"></div>`
+    : "";
+  return `${background}${frame}${header}${logo}<p class="name" style="${textStyle(settings, "name", nameSizePt(settings, attendee.displayName))}">${name}</p>${email}${detailsHtml(printableFields(settings, attendee), settings)}${qr}${footer}`;
 }
 
 /** Card styles shared by every badge in a print window (the design is the same for all). */
@@ -93,6 +110,8 @@ function cardCss(settings: IdCardPrintSettings) {
   ].filter(Boolean).join("\n  ");
   return `body { color: #000; font-family: Inter, Arial, Helvetica, sans-serif; line-height: ${ID_CARD_LINE_HEIGHT.body}; }
   .card { width: 100%; height: 100%; position: relative; background: #fff; overflow: hidden; }
+  .bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; }
+  .card.preprinted { background: transparent; }
   .top, .name, .email, .details, .footer { position: absolute; z-index: 1; margin: 0; }
   .logo { position: absolute; z-index: 2; border-radius: 3mm; object-fit: contain; background: #fff; padding: 1mm; filter: grayscale(1) contrast(1.8); }
   .label { margin: 0 0 ${decor.labelGapMm}mm; line-height: ${ID_CARD_LINE_HEIGHT.label}; letter-spacing: 0.16em; }
@@ -101,7 +120,6 @@ function cardCss(settings: IdCardPrintSettings) {
   .email, .footer { line-height: ${ID_CARD_LINE_HEIGHT.body}; overflow-wrap: anywhere; }
   .details { line-height: ${ID_CARD_LINE_HEIGHT.body}; }
   .details div { display: flex; justify-content: space-between; gap: 4mm; margin-top: 1.5mm; }
-  .details .label-free { justify-content: flex-start; }
   .details dt, .details dd { margin: 0; font-weight: inherit; }
   .details dd { text-align: right; overflow-wrap: anywhere; }
   .qr-block { position: absolute; z-index: 2; background: #fff; padding: 1mm; }
@@ -119,14 +137,18 @@ export function badgeDocumentHtml(params: { settings: IdCardPrintSettings; badge
   const pages: string[][] = [];
   badges.forEach((badge, index) => {
     const slot = badgeSlot(layout, index);
-    (pages[slot.page] ??= []).push(`<div class="slot" style="left:${slot.xMm}mm;top:${slot.yMm}mm;"><main class="card ${settings.template}">${cardMarkup(badge)}</main></div>`);
+    (pages[slot.page] ??= []).push(`<div class="slot" style="left:${slot.xMm}mm;top:${slot.yMm}mm;"><main class="card ${settings.template} ${settings.stock}">${cardMarkup(badge)}</main></div>`);
   });
   const marks = layout.cropMarks
     .map((mark) => (mark.x1 === mark.x2
       ? `<span class="crop v" style="left:${mark.x1}mm;top:${mark.y1}mm;height:${Math.round((mark.y2 - mark.y1) * 100) / 100}mm"></span>`
       : `<span class="crop h" style="left:${mark.x1}mm;top:${mark.y1}mm;width:${Math.round((mark.x2 - mark.x1) * 100) / 100}mm"></span>`))
     .join("");
-  const body = pages.map((slots) => `<section class="page">${slots.join("")}${marks}</section>`).join("");
+  // Printer alignment moves everything on the page, cards and crop marks together.
+  const offset = settings.printOffsetXMm || settings.printOffsetYMm
+    ? ` style="transform:translate(${settings.printOffsetXMm}mm,${settings.printOffsetYMm}mm)"`
+    : "";
+  const body = pages.map((slots) => `<section class="page"><div class="shift"${offset}>${slots.join("")}${marks}</div></section>`).join("");
   return `<!doctype html>
 <html><head><meta charset="utf-8"><title>${escapeHtml(params.title)}</title><style>
   @page { size: ${layout.pageWidthMm}mm ${layout.pageHeightMm}mm; margin: 0; }
@@ -134,6 +156,7 @@ export function badgeDocumentHtml(params: { settings: IdCardPrintSettings; badge
   html, body { margin: 0; padding: 0; }
   .page { position: relative; width: ${layout.pageWidthMm}mm; height: ${layout.pageHeightMm}mm; overflow: hidden; background: #fff; break-after: page; page-break-after: always; }
   .page:last-child { break-after: auto; page-break-after: auto; }
+  .shift { position: absolute; inset: 0; }
   .slot { position: absolute; width: ${layout.badgeWidthMm}mm; height: ${layout.badgeHeightMm}mm; }
   .crop { position: absolute; border-color: #000; border-style: solid; border-width: 0; }
   .crop.v { width: 0; border-left-width: 0.2mm; margin-left: -0.1mm; }

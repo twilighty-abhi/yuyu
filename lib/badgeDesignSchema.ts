@@ -1,5 +1,5 @@
 import { z } from "@/lib/zod";
-import { ID_CARD_GRID_SIZES_MM } from "@/lib/idCardPrint";
+import { ID_CARD_BACKGROUND_OPACITY, ID_CARD_GRID_SIZES_MM, ID_CARD_PRINT_OFFSET_LIMIT_MM, ID_CARD_STOCKS, ID_CARD_TEXT_ALIGNS, isBadgeBackgroundUrl } from "@/lib/idCardPrint";
 
 /*
  * The shared badge design's boundary (docs/FEATURES.md, "Badge printing").
@@ -35,7 +35,23 @@ const fieldKey = z
   .refine(noControlCharacters, "Remove control characters.")
   .refine((key) => !key.startsWith("system:"), "Choose a registration answer.");
 
+const offset = z.number().min(-ID_CARD_PRINT_OFFSET_LIMIT_MM).max(ID_CARD_PRINT_OFFSET_LIMIT_MM);
+
 export const badgeDesignSettingsSchema = z.object({
+  /*
+   * Added with pre-printed stock and background images. Optional, so a desk
+   * still running the previous page can save during a rollout; normalising
+   * fills the defaults. The core checks the background belongs to the
+   * event's organisation.
+   */
+  stock: z.enum(ID_CARD_STOCKS).optional(),
+  backgroundImageUrl: z.string().max(300).refine(isBadgeBackgroundUrl, "Upload the background image again.").nullable().optional(),
+  backgroundOpacity: z.number().min(ID_CARD_BACKGROUND_OPACITY.min).max(ID_CARD_BACKGROUND_OPACITY.max).optional(),
+  printOffsetXMm: offset.optional(),
+  printOffsetYMm: offset.optional(),
+  showHeading: z.boolean().optional(),
+  showQr: z.boolean().optional(),
+  elementAlign: perElement(z.enum(ID_CARD_TEXT_ALIGNS)).optional(),
   widthMm: z.number().min(40).max(300),
   heightMm: z.number().min(40).max(300),
   // Text may be empty while it is being edited; normalising fills the defaults.
@@ -73,9 +89,12 @@ export function badgeDesignStoredBytes(design: unknown) {
   return new TextEncoder().encode(JSON.stringify(design, null, 1) ?? "").length;
 }
 
-export const saveBadgeDesignSchema = z.object({
+export const badgeDesignTargetSchema = z.object({
   organisationSlug: z.string().trim().min(1).max(120),
   eventId: z.string().trim().min(1).max(128),
+}).strict();
+
+export const saveBadgeDesignSchema = badgeDesignTargetSchema.extend({
   design: badgeDesignSettingsSchema,
   /** The shared version these changes were made on; 0 when there was none yet. */
   expectedVersion: z.number().int().min(0).max(2_147_483_647),

@@ -50,6 +50,26 @@ export const ELEMENT_LABELS: Record<IdCardLayoutElement, string> = {
 
 export const registrationFieldKey = (key: string) => `registration:${key}`;
 
+/** The QR and the logo are squares sized by one number; every other item is a text box with a width. */
+export const isSquareElement = (element: IdCardLayoutElement) => element === "qr" || element === "logo";
+
+/**
+ * Which items appear on the badge. `logo` is whether a logo can be shown at
+ * all (the organisation has one); `details` whether any chosen answer has a
+ * value for the person shown (or, in the designer, whether any is chosen).
+ */
+export function visibleElements(settings: IdCardPrintSettings, available: { logo: boolean; details: boolean }): Record<IdCardLayoutElement, boolean> {
+  return {
+    header: Boolean((settings.showBadgeLabel && settings.badgeLabel.trim()) || (settings.showHeading && settings.heading.trim())),
+    name: true,
+    email: settings.showEmail,
+    details: available.details,
+    qr: settings.showQr,
+    footer: settings.showFooter && Boolean(settings.footerText.trim()),
+    logo: settings.showLogo && available.logo,
+  };
+}
+
 const storageKey = (eventId: string) => `yuyu:checkin:id-card:${eventId}`;
 const syncKey = (eventId: string) => `yuyu:checkin:id-card-sync:${eventId}`;
 const offerKey = (eventId: string) => `yuyu:checkin:id-card-offer:${eventId}`;

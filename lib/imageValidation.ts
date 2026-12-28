@@ -122,6 +122,13 @@ type DerivativeOptions = {
  * effort 4 about 2.3 s on the same machine.
  */
 export const CERTIFICATE_BACKGROUND_DERIVATIVE = { width: 3508, height: 3508, fit: "inside", quality: 90, effort: 2 } as const satisfies DerivativeOptions;
+/**
+ * Badge backgrounds (docs/FEATURES.md, "Badge printing"): artwork printed
+ * on blank badges, or a photo of a pre-printed card used as a guide. The
+ * largest badge stock (300 mm) at about 200 dpi; badges are read at arm's
+ * length, and a smaller file keeps the print window quick.
+ */
+export const BADGE_BACKGROUND_DERIVATIVE = { width: 2400, height: 2400, fit: "inside", quality: 88, effort: 2 } as const satisfies DerivativeOptions;
 /** Logos, signatures and seals placed on a certificate (alpha is kept). */
 export const CERTIFICATE_ASSET_DERIVATIVE = { width: 2000, height: 2000, fit: "inside", quality: 90, effort: 2 } as const satisfies DerivativeOptions;
 

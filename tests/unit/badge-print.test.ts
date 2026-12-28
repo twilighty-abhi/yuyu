@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultIdCardPrintSettings, normalizeIdCardPrintSettings } from "@/lib/idCardPrint";
+import { defaultIdCardPrintSettings, normalizeIdCardPrintSettings, settingsForStock } from "@/lib/idCardPrint";
 import {
   BADGE_PRINT_BATCH_SIZE,
   BADGE_PRINT_RUN_OPEN_MS,
@@ -249,6 +249,57 @@ describe("the print document", () => {
     expect(html).toContain("@page { size: 76.2mm 101.6mm; margin: 0; }");
     expect(html.match(/<section class="page">/g)).toHaveLength(2);
     expect(html).not.toContain('class="crop');
+  });
+
+  it("prints the background artwork on blank stock, behind everything", () => {
+    const background = "/api/uploads/organisations/clorg123/badge-backgrounds/123e4567-e89b-42d3-a456-426614174000.webp";
+    const withBackground = normalizeIdCardPrintSettings({ ...settings, backgroundImageUrl: background }, "Open House", "Example Org");
+    const layout = badgeSheetLayout("single", 76.2, 101.6)!;
+    const html = badgeDocumentHtml({ settings: withBackground, badges: [{ settings: withBackground, attendee: attendee("A One"), qrDataUrl: "data:image/png;base64,AAAA", logoUrl: null }], layout, title: "t" });
+    expect(html).toContain(`<main class="card classic blank"><img class="bg" src="${background}" alt="">`);
+  });
+
+  it("never prints the background on pre-printed cards, nor the heading, label, footer or logo it hides", () => {
+    const background = "/api/uploads/organisations/clorg123/badge-backgrounds/123e4567-e89b-42d3-a456-426614174000.webp";
+    const blank = normalizeIdCardPrintSettings({ ...settings, backgroundImageUrl: background }, "Open House", "Example Org");
+    const preprinted = normalizeIdCardPrintSettings({ ...blank, ...settingsForStock(blank, "preprinted") }, "Open House", "Example Org");
+    const layout = badgeSheetLayout("single", 76.2, 101.6)!;
+    const html = badgeDocumentHtml({ settings: preprinted, badges: [{ settings: preprinted, attendee: attendee("A One"), qrDataUrl: "data:image/png;base64,AAAA", logoUrl: null }], layout, title: "t" });
+    expect(html).not.toContain('class="bg"');
+    expect(html).not.toContain("badge-backgrounds");
+    expect(html).not.toContain('class="heading"');
+    expect(html).not.toContain('class="footer"');
+    expect(html).not.toContain('class="top"');
+    expect(html).not.toContain('class="email"');
+    expect(html).toContain('class="card minimal preprinted"');
+    expect(html).toMatch(/class="name" style="[^"]*text-align:center;/);
+    expect(html).toContain('class="qr"');
+  });
+
+  it("leaves the QR off when it is switched off, and the heading when only the label shows", () => {
+    const noQr = normalizeIdCardPrintSettings({ ...settings, showQr: false, showHeading: false }, "Open House", "Example Org");
+    const layout = badgeSheetLayout("single", 76.2, 101.6)!;
+    const html = badgeDocumentHtml({ settings: noQr, badges: [{ settings: noQr, attendee: attendee("A One"), qrDataUrl: "data:image/png;base64,AAAA", logoUrl: null }], layout, title: "t" });
+    expect(html).not.toContain('class="qr"');
+    expect(html).not.toContain('class="heading"');
+    expect(html).toContain('class="label"');
+  });
+
+  it("moves everything on the page by the printer offset, crop marks included", () => {
+    const shifted = normalizeIdCardPrintSettings({ ...settings, printOffsetXMm: 1.5, printOffsetYMm: -2 }, "Open House", "Example Org");
+    const layout = badgeSheetLayout("a4", 76.2, 101.6)!;
+    const html = badgeDocumentHtml({ settings: shifted, badges: [{ settings: shifted, attendee: attendee("A One"), qrDataUrl: "data:image/png;base64,AAAA", logoUrl: null }], layout, title: "t" });
+    expect(html).toMatch(/<section class="page"><div class="shift" style="transform:translate\(1\.5mm,-2mm\)"><div class="slot"[\s\S]*<span class="crop /);
+    const plain = badgeDocumentHtml({ settings, badges: badges(["A One"]), layout, title: "t" });
+    expect(plain).toContain('<div class="shift"><div class="slot"');
+  });
+
+  it("centres answers when their box is centred", () => {
+    const centred = normalizeIdCardPrintSettings({ ...settings, printFieldKeys: ["registration:company"], elementAlign: { ...settings.elementAlign, details: "center" } }, "Open House", "Example Org");
+    const layout = badgeSheetLayout("single", 76.2, 101.6)!;
+    const person = { ...attendee("A One"), registrationDetails: [{ key: "company", label: "Company", value: "Tech4Good" }] };
+    const html = badgeDocumentHtml({ settings: centred, badges: [{ settings: centred, attendee: person, qrDataUrl: "data:image/png;base64,AAAA", logoUrl: null }], layout, title: "t" });
+    expect(html).toContain('<div style="justify-content:center;gap:1.5mm;"><dt>Company:</dt><dd style="text-align:center">Tech4Good</dd></div>');
   });
 
   it("escapes names, emails and the title", () => {

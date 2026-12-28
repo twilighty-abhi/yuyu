@@ -9,7 +9,56 @@ export type IdCardElementTextSizes = Record<IdCardLayoutElement, number>;
 export const ID_CARD_GRID_SIZES_MM = [1, 2, 5, 10] as const;
 export type IdCardGridSizeMm = (typeof ID_CARD_GRID_SIZES_MM)[number];
 
+/**
+ * What the badge is printed on. `blank`: plain paper or labels, Yuyu prints
+ * the whole badge (and the background artwork, if any). `preprinted`: cards
+ * that already carry the event's artwork; Yuyu prints only the guest's
+ * details on top, and the background image is an on-screen guide that never
+ * prints.
+ */
+export const ID_CARD_STOCKS = ["blank", "preprinted"] as const;
+export type IdCardStock = (typeof ID_CARD_STOCKS)[number];
+
+export const ID_CARD_TEXT_ALIGNS = ["left", "center", "right"] as const;
+export type IdCardTextAlign = (typeof ID_CARD_TEXT_ALIGNS)[number];
+export type IdCardElementAlign = Record<IdCardLayoutElement, IdCardTextAlign>;
+
+/** How far the printer offset may move everything, in millimetres, each way. */
+export const ID_CARD_PRINT_OFFSET_LIMIT_MM = 10;
+/** Guide strength of a pre-printed card's background on screen. */
+export const ID_CARD_BACKGROUND_OPACITY = { min: 0.2, max: 1, default: 0.6 } as const;
+
+/**
+ * A background image the badge designer uploaded for this organisation: the
+ * site-relative delivery path of a re-encoded WebP derivative, and nothing
+ * else. The server also checks the organisation and that the file exists.
+ */
+const BADGE_BACKGROUND_URL = /^\/api\/uploads\/(organisations\/([A-Za-z0-9_-]{1,128})\/badge-backgrounds\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.webp)$/i;
+
+export function isBadgeBackgroundUrl(value: unknown): value is string {
+  return typeof value === "string" && BADGE_BACKGROUND_URL.test(value);
+}
+
+/** The storage key and owning organisation of a badge background URL, or null. */
+export function badgeBackgroundKey(value: string): { key: string; organisationId: string } | null {
+  const match = BADGE_BACKGROUND_URL.exec(value);
+  return match ? { key: match[1]!, organisationId: match[2]! } : null;
+}
+
 export type IdCardPrintSettings = {
+  /** Blank paper (print everything) or pre-printed cards (print only the guest's details). */
+  stock: IdCardStock;
+  /** Uploaded background (see `isBadgeBackgroundUrl`): printed on blank stock, a guide only on pre-printed. */
+  backgroundImageUrl: string | null;
+  /** How strongly a pre-printed card's background shows behind the layout on screen (0.2–1). */
+  backgroundOpacity: number;
+  /** Printer alignment: everything printed moves by this much (mm, right and down are positive). */
+  printOffsetXMm: number;
+  printOffsetYMm: number;
+  showHeading: boolean;
+  showQr: boolean;
+  /** Text alignment inside each text box; QR and logo entries are unused. */
+  elementAlign: IdCardElementAlign;
   widthMm: number;
   heightMm: number;
   heading: string;
@@ -269,6 +318,46 @@ function defaultGeometry(template: IdCardPrintSettings["template"], widthMm: num
   return { positions, sizes };
 }
 
+/**
+ * Default boxes for pre-printed cards: the card's artwork already carries the
+ * heading and branding, so only the guest's details are laid out, centred.
+ * Portrait cards stack name, email and answers in the middle with the QR
+ * centred below them; landscape cards keep the QR at the bottom right and
+ * centre the text in the column beside it.
+ */
+function preprintedGeometry(widthMm: number, heightMm: number) {
+  const base = defaultGeometry("minimal", widthMm, heightMm);
+  const k = paperScale(widthMm, heightMm);
+  const m = marginMm(k);
+  const text = defaultIdCardElementTextSizes("minimal", widthMm, heightMm);
+  const line = (pt: number) => pt * PT_TO_MM * ID_CARD_LINE_HEIGHT.body;
+  const qrSize = Math.min(36, Math.max(16, round1(20 * k)));
+  const landscape = widthMm > heightMm * 1.15;
+  // The QR ends at 85% of the height at most, clear of the band many cards print along the bottom.
+  const qrBottom = Math.min(heightMm - m, heightMm * 0.85);
+  const qr = landscape
+    ? { xMm: round1(widthMm - m - qrSize - 1), yMm: round1(qrBottom - qrSize - 1) }
+    : { xMm: round1((widthMm - qrSize) / 2 - 1), yMm: round1(qrBottom - qrSize - 1) };
+  const columnWidth = Math.max(20, round1(landscape ? qr.xMm - m - 3 * k : widthMm - 2 * m));
+  const nameY = round1(heightMm * (landscape ? 0.3 : 0.4));
+  const emailY = round1(nameY + nameBlockHeightMm(text.name) + 1.5 * k);
+  const detailsY = round1(emailY + line(text.email) + 3 * k);
+  const positions: IdCardElementPositions = {
+    ...base.positions,
+    name: { xMm: m, yMm: nameY },
+    email: { xMm: m, yMm: emailY },
+    details: { xMm: m, yMm: detailsY },
+    qr,
+  };
+  const sizes: IdCardElementSizes = { ...base.sizes, name: columnWidth, email: columnWidth, details: columnWidth, qr: qrSize };
+  return { positions, sizes };
+}
+
+export function defaultIdCardElementAlign(stock: IdCardStock = "blank"): IdCardElementAlign {
+  const centred: IdCardTextAlign = stock === "preprinted" ? "center" : "left";
+  return { header: "left", name: centred, email: centred, details: centred, qr: "left", footer: "left", logo: "left" };
+}
+
 export function defaultIdCardElementPositions(
   template: IdCardPrintSettings["template"],
   widthMm: number,
@@ -390,8 +479,32 @@ function gridSizeMm(value: unknown): IdCardGridSizeMm {
   return ID_CARD_GRID_SIZES_MM.find((size) => size === numberValue) ?? 5;
 }
 
+function elementAlign(value: unknown, fallback: IdCardElementAlign) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return fallback;
+  const input = value as Partial<Record<IdCardLayoutElement, unknown>>;
+  return Object.fromEntries(ID_CARD_LAYOUT_ELEMENTS.map((element) => {
+    const align = input[element];
+    return [element, (ID_CARD_TEXT_ALIGNS as readonly unknown[]).includes(align) ? align : fallback[element]];
+  })) as IdCardElementAlign;
+}
+
+function boundedNumber(value: unknown, fallback: number, min: number, max: number, decimals: number) {
+  const numberValue = typeof value === "number" ? value : Number(value);
+  if (value === null || value === undefined || value === "" || !Number.isFinite(numberValue)) return fallback;
+  const factor = 10 ** decimals;
+  return Math.min(max, Math.max(min, Math.round(numberValue * factor) / factor));
+}
+
 export function defaultIdCardPrintSettings(eventTitle: string, organisationName = ""): IdCardPrintSettings {
   return {
+    stock: "blank",
+    backgroundImageUrl: null,
+    backgroundOpacity: ID_CARD_BACKGROUND_OPACITY.default,
+    printOffsetXMm: 0,
+    printOffsetYMm: 0,
+    showHeading: true,
+    showQr: true,
+    elementAlign: defaultIdCardElementAlign("blank"),
     ...A6_PORTRAIT,
     heading: eventTitle.trim().slice(0, 120) || "Event attendee",
     badgeLabel: "ATTENDEE",
@@ -424,12 +537,25 @@ export function normalizeIdCardPrintSettings(
   const input = value as Partial<IdCardPrintSettings>;
   const widthMm = boundedDimension(input.widthMm, fallback.widthMm);
   const heightMm = boundedDimension(input.heightMm, fallback.heightMm);
-  const template = input.template === "bold" || input.template === "minimal" || input.template === "classic"
-    ? input.template
-    : fallback.template;
+  const stock: IdCardStock = input.stock === "preprinted" ? "preprinted" : "blank";
+  // Pre-printed cards carry their own artwork: no frames, rules or bands print over it.
+  const template = stock === "preprinted"
+    ? "minimal"
+    : input.template === "bold" || input.template === "minimal" || input.template === "classic"
+      ? input.template
+      : fallback.template;
   const sizes = elementSizes(input.elementSizes, template, widthMm, heightMm);
   const positions = elementPositions(input.elementPositions, template, widthMm, heightMm);
+  const offsetLimit = ID_CARD_PRINT_OFFSET_LIMIT_MM;
   return {
+    stock,
+    backgroundImageUrl: isBadgeBackgroundUrl(input.backgroundImageUrl) ? input.backgroundImageUrl : null,
+    backgroundOpacity: boundedNumber(input.backgroundOpacity, fallback.backgroundOpacity, ID_CARD_BACKGROUND_OPACITY.min, ID_CARD_BACKGROUND_OPACITY.max, 2),
+    printOffsetXMm: boundedNumber(input.printOffsetXMm, 0, -offsetLimit, offsetLimit, 1),
+    printOffsetYMm: boundedNumber(input.printOffsetYMm, 0, -offsetLimit, offsetLimit, 1),
+    showHeading: typeof input.showHeading === "boolean" ? input.showHeading : fallback.showHeading,
+    showQr: typeof input.showQr === "boolean" ? input.showQr : fallback.showQr,
+    elementAlign: elementAlign(input.elementAlign, defaultIdCardElementAlign("blank")),
     widthMm,
     heightMm,
     heading: boundedText(input.heading, fallback.heading, 120),
@@ -452,13 +578,49 @@ export function normalizeIdCardPrintSettings(
   };
 }
 
-/** A fresh layout for `template` on the given paper: positions, sizes and text sizes together. */
-export function layoutForPaper(template: IdCardPrintSettings["template"], widthMm: number, heightMm: number) {
+/**
+ * A fresh layout for `template` on the given paper: positions, sizes, text
+ * sizes, weights and alignment together. Pre-printed stock always uses its
+ * own centred layout, whatever the template.
+ */
+export function layoutForPaper(template: IdCardPrintSettings["template"], widthMm: number, heightMm: number, stock: IdCardStock = "blank") {
+  if (stock === "preprinted") {
+    const geometry = preprintedGeometry(widthMm, heightMm);
+    return {
+      elementPositions: geometry.positions,
+      elementSizes: geometry.sizes,
+      elementTextSizes: defaultIdCardElementTextSizes("minimal", widthMm, heightMm),
+      elementBold: defaultIdCardElementBold(),
+      elementAlign: defaultIdCardElementAlign("preprinted"),
+    };
+  }
   return {
     elementPositions: defaultIdCardElementPositions(template, widthMm, heightMm),
     elementSizes: defaultIdCardElementSizes(template, widthMm, heightMm),
     elementTextSizes: defaultIdCardElementTextSizes(template, widthMm, heightMm),
     elementBold: defaultIdCardElementBold(),
+    elementAlign: defaultIdCardElementAlign("blank"),
+  };
+}
+
+/**
+ * Switch between blank and pre-printed stock: a fresh layout for the paper,
+ * and the items that suit it. Pre-printed cards already show the event's
+ * name and branding, so heading, label, footer, logo and email start hidden;
+ * blank stock brings them back. The background image and paper size stay.
+ */
+export function settingsForStock(settings: IdCardPrintSettings, stock: IdCardStock): Partial<IdCardPrintSettings> {
+  const template = stock === "preprinted" ? "minimal" : settings.template === "minimal" && settings.stock === "preprinted" ? "classic" : settings.template;
+  const visible = stock === "blank";
+  return {
+    stock,
+    template,
+    showHeading: visible,
+    showBadgeLabel: visible,
+    showFooter: visible,
+    showLogo: visible,
+    showEmail: visible,
+    ...layoutForPaper(template, settings.widthMm, settings.heightMm, stock),
   };
 }
 

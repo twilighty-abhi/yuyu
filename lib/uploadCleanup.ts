@@ -37,9 +37,12 @@ function keyOf(value: string | null | undefined) {
 /**
  * Every column that can hold an upload, as a URL (`/api/uploads/<key>`, or
  * absolute on whatever public address was configured when it was saved), a
- * bare key, or a key inside a certificate design.
+ * bare key, or a key inside a certificate or badge design.
  */
-const IMAGE_COLUMNS: ReadonlyArray<{ table: string; column: string; certificatesOnly?: boolean }> = [
+const CERTIFICATE_KEY = /\/certificate-(backgrounds|assets)\//;
+const BADGE_BACKGROUND_KEY = /\/badge-backgrounds\//;
+
+const IMAGE_COLUMNS: ReadonlyArray<{ table: string; column: string; only?: RegExp }> = [
   { table: "User", column: "profileImageUrl" },
   { table: "User", column: "image" },
   { table: "Organisation", column: "logoUrl" },
@@ -60,8 +63,10 @@ const IMAGE_COLUMNS: ReadonlyArray<{ table: string; column: string; certificates
   { table: "EventResource", column: "assetKey" },
   { table: "InstanceSetting", column: "instanceLogoKey" },
   // The design, and the snapshot every issued certificate keeps.
-  { table: "EventFeedbackForm", column: "certificateTemplate", certificatesOnly: true },
-  { table: "EventFeedbackResponse", column: "certificateTemplate", certificatesOnly: true },
+  { table: "EventFeedbackForm", column: "certificateTemplate", only: CERTIFICATE_KEY },
+  { table: "EventFeedbackResponse", column: "certificateTemplate", only: CERTIFICATE_KEY },
+  // The shared badge design's background image (inside the design JSON).
+  { table: "EventBadgeDesign", column: "design", only: BADGE_BACKGROUND_KEY },
 ];
 
 /**
@@ -73,9 +78,8 @@ const IMAGE_COLUMNS: ReadonlyArray<{ table: string; column: string; certificates
 export async function referencedUploadKeys(keys: string[]): Promise<Set<string>> {
   const unique = [...new Set(keys)];
   if (unique.length === 0) return new Set();
-  const certificateKeys = unique.filter((key) => /\/certificate-(backgrounds|assets)\//.test(key));
-  const values = await Promise.all(IMAGE_COLUMNS.map(({ table, column, certificatesOnly }) => {
-    const candidates = certificatesOnly ? certificateKeys : unique;
+  const values = await Promise.all(IMAGE_COLUMNS.map(({ table, column, only }) => {
+    const candidates = only ? unique.filter((key) => only.test(key)) : unique;
     if (candidates.length === 0) return Promise.resolve([] as Array<{ value: string }>);
     // Keys hold only [A-Za-z0-9/_.-]; "_" is a LIKE wildcard, which can only over-match.
     const patterns = candidates.map((key) => `%${key}%`);

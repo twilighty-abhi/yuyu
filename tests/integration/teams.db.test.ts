@@ -733,6 +733,7 @@ describe.sequential("team registration integration", () => {
   it("can undo removing a team's only member by restoring the whole team", async () => {
     const event = await createEvent({ capacity: 3 });
     const { leader, team } = await createTeam(event, "Lone crew");
+    const { scanCode } = await prisma.rSVP.findUniqueOrThrow({ where: { id: leader.rsvpId }, select: { scanCode: true } });
 
     const undo = await deleteRsvpForUser(organiserId, { organisationSlug: orgSlug, eventId: event.id, rsvpId: leader.rsvpId });
     if (!undo.ok || !undo.data) throw new Error("delete failed");
@@ -741,7 +742,8 @@ describe.sequential("team registration integration", () => {
 
     await expect(restoreRsvpForUser(organiserId, { organisationSlug: orgSlug, undoId: undo.data.undoId })).resolves.toEqual({ ok: true });
     await expect(prisma.team.findUniqueOrThrow({ where: { id: team.id } })).resolves.toMatchObject({ status: RsvpStatus.CONFIRMED, leaderRsvpId: leader.rsvpId });
-    await expect(prisma.rSVP.findUniqueOrThrow({ where: { checkInToken: leader.ticketToken } })).resolves.toMatchObject({ teamId: team.id, status: RsvpStatus.CONFIRMED });
+    // The restored member keeps their ticket link and the check-in code in a QR they already saved or printed.
+    await expect(prisma.rSVP.findUniqueOrThrow({ where: { checkInToken: leader.ticketToken } })).resolves.toMatchObject({ teamId: team.id, status: RsvpStatus.CONFIRMED, scanCode });
     await expectTeamInvariants(event);
   });
 

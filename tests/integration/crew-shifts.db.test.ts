@@ -250,7 +250,10 @@ describe.sequential("volunteer shifts", () => {
     expect(await shiftDeskScan(ctx, { rawInput: "not a ticket!" }, at(1))).toMatchObject({ ok: false });
     // Too early: nothing happens, and the next shift is named.
     expect(await shiftDeskScan(ctx, { rawInput: `https://events.example.test/ticket/${member.rsvp.checkInToken}` }, at(-2))).toMatchObject({ ok: true, data: { outcome: "none", next: { title: "Registration desk" } } });
-    const checkedIn = await shiftDeskScan(ctx, { rawInput: member.rsvp.checkInToken }, at(0.5));
+    // The crew ticket's check-in code (what its QR holds); the ticket link of an older QR was scanned above.
+    expect(await shiftDeskScan(ctx, { rawInput: guest.scanCode }, at(0.5))).toMatchObject({ ok: false, error: expect.stringContaining("guest ticket") });
+    expect(await shiftDeskScan(ctx, { rawInput: otherCrew.rsvp.scanCode }, at(0.5))).toMatchObject({ ok: false, error: "No crew ticket for this event matches that code." });
+    const checkedIn = await shiftDeskScan(ctx, { rawInput: member.rsvp.scanCode }, at(0.5));
     expect(checkedIn).toMatchObject({ ok: true, data: { outcome: "checked-in", crewMember: { name: "Desk Crew" } } });
     expect(await shiftDeskScan(ctx, { crewMemberId: member.id }, at(2))).toMatchObject({ ok: true, data: { outcome: "on-shift" } });
     // The desk scan never touches entry check-in.

@@ -1,5 +1,6 @@
 import "server-only";
 
+import { isTicketScanCodeShape } from "@/lib/passPaths";
 import {
   EventPrivacyType,
   EventStatus,
@@ -961,6 +962,8 @@ const teamSnapshotRsvpSchema = z.object({
   guestName: z.string().max(200).nullable(),
   attendeeKey: z.string().min(1).max(512),
   checkInToken: z.string().min(8).max(256),
+  /** The check-in code in the QR, restored so a printed or saved QR still works; optional for older snapshots. */
+  scanCode: z.string().refine(isTicketScanCodeShape).optional(),
   checkedInAt: z.string().datetime().nullable(),
   createdAt: z.string().datetime(),
   answers: z.array(z.object({
@@ -1041,6 +1044,7 @@ async function teamDeletionSnapshot(tx: Prisma.TransactionClient, team: TeamWith
       guestName: rsvp.guestName,
       attendeeKey: rsvp.attendeeKey,
       checkInToken: rsvp.checkInToken,
+      scanCode: rsvp.scanCode,
       checkedInAt: rsvp.checkedInAt?.toISOString() ?? null,
       createdAt: rsvp.createdAt.toISOString(),
       answers: rsvp.answers.map((answer) => ({
@@ -1165,6 +1169,7 @@ export async function restoreTeamDeletionSnapshot(
             status: data.team.status,
             attendeeKey: rsvp.attendeeKey,
             checkInToken: rsvp.checkInToken,
+            ...(rsvp.scanCode ? { scanCode: rsvp.scanCode } : {}),
             checkedInAt: rsvp.checkedInAt ? new Date(rsvp.checkedInAt) : null,
             createdAt: new Date(rsvp.createdAt),
             teamId: data.team.id,

@@ -24,6 +24,7 @@ export const familyMemberSelect = {
   eventInstanceId: true,
   status: true,
   checkInToken: true,
+  scanCode: true,
   checkedInAt: true,
   attendeeKey: true,
   guardianRsvpId: true,

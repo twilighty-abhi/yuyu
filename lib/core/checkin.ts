@@ -25,8 +25,8 @@ import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInPr
 import { admitWalkIn, previewWalkIn, WALK_IN_CLOSED, type WalkInPreview } from "@/lib/core/walkInEntry";
 import { allowsWalkIns, walkInFullMessage } from "@/lib/walkInRules";
 import { FUTURE_CHECK_IN_DAY, checkInDayForInstant, checkInDayFromDbDate, checkInDayToDbDate, currentCheckInDay, eventCheckInDays, isCheckInDayDate, isFutureCheckInDay, type CheckInDay } from "@/lib/checkInDays";
-import { badgeQrValue, NOT_REGISTERED_MESSAGE, resolvePassScanCode } from "@/lib/core/passScan";
-import { isScanCodeShape } from "@/lib/passPaths";
+import { badgeQrValue, NOT_REGISTERED_MESSAGE, resolvePassScanCode, scannedTicketWhere } from "@/lib/core/passScan";
+import { isPassScanCodeShape } from "@/lib/passPaths";
 import { mainEntryNoteFields } from "@/lib/core/mainEntryNote";
 import { offlineBookingKey } from "@/lib/offlineBookingKey";
 import { z } from "@/lib/zod";
@@ -48,9 +48,11 @@ export type CheckInResultData = {
   alreadyCheckedIn: boolean;
   checkedInAt: string | null;
   /**
-   * Bearer QR token for the active, authorised print flow. Never persist or
-   * audit it. Null only from the PIN venue station for a guest it did not
-   * scan (found by search): the station never hands out a ticket token.
+   * The QR value for the active, authorised badge print flow: the
+   * registration's check-in code or its pass code (`badgeQrValue`), never
+   * the ticket token. Never persist or audit it. Null from the PIN venue
+   * station for a guest it did not scan (found by search), and for a machine
+   * API client.
    */
   checkInQrToken: string | null;
   checkInDetails: CheckInDetail[];
@@ -268,8 +270,9 @@ async function resolveRsvpForTokenInContext(ctx: DeskContext, rawInput: string) 
     return { ok: false as const, error: "Could not read a ticket code from that input." };
   }
 
+  // A ticket's check-in code, or the ticket token an older QR carries (lib/core/passScan.ts).
   let rsvp = await prisma.rSVP.findFirst({
-    where: { checkInToken: token },
+    where: scannedTicketWhere(token),
     include: deskRsvpInclude,
   });
 
@@ -360,7 +363,7 @@ type DeskRsvp = {
   guestEmail: string | null;
   eventId: string | null;
   eventInstanceId: string | null;
-  checkInToken: string;
+  scanCode: string;
   user: { name: string | null; email: string | null } | null;
   team: { name: string } | null;
   crewMember: { foodPreference: string } | null;
@@ -665,19 +668,24 @@ export type OfflineCheckInRosterRow = LookupRow & {
    */
   dayCheckIns?: Record<string, string>;
   /**
-   * SHA-256 (hex) of the ticket token and of the pass QR: the offline desk
-   * hashes what it scans and matches these, so a roster saved on a shared
-   * device holds no bearer tokens (docs/SECURITY.md).
+   * SHA-256 (hex) of each code a scan of this registration can carry: its
+   * check-in code (`scanCodeHash`, what its QR holds), its ticket token
+   * (`ticketTokenHash`, what a QR issued before check-in codes holds) and,
+   * for a pass registration, the pass QR. The offline desk hashes what it
+   * scans and matches these, so a roster saved on a shared device holds no
+   * codes (docs/SECURITY.md).
    */
+  scanCodeHash: string;
   ticketTokenHash: string;
   passScanCodeHash: string | null;
   /**
-   * Raw bearer values, only with `includeRawTokens` (the mobile roster, until
-   * the Android release that matches hashes; docs/MOBILE_API.md). The web
-   * offline desk never receives them.
+   * The raw check-in code and pass QR, only with `includeRawScanCodes` (the
+   * mobile roster, for apps that match raw values; docs/MOBILE_API.md). They
+   * only let staff check the holder in. The ticket token is never in a
+   * roster, and the web offline desk receives hashes only.
    */
-  ticketToken?: string;
-  /** Event-group pass QR for a pass registration (lib/core/passScan.ts); null otherwise. Bearer value. */
+  scanCode?: string;
+  /** Event-group pass QR for a pass registration (lib/core/passScan.ts); null otherwise. */
   passScanCode?: string | null;
   /**
    * Pass registrations only: the same opaque value for everyone in one
@@ -717,8 +725,8 @@ export function offlineCodeHash(value: string): string {
 export async function downloadOfflineCheckInRosterForUser(
   actorUserId: string | null,
   input: unknown,
-  /** The mobile roster keeps the raw ticket token and pass QR for now (contract 1.4.0 deprecates them). */
-  options: { includeRawTokens?: boolean } = {},
+  /** The mobile roster keeps the raw check-in code and pass QR for now (contract 1.11.0); never the ticket token. */
+  options: { includeRawScanCodes?: boolean } = {},
 ): Promise<ActionResult<OfflineCheckInRoster>> {
   const parsed = offlineCheckInRosterSchema.safeParse(input);
   if (!parsed.success) {
@@ -735,9 +743,9 @@ export async function downloadOfflineCheckInRosterForUser(
   const rosterStatuses: RsvpStatus[] = ["CONFIRMED", "WAITLISTED", "PENDING_APPROVAL"];
   const [rsvps, answers] = await Promise.all([
     prisma.$queryRaw<
-      Array<{ id: string; checkInToken: string; passScanCode: string | null; bookingId: string | null; guestName: string | null; guestEmail: string | null; status: RsvpStatus; checkedInAt: Date | null; createdAt: Date; userId: string | null; userName: string | null; userEmail: string | null; teamName: string | null; attendanceResponse: AttendanceResponse | null; attendanceAsked: boolean }>
+      Array<{ id: string; checkInToken: string; scanCode: string; passScanCode: string | null; bookingId: string | null; guestName: string | null; guestEmail: string | null; status: RsvpStatus; checkedInAt: Date | null; createdAt: Date; userId: string | null; userName: string | null; userEmail: string | null; teamName: string | null; attendanceResponse: AttendanceResponse | null; attendanceAsked: boolean }>
     >`
-      SELECT r."id", r."checkInToken", p."scanCode" AS "passScanCode", p."bookingId", r."guestName", r."guestEmail", r."status", r."checkedInAt", r."createdAt", r."userId",
+      SELECT r."id", r."checkInToken", r."scanCode", p."scanCode" AS "passScanCode", p."bookingId", r."guestName", r."guestEmail", r."status", r."checkedInAt", r."createdAt", r."userId",
         u."name" AS "userName", u."email" AS "userEmail", t."name" AS "teamName",
         ac."response" AS "attendanceResponse", (ac."id" IS NOT NULL) AS "attendanceAsked"
       FROM "RSVP" r
@@ -789,9 +797,11 @@ export async function downloadOfflineCheckInRosterForUser(
         const rsvpAnswers = answersByRsvp.get(r.id) ?? [];
         return {
           rsvpId: r.id,
+          scanCodeHash: offlineCodeHash(r.scanCode),
+          // The token itself never leaves the server here: only its digest, so older QR codes still match offline.
           ticketTokenHash: offlineCodeHash(r.checkInToken),
           passScanCodeHash: r.passScanCode ? offlineCodeHash(r.passScanCode) : null,
-          ...(options.includeRawTokens ? { ticketToken: r.checkInToken, passScanCode: r.passScanCode } : {}),
+          ...(options.includeRawScanCodes ? { scanCode: r.scanCode, passScanCode: r.passScanCode } : {}),
           ...(r.bookingId ? { bookingKey: offlineBookingKey(ctx.event.id, r.bookingId) } : {}),
           displayName: attendeeLabel({ user, guestName: r.guestName, guestEmail: r.guestEmail }),
           email: user?.email ?? r.guestEmail,
@@ -1309,7 +1319,7 @@ export async function fastScanForUser(actorUserId: string | null, input: unknown
 
   // A pass at an event that takes walk-ins: admitWalkIn handles every case
   // (registered, waitlisted, not registered) under the Event lock.
-  if (ctx.event.eventGroupId && allowsWalkIns(ctx.event) && isScanCodeShape(token)) {
+  if (ctx.event.eventGroupId && allowsWalkIns(ctx.event) && isPassScanCodeShape(token)) {
     const admitted = await admitWalkInInContext(ctx, token, day, false);
     // Not this group's pass: fall through to the ordinary answer below.
     if (admitted.ok || admitted.error !== "No matching ticket found.") return admitted;

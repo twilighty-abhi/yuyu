@@ -156,6 +156,8 @@ function registrationDto(item: NormalisedAccountRegistration, baseUrl: string, n
     canCancel: canCancelRegistration({ status: rsvp.status, checkedInAt: rsvp.checkedInAt, end: item.end }, now),
     // The ticket is the owner's own bearer capability, and only a confirmed place has one.
     ticketToken: rsvp.status === RsvpStatus.CONFIRMED ? rsvp.checkInToken : null,
+    // What the app draws as the ticket's QR (contract 1.11.0): it only checks the holder in.
+    scanCode: rsvp.status === RsvpStatus.CONFIRMED ? rsvp.scanCode : null,
     event: summary,
     instanceId: instance?.id ?? null,
     ...(team ? { team } : {}),

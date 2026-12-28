@@ -204,10 +204,11 @@ describe.sequential("wallet passes", () => {
         passTypeIdentifier: certs.passTypeId,
         serialNumber: `ticket-${rsvp.id}`,
         organizationName: "Riverside Makers",
-        barcodes: [{ message: rsvp.checkInToken }],
+        barcodes: [{ message: rsvp.scanCode }],
         locations: [{ latitude: 51.5072, longitude: -0.1276 }],
         backgroundColor: "rgb(15, 118, 110)",
       });
+      expect(JSON.stringify(json)).not.toContain(rsvp.checkInToken);
       expect(JSON.stringify(json.eventTicket)).toContain(rsvp.guestName);
       expect(JSON.stringify(json.eventTicket.backFields)).toContain(`https://events.example.test/${orgSlug}/${event.slug}`);
     });
@@ -222,8 +223,10 @@ describe.sequential("wallet passes", () => {
       const claims = decodeJwt(location.slice("https://pay.google.com/gp/v/save/".length));
       expect(claims).toMatchObject({ iss: account.clientEmail, aud: "google", typ: "savetowallet", origins: ["https://events.example.test"] });
       const object = (claims.payload as { eventTicketObjects: Array<{ id: string; barcode: { value: string }; ticketHolderName: string }> }).eventTicketObjects[0]!;
-      expect(object.barcode.value).toBe(rsvp.checkInToken);
-      expect(object.id).not.toContain(rsvp.checkInToken);
+      // The barcode holds the check-in code; the ticket token never leaves in a pass.
+      expect(object.barcode.value).toBe(rsvp.scanCode);
+      expect(JSON.stringify(claims)).not.toContain(rsvp.checkInToken);
+      expect(object.id).not.toContain(rsvp.scanCode);
       expect(object.id.startsWith(`${ISSUER}.yuyu-ticket-${rsvp.id}-`)).toBe(true);
     });
 

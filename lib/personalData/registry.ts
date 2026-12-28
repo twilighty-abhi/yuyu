@@ -435,7 +435,7 @@ export const personalDataRegistry = {
   RSVP: {
     personal: true,
     about: "A registration, its ticket and check-in.",
-    fields: ["userId", "guestEmail", "guestName", "attendeeKey", "checkInToken", "checkedInAt", "guardianName", "guardianEmail", "guardianConsentAt", "guardianConsentVersion"],
+    fields: ["userId", "guestEmail", "guestName", "attendeeKey", "checkInToken", "scanCode", "checkedInAt", "guardianName", "guardianEmail", "guardianConsentAt", "guardianConsentVersion"],
     exportForUser: { section: "registrations", load: loadRegistrations, note: "Event, status, check-in, team, answers and attendance reply of the account's own registrations. Never the ticket token." },
     deleteForUser: { action: "anonymise", note: "Upcoming registrations are cancelled through lib/core/rsvpCancel.ts first (roadmap 2.2); past ones are anonymised, with their children's." },
     anonymise: { target: "registration", run: anonymiseRsvps, note: "Name, email, account link and email-based dedupe key go; status, check-in, team and pass links stay." },

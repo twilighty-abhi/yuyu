@@ -3,6 +3,7 @@ import "server-only";
 import { Prisma, RegistrationMode, RsvpStatus } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { z } from "@/lib/zod";
+import { isTicketScanCodeShape } from "@/lib/passPaths";
 import { dayCheckInSnapshotSchema, dayCheckInSnapshotSelect, restoreDayCheckInsTx, toDayCheckInSnapshot } from "@/lib/dayCheckInSnapshot";
 import { prisma } from "@/lib/db";
 import { setRsvpChangeReason } from "@/lib/rsvpStatusHistory";
@@ -304,6 +305,8 @@ export async function updateRsvpRegistrationForUser(actorUserId: string | null, 
   return { ok: true };
 }
 
+const ticketScanCodeSchema = z.string().refine(isTicketScanCodeShape);
+
 /** A child removed with their parent: restored with the parent, pointing at the restored parent. */
 const childSnapshotSchema = z.object({
   guestEmail: z.string().email().nullable(),
@@ -311,6 +314,8 @@ const childSnapshotSchema = z.object({
   status: z.nativeEnum(RsvpStatus),
   attendeeKey: z.string().min(1).max(512),
   checkInToken: z.string().min(8).max(256),
+  /** The check-in code in the QR, restored so a printed or saved QR still works; optional for older snapshots. */
+  scanCode: ticketScanCodeSchema.optional(),
   checkedInAt: z.string().datetime().nullable(),
   createdAt: z.string().datetime(),
   passId: z.string().min(1).max(128).nullable().optional(),
@@ -336,6 +341,8 @@ const snapshotSchema = z.object({
   status: z.nativeEnum(RsvpStatus),
   attendeeKey: z.string().min(1).max(512),
   checkInToken: z.string().min(8).max(256),
+  /** The check-in code in the QR, restored so a printed or saved QR still works; optional for older snapshots. */
+  scanCode: ticketScanCodeSchema.optional(),
   checkedInAt: z.string().datetime().nullable(),
   createdAt: z.string().datetime(),
   /** Team the RSVP belonged to (TEAM events); restored into it only if it still exists with room. */
@@ -433,6 +440,7 @@ export async function deleteRsvpForUser(actorUserId: string | null, input: unkno
     status: rsvp.status,
     attendeeKey: rsvp.attendeeKey,
     checkInToken: rsvp.checkInToken,
+    scanCode: rsvp.scanCode,
     checkedInAt: rsvp.checkedInAt?.toISOString() ?? null,
     createdAt: rsvp.createdAt.toISOString(),
     ...(teamEvent ? { teamId: rsvp.teamId } : {}),
@@ -493,6 +501,7 @@ export async function deleteRsvpForUser(actorUserId: string | null, input: unkno
         status: child.status,
         attendeeKey: child.attendeeKey,
         checkInToken: child.checkInToken,
+        scanCode: child.scanCode,
         checkedInAt: child.checkedInAt?.toISOString() ?? null,
         createdAt: child.createdAt.toISOString(),
         ...(child.passId ? { passId: child.passId } : {}),
@@ -686,6 +695,7 @@ export async function restoreRsvpForUser(actorUserId: string | null, input: unkn
           ...(restoresWalkIn(snapshot.data) ? { isWalkIn: true, ...(snapshot.data.registeredAtDoor && !snapshot.data.passId ? { registeredAtDoor: true } : {}) } : {}),
           attendeeKey: snapshot.data.attendeeKey,
           checkInToken: snapshot.data.checkInToken,
+          ...(snapshot.data.scanCode ? { scanCode: snapshot.data.scanCode } : {}),
           checkedInAt: snapshot.data.checkedInAt ? new Date(snapshot.data.checkedInAt) : null,
           createdAt: new Date(snapshot.data.createdAt),
           ...(snapshot.data.guardianEmail ? {
@@ -740,6 +750,7 @@ export async function restoreRsvpForUser(actorUserId: string | null, input: unkn
             status: child.status,
             attendeeKey: child.attendeeKey,
             checkInToken: child.checkInToken,
+            ...(child.scanCode ? { scanCode: child.scanCode } : {}),
             checkedInAt: child.checkedInAt ? new Date(child.checkedInAt) : null,
             createdAt: new Date(child.createdAt),
             ...(child.passId ? { passId: child.passId } : { guardianRsvpId: created.id }),

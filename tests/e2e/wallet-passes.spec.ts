@@ -36,6 +36,7 @@ let organisationId = "";
 let eventId = "";
 let eventSlug = "";
 let confirmedToken = "";
+let confirmedScanCode = "";
 let confirmedId = "";
 let previousLive = false;
 let waitlistedToken = "";
@@ -99,6 +100,7 @@ test.beforeAll(async () => {
   const confirmed = await prisma.rSVP.create({ data: { eventId, guestEmail: `ada-${suffix}@example.test`, guestName: "Ada Wallet", attendeeKey: `ada-${suffix}@example.test`, status: RsvpStatus.CONFIRMED } });
   const waitlisted = await prisma.rSVP.create({ data: { eventId, guestEmail: `grace-${suffix}@example.test`, guestName: "Grace Wallet", attendeeKey: `grace-${suffix}@example.test`, status: RsvpStatus.WAITLISTED } });
   confirmedToken = confirmed.checkInToken;
+  confirmedScanCode = confirmed.scanCode;
   confirmedId = confirmed.id;
   waitlistedToken = waitlisted.checkInToken;
 
@@ -288,7 +290,8 @@ test("live updates: stable Google ids and the PassKit web service, voiding a pas
   expect(latest.headers()["content-type"]).toBe("application/vnd.apple.pkpass");
   const lastModified = latest.headers()["last-modified"]!;
   const active = JSON.parse(unzip(await latest.body()).get("pass.json")!.toString()) as { barcodes?: Array<{ message: string }>; voided?: boolean };
-  expect(active.barcodes?.[0]?.message).toBe(confirmedToken);
+  // The barcode holds the check-in code, never the ticket token in the save link.
+  expect(active.barcodes?.[0]?.message).toBe(confirmedScanCode);
   expect(active.voided).toBeUndefined();
   expect((await page.request.get(`${service}/passes/${passTypeId}/${serial}`, { headers: { ...authorization, "if-modified-since": lastModified } })).status()).toBe(304);
   expect((await page.request.get(`${service}/passes/${passTypeId}/${serial}`)).status()).toBe(401);

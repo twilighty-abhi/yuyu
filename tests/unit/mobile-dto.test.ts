@@ -28,10 +28,24 @@ describe("mobile DTOs", () => {
     // A guest-list row never carries a ticket token; only the CHECK_IN roster does.
     expect(guestSchema.safeParse({ ...guest, ticketToken: "secret" }).success).toBe(false);
     expect(guestSchema.safeParse({ ...guest, checkInToken: "secret" }).success).toBe(false);
-    expect(rosterDtoSchema.safeParse({ generatedAt: new Date().toISOString(), rows: [{ ...guest, ticketToken: "t", ticketTokenHash: "a".repeat(64), checkInDetails: [], registrationDetails: [] }] }).success).toBe(true);
-    // Contract 1.4.0: every roster row carries the token's SHA-256 (lowercase hex).
-    expect(rosterDtoSchema.safeParse({ generatedAt: new Date().toISOString(), rows: [{ ...guest, ticketToken: "t", checkInDetails: [], registrationDetails: [] }] }).success).toBe(false);
-    expect(rosterDtoSchema.safeParse({ generatedAt: new Date().toISOString(), rows: [{ ...guest, ticketToken: "t", ticketTokenHash: "XYZ", checkInDetails: [], registrationDetails: [] }] }).success).toBe(false);
+    // Contract 1.11.0: a roster row carries the check-in code and three hashes, never the ticket token.
+    const scanCode = `yyp_t_${"A".repeat(27)}`;
+    const rosterRow = { ...guest, ticketToken: scanCode, scanCodeHash: "b".repeat(64), ticketTokenHash: "a".repeat(64), passScanCodeHash: "b".repeat(64), checkInDetails: [], registrationDetails: [] };
+    const roster = (row: Record<string, unknown>) => rosterDtoSchema.safeParse({ generatedAt: new Date().toISOString(), rows: [row] }).success;
+    expect(roster(rosterRow)).toBe(true);
+    // The deprecated `ticketToken` field only accepts a check-in code: a ticket token can't be sent in it.
+    expect(roster({ ...rosterRow, ticketToken: "c".repeat(64) })).toBe(false);
+    expect(roster({ ...rosterRow, ticketToken: "tz4a98xxat96iws9zmbrgj3a" })).toBe(false);
+    expect(roster({ ...rosterRow, checkInToken: "secret" })).toBe(false);
+    for (const key of ["scanCodeHash", "ticketTokenHash", "passScanCodeHash"] as const) {
+      const rest: Record<string, unknown> = { ...rosterRow };
+      delete rest[key];
+      expect(roster(rest)).toBe(false);
+      expect(roster({ ...rosterRow, [key]: "XYZ" })).toBe(false);
+    }
+    expect(registrationDtoSchema.shape.scanCode.safeParse(scanCode).success).toBe(true);
+    expect(registrationDtoSchema.shape.scanCode.safeParse("c".repeat(64)).success).toBe(false);
+    expect(registrationDtoSchema.shape.scanCode.safeParse(null).success).toBe(true);
     expect(registrationDtoSchema.shape.ticketToken.safeParse(null).success).toBe(true);
   });
 

@@ -261,7 +261,7 @@ describe.sequential("wallet pass live updates", () => {
       const object = payload.eventTicketObjects[0]!;
       expect(object.id).toBe(`${ISSUER}.yuyu-live-ticket-${rsvp.id}`);
       expect(object.classId).toBe(`${ISSUER}.yuyu-live-e-${rsvp.eventId}`);
-      expect(object.barcode.value).toBe(rsvp.checkInToken);
+      expect(object.barcode.value).toBe(rsvp.scanCode);
       expect(await walletRow(`ticket-${rsvp.id}`)).toMatchObject({ googleIssued: true });
       expect(await prisma.walletPassToken.count({ where: { walletPass: { serialNumber: `ticket-${rsvp.id}` } } })).toBe(0);
     });
@@ -342,7 +342,7 @@ describe.sequential("wallet pass live updates", () => {
       expect(response.headers.get("cache-control")).toBe("private, no-store");
       const lastModified = response.headers.get("last-modified")!;
       const json = await passJson(response);
-      expect(json).toMatchObject({ serialNumber: serial, authenticationToken: token, webServiceURL: `${BASE}/api/wallet/apple`, barcodes: [{ message: rsvp.checkInToken }] });
+      expect(json).toMatchObject({ serialNumber: serial, authenticationToken: token, webServiceURL: `${BASE}/api/wallet/apple`, barcodes: [{ message: rsvp.scanCode }] });
       const unchanged = await latest(serial, token, { "if-modified-since": lastModified });
       expect(unchanged.status).toBe(304);
       expect(await unchanged.text()).toBe("");

@@ -2,8 +2,13 @@
 
 import QRCode from "react-qr-code";
 
+/**
+ * `token` is a check-in code (`RSVP.scanCode`, or a pass's scan code), never
+ * the ticket token: a photo of this QR must not carry the link that opens
+ * the ticket (docs/SECURITY.md, "Ticket check-in codes").
+ */
 export function TicketQrPanel(props: { token: string; caption?: string }) {
-  const { token, caption = "Staff can scan this code or paste your ticket link. The code is unique to your registration." } = props;
+  const { token, caption = "Staff can scan this code or paste your ticket link. The code is unique to your registration and only checks you in." } = props;
   return (
     <div className="flex flex-col items-center gap-3 px-6 pb-6 pt-5 text-center">
       {/* The QR stays dark-on-white in both colour modes so scanners can read it. */}

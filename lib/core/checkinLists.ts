@@ -8,7 +8,7 @@ import { isActionRateLimited, isUserRateLimited } from "@/lib/actionRateLimit";
 import type { Bucket } from "@/lib/rateLimit";
 import { recordAuditEvent } from "@/lib/audit";
 import { parseCheckInPayload } from "@/lib/checkIn";
-import { NOT_REGISTERED_MESSAGE, resolvePassScanCode } from "@/lib/core/passScan";
+import { NOT_REGISTERED_MESSAGE, resolvePassScanCode, scannedTicketWhere } from "@/lib/core/passScan";
 import { escapeLikePattern } from "@/lib/core/teams";
 import {
   MAX_CHECK_IN_LISTS,
@@ -292,7 +292,7 @@ type ScannedRsvp = Prisma.RSVPGetPayload<{ include: typeof rsvpInclude }>;
 
 /**
  * The registration a scan or search pick names, inside the context's event:
- * a ticket URL, raw token or typed code (the same parser as entry), an
+ * a ticket's check-in code, the ticket URL or token of an older QR, or a typed code (the same parser as entry), an
  * event-group pass QR, or an RSVP id from this event's search. Shared by the
  * desk, room mode and the PIN door station (lib/core/sessionCheckIn.ts).
  */
@@ -300,7 +300,8 @@ export async function findListRsvp(event: ListCheckInContext["event"], input: { 
   if (input.rawInput) {
     const token = parseCheckInPayload(input.rawInput);
     if (!token) return fail("Could not read a ticket code from that input.");
-    let rsvp = await prisma.rSVP.findUnique({ where: { checkInToken: token }, include: rsvpInclude });
+    // A ticket's check-in code, or the ticket token an older QR carries.
+    let rsvp = await prisma.rSVP.findUnique({ where: scannedTicketWhere(token), include: rsvpInclude });
     if (!rsvp) {
       // An event-group pass QR resolves to this event's registration for that pass.
       const scanned = await resolvePassScanCode(event, token);

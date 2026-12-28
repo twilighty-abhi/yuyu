@@ -6,9 +6,10 @@ import { getAccentTokens, normalizeAccentHex } from "@/lib/theme/accent";
  * What a wallet pass shows (docs/WALLET_PASSES.md), independent of Apple or
  * Google. Built server-side from a confirmed ticket or an event-group pass;
  * the builders in lib/wallet/apple.ts and lib/wallet/google.ts only format
- * it. `qrValue` is the ticket's own QR value (the ticket token, or a group
- * pass's scan code): a bearer value that goes only into the pass the holder
- * asked for, never into logs, audit metadata, errors or identifiers.
+ * it. `qrValue` is the ticket's own QR value (the registration's check-in
+ * code, or a group pass's scan code; never the ticket token): it goes only
+ * into the pass the holder asked for, never into logs, audit metadata,
+ * errors or identifiers.
  */
 
 export type WalletCoordinates = { latitude: number; longitude: number };

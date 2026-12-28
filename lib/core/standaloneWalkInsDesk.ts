@@ -62,12 +62,12 @@ export async function loadWalkInFormForUser(actorUserId: string | null, input: u
 export type AddedWalkIn = { result: CheckInResultData; placesTaken: number; capacity: number | null; overridden: boolean; emailed: boolean };
 
 /**
- * The desk result for a walk-in this request added. Its ticket code goes to
+ * The desk result for a walk-in this request added. Its check-in code goes to
  * the signed-in desk for the badge (the web print flow); the mobile DTO
  * never carries it.
  */
 async function addedWalkInResult(rsvpId: string, checkedInAt: Date, day: CheckInDay | null): Promise<CheckInResultData | null> {
-  const rsvp = await prisma.rSVP.findUnique({ where: { id: rsvpId }, select: { id: true, guestName: true, guestEmail: true, status: true, checkInToken: true, checkedInAt: true, answers: { include: { field: { select: { key: true, label: true } } } } } });
+  const rsvp = await prisma.rSVP.findUnique({ where: { id: rsvpId }, select: { id: true, guestName: true, guestEmail: true, status: true, scanCode: true, checkedInAt: true, answers: { include: { field: { select: { key: true, label: true } } } } } });
   if (!rsvp) return null;
   return {
     rsvpId: rsvp.id,
@@ -76,7 +76,7 @@ async function addedWalkInResult(rsvpId: string, checkedInAt: Date, day: CheckIn
     status: rsvp.status,
     alreadyCheckedIn: false,
     checkedInAt: checkedInAt.toISOString(),
-    checkInQrToken: rsvp.checkInToken,
+    checkInQrToken: rsvp.scanCode,
     checkInDetails: getCheckInDetails(rsvp.answers),
     registrationDetails: getRegistrationDetails(rsvp.answers),
     teamName: null,

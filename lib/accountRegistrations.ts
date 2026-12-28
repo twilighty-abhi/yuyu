@@ -137,6 +137,7 @@ const rsvpSelect = {
   speakerId: true,
   checkedInAt: true,
   checkInToken: true,
+  scanCode: true,
   createdAt: true,
   // Team events (docs/TEAMS.md): the name, and whether this registration leads it.
   team: { select: { id: true, name: true, leaderRsvpId: true } },

@@ -199,7 +199,9 @@ describe("pass scanning at the desk", () => {
     const email = `ticket-${suffix}@example.test`;
     const ticket = await prisma.rSVP.create({ data: { eventId: events.outside, attendeeKey: `guest:${email}`, guestEmail: email, guestName: "Fay Ticket", status: RsvpStatus.CONFIRMED } });
     const result = await checkInByTokenForUser(ownerId, desk(events.outside, ticket.checkInToken));
-    expect(result.ok && result.data).toMatchObject({ rsvpId: ticket.id, checkInQrToken: ticket.checkInToken });
+    // The desk gets the ticket's check-in code for the badge, never the ticket token.
+    expect(result.ok && result.data).toMatchObject({ rsvpId: ticket.id, checkInQrToken: ticket.scanCode });
+    expect(JSON.stringify(result)).not.toContain(ticket.checkInToken);
     // A ticket from another event keeps its own message.
     expect(await checkInByTokenForUser(ownerId, desk(events.main, ticket.checkInToken))).toEqual({ ok: false, error: "This ticket is not for this event." });
   });
@@ -216,8 +218,8 @@ describe("pass scanning at the desk", () => {
     const event = { id: events.main, organisationId, eventGroupId: groupId };
     expect(await resolvePassScanCode(event, "not-a-pass-code")).toEqual({ kind: "unknown" });
     expect(await resolvePassScanCode({ ...event, eventGroupId: null }, generateScanCode())).toEqual({ kind: "unknown" });
-    expect(badgeQrValue({ checkInToken: "ticket", pass: null })).toBe("ticket");
-    expect(badgeQrValue({ checkInToken: "ticket", pass: { scanCode: "yyp_code" } })).toBe("yyp_code");
+    expect(badgeQrValue({ scanCode: "yyp_t_code", pass: null })).toBe("yyp_t_code");
+    expect(badgeQrValue({ scanCode: "yyp_t_code", pass: { scanCode: "yyp_code" } })).toBe("yyp_code");
   });
 });
 
@@ -276,9 +278,12 @@ describe("pass scanning at the PIN station", () => {
       expect(JSON.stringify(body)).not.toContain(email);
     }
 
-    // Scanning the ticket itself may print it on a badge.
-    const scanned = await call({ action: "previewToken", rawInput: ticket.checkInToken });
-    expect(scanned).toMatchObject({ ok: true, data: { rsvpId: ticket.id, checkInQrToken: ticket.checkInToken, email } });
+    // Scanning the ticket itself may print its check-in code on a badge, never the ticket token.
+    for (const rawInput of [ticket.scanCode, ticket.checkInToken]) {
+      const scanned = await call({ action: "previewToken", rawInput });
+      expect(scanned).toMatchObject({ ok: true, data: { rsvpId: ticket.id, checkInQrToken: ticket.scanCode, email } });
+      expect(JSON.stringify(scanned)).not.toContain(ticket.checkInToken);
+    }
     stationCookie.value = "";
   });
 });
@@ -318,10 +323,12 @@ describe("pass scanning on check-in lists and offline", () => {
     expect(outsideRow?.passScanCodeHash).toBeNull();
     expect(JSON.stringify(outside)).not.toContain(ticket.checkInToken);
     expect(outside.ok && outside.data!.isGrouped).toBe(false);
-    // The mobile roster keeps the raw values for now, next to the hashes.
-    const mobile = await downloadOfflineCheckInRosterForUser(ownerId, { organisationSlug: orgSlug, eventId: events.talk }, { includeRawTokens: true });
+    // The mobile roster keeps the raw check-in codes for now, next to the hashes; never the ticket token.
+    const mobile = await downloadOfflineCheckInRosterForUser(ownerId, { organisationSlug: orgSlug, eventId: events.talk }, { includeRawScanCodes: true });
     const mobileRow = mobile.ok ? mobile.data!.rows.find((item) => item.rsvpId === rsvp.id) : undefined;
-    expect(mobileRow).toMatchObject({ passScanCode: pass.scanCode, ticketToken: rsvp.checkInToken, passScanCodeHash: sha256(pass.scanCode), ticketTokenHash: sha256(rsvp.checkInToken) });
+    expect(mobileRow).toMatchObject({ passScanCode: pass.scanCode, scanCode: rsvp.scanCode, passScanCodeHash: sha256(pass.scanCode), ticketTokenHash: sha256(rsvp.checkInToken), scanCodeHash: sha256(rsvp.scanCode) });
+    expect(mobileRow).not.toHaveProperty("ticketToken");
+    expect(JSON.stringify(mobile)).not.toContain(rsvp.checkInToken);
   });
 });
 

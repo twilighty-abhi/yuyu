@@ -9,7 +9,7 @@ import {
 } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { setRsvpChangeReason } from "@/lib/rsvpStatusHistory";
-import { DEFAULT_MAX_LENGTH, OTHER_MAX_LENGTH, parseFieldSettings, visibleFieldKeys } from "@/lib/registrationFields";
+import { ANSWER_CHOICES_MAX, ANSWER_DATE_TEXT_MAX, ANSWER_NUMBER_TEXT_MAX, ANSWER_PHONE_TEXT_MAX, DEFAULT_MAX_LENGTH, EMAIL_ANSWER_MAX_LENGTH, OTHER_MAX_LENGTH, isBasicEmailAddress, parseFieldSettings, visibleFieldKeys } from "@/lib/registrationFields";
 import {
   isValidAttendeeName,
   isValidStoredAttendeeName,
@@ -525,14 +525,10 @@ function normalizeEmailBasic(v: string) {
   return v.trim().toLowerCase();
 }
 
-function isBasicEmail(v: string) {
-  // Simple sanity check; not RFC-perfect by design.
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
-}
-
 function coerceFiniteNumber(v: unknown): number | null {
   if (typeof v === "number") return Number.isFinite(v) ? v : null;
   if (typeof v === "string") {
+    if (v.length > ANSWER_NUMBER_TEXT_MAX) return null;
     const n = Number(v);
     return Number.isFinite(n) ? n : null;
   }
@@ -543,7 +539,7 @@ function coerceDate(v: unknown): Date | null {
   if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v;
   if (typeof v === "string") {
     const s = v.trim();
-    if (!s) return null;
+    if (!s || s.length > ANSWER_DATE_TEXT_MAX) return null;
     const d = new Date(s);
     return Number.isNaN(d.getTime()) ? null : d;
   }
@@ -608,11 +604,15 @@ export function validateAndNormalizeAnswers(params: {
         const s = typeof raw === "string" ? normalizeEmailBasic(raw) : "";
         if (f.required && !s) return { error: `${f.label} is required.` };
         if (!s) break;
-        if (!isBasicEmail(s)) return { error: `${f.label} must be a valid email.` };
+        // The length is checked before the shape, so the shape check only ever sees a short value.
+        if (s.length > EMAIL_ANSWER_MAX_LENGTH) return { error: `${f.label} must be at most ${EMAIL_ANSWER_MAX_LENGTH} characters.` };
+        if (!isBasicEmailAddress(s)) return { error: `${f.label} must be a valid email.` };
         rows.push({ fieldId: f.id, valueText: s });
         break;
       }
       case RegistrationFieldType.PHONE: {
+        // Longer than any phone number however it is spaced: refused before it is normalised.
+        if (typeof raw === "string" && raw.length > ANSWER_PHONE_TEXT_MAX) return { error: `${f.label} must be a valid phone number (include country code).` };
         const s = typeof raw === "string" ? normalizeInternationalPhone(raw) : "";
         if (f.required && !s) return { error: `${f.label} is required.` };
         if (!s) break;
@@ -632,6 +632,8 @@ export function validateAndNormalizeAnswers(params: {
           if (!settings.allowOther) return { error: `${f.label} must be one of the available options.` };
           if (s.length > OTHER_MAX_LENGTH) return { error: `${f.label}: keep "Other" under ${OTHER_MAX_LENGTH} characters.` };
         }
+        // A choice question saved without options takes any text; keep it to the length of a choice.
+        if (opts.length === 0 && s.length > OTHER_MAX_LENGTH) return { error: `${f.label} must be at most ${OTHER_MAX_LENGTH} characters.` };
         rows.push({ fieldId: f.id, valueText: s });
         break;
       }
@@ -639,6 +641,8 @@ export function validateAndNormalizeAnswers(params: {
         const opts = optionsFromJson(f.options);
         const arr =
           Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : [];
+        // More values than a question can offer: refused before they are compared with the options.
+        if (arr.length > ANSWER_CHOICES_MAX) return { error: `${f.label} contains an invalid option.` };
         const picked = arr.map((s) => s.trim()).filter(Boolean);
         if (f.required && picked.length === 0) {
           return { error: `${f.label} is required.` };
@@ -652,6 +656,7 @@ export function validateAndNormalizeAnswers(params: {
           return { error: `${f.label} contains an invalid option.` };
         }
         if (others.some((s) => s.length > OTHER_MAX_LENGTH)) return { error: `${f.label}: keep "Other" under ${OTHER_MAX_LENGTH} characters.` };
+        if (opts.length === 0 && unique.some((s) => s.length > OTHER_MAX_LENGTH)) return { error: `${f.label} contains an invalid option.` };
         for (const s of unique) {
           rows.push({ fieldId: f.id, valueText: s });
         }

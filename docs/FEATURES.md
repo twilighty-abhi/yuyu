@@ -110,7 +110,7 @@ Roadmap 4.1. Off by default (roadmap rule 1): an organiser with **Publish and sc
 
 - Guest registration by name/email and registration for signed-in users.
 - Custom registration questions: text, textarea, email, phone, select, multiselect, radio, checkbox, number, and date.
-- Per-question help text, placeholders, and settings: length, number and date limits, maximum selections, an "Other" answer, and "show only if" logic based on an earlier choice or yes/no question. Question keys are generated from the question text and never shown. The server enforces every setting and drops answers to questions hidden by logic.
+- Per-question help text, placeholders, and settings: length, number and date limits, maximum selections, an "Other" answer, and "show only if" logic based on an earlier choice or yes/no question. Question keys are generated from the question text and never shown. The server enforces every setting and drops answers to questions hidden by logic. A form can have up to 300 questions (`MAX_EVENT_QUESTIONS`, `lib/registrationFields.ts`; checked when a question is added, so an older, larger form keeps working), and one registration carries at most 500 answers.
 - Required-field and option validation on the server.
 - Duplicate RSVP prevention per event or instance.
 - Capacity-aware confirmation and waitlisting.

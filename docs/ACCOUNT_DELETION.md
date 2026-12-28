@@ -173,8 +173,14 @@ Both need the fresh super-admin step-up and are rate limited per admin.
    - Signed in to another account, the answer is a refusal that says only
      that the link was not requested from this account. **Use a different
      account** signs out and returns to the page after the next sign-in.
-   - A refused attempt does not use up the link: the account that asked can
-     still confirm within the hour.
+   - Neither of those refusals uses up the link: the account that asked can
+     still confirm within the hour. A session that ended after the page
+     rendered gets the signed-out answer with `reauthRequired`, and the form
+     offers **Sign in to continue**.
+   - A refusal to the right account because the address can no longer be
+     taken (another account has it, or it is the reserved address) ends the
+     request: the link is used up and `pendingEmail` is cleared, so
+     Account → Email no longer waits for it.
    - The page does not look the link up when it is opened; only the button
      does (opening the page changes nothing).
 

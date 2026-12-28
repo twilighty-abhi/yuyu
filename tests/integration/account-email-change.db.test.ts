@@ -93,7 +93,9 @@ describe.sequential("account email change", () => {
     const rival = await prisma.user.create({ data: { email: address("contested") } });
     userIds.push(rival.id);
     expect((await confirmEmailChange(token, person.id)).ok).toBe(false);
-    expect((await prisma.user.findUniqueOrThrow({ where: { id: person.id } })).email).toBe(person.email);
+    // That refusal ends the request: the link is used up, so the account stops waiting for the address.
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: person.id }, select: { email: true, pendingEmail: true } })).toEqual({ email: person.email, pendingEmail: null });
+    expect(await prisma.verificationToken.count({ where: { identifier: `email-change:${person.id}` } })).toBe(0);
 
     await requestEmailChange(person.id, { email: address("later") });
     const later = await linkTokenFor(person.id);
@@ -118,7 +120,7 @@ describe.sequential("account email change", () => {
 
     // Signed out: the same answer for a real link and for one that never existed.
     const signedOut = await confirmEmailChange(token, null);
-    expect(signedOut).toEqual({ ok: false, error: EMAIL_CHANGE_SIGN_IN_REQUIRED });
+    expect(signedOut).toEqual({ ok: false, error: EMAIL_CHANGE_SIGN_IN_REQUIRED, reauthRequired: true });
     expect(await confirmEmailChange(token, undefined)).toEqual(signedOut);
     expect(await confirmEmailChange(token, "")).toEqual(signedOut);
     expect(await confirmEmailChange("0".repeat(64), null)).toEqual(signedOut);
@@ -154,7 +156,8 @@ describe.sequential("account email change", () => {
       const { token } = await linkTokenFor(person.id);
       process.env.SUPER_ADMIN_EMAIL = address("operator");
       expect((await confirmEmailChange(token, person.id)).ok).toBe(false);
-      expect((await prisma.user.findUniqueOrThrow({ where: { id: person.id } })).email).toBe(person.email);
+      expect(await prisma.user.findUniqueOrThrow({ where: { id: person.id }, select: { email: true, pendingEmail: true } })).toEqual({ email: person.email, pendingEmail: null });
+      expect(await prisma.verificationToken.count({ where: { identifier: `email-change:${person.id}` } })).toBe(0);
     } finally {
       if (previous === undefined) delete process.env.SUPER_ADMIN_EMAIL;
       else process.env.SUPER_ADMIN_EMAIL = previous;

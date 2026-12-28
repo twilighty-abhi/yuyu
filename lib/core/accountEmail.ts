@@ -88,10 +88,13 @@ export const EMAIL_CHANGE_OTHER_ACCOUNT = "This link was not requested from the 
  * mailbox and `actorUserId` (the caller's verified session) proves the
  * account: it must be the user the link was issued for. A signed-out caller
  * gets the same answer for any link, and a refused attempt leaves the link
- * unused, so the right account can still confirm within the hour.
+ * unused, so the right account can still confirm within the hour. A refusal
+ * because the address can no longer be taken (another account has it, or it
+ * is the reserved one) ends the request instead: the link is used up and the
+ * pending address cleared, so Account → Email stops waiting for it.
  */
 export async function confirmEmailChange(rawToken: unknown, actorUserId: string | null | undefined, now: Date = new Date()): Promise<ActionResult<{ email: string }>> {
-  if (!actorUserId) return { ok: false, error: EMAIL_CHANGE_SIGN_IN_REQUIRED };
+  if (!actorUserId) return { ok: false, error: EMAIL_CHANGE_SIGN_IN_REQUIRED, reauthRequired: true };
   if (!isLinkTokenShape(rawToken)) return { ok: false, error: INVALID_LINK };
   const tokenHash = hashLinkToken(rawToken);
   const link = await prisma.verificationToken.findUnique({ where: { token: tokenHash }, select: { identifier: true, expires: true } });
@@ -107,9 +110,12 @@ export async function confirmEmailChange(rawToken: unknown, actorUserId: string 
       if (consumed.count !== 1 || !user?.pendingEmail || user.deleteScheduledAt) return { error: INVALID_LINK };
       const newEmail = user.pendingEmail;
       // Reserved when the change was requested; checked again in case the setting changed since.
-      if (isSuperAdminAddress(newEmail)) return { error: INVALID_LINK };
-      const taken = await tx.user.findFirst({ where: { email: { equals: newEmail, mode: "insensitive" }, id: { not: userId } }, select: { id: true } });
-      if (taken) return { error: "That address is already used by another account." };
+      const taken = isSuperAdminAddress(newEmail) ? null : await tx.user.findFirst({ where: { email: { equals: newEmail, mode: "insensitive" }, id: { not: userId } }, select: { id: true } });
+      if (taken || isSuperAdminAddress(newEmail)) {
+        // The link is already used up and this address can never be confirmed: end the request too.
+        await tx.user.update({ where: { id: userId }, data: { pendingEmail: null } });
+        return { error: taken ? "That address is already used by another account." : INVALID_LINK };
+      }
       await tx.user.update({
         where: { id: userId },
         data: { email: newEmail, emailVerified: now, pendingEmail: null, sessionVersion: { increment: 1 } },

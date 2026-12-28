@@ -43,7 +43,7 @@ vi.mock("@/lib/email/preferences", () => ({ deliveryPreference: async () => ({ o
 vi.mock("@/lib/email/passwordReset", () => ({ sendPasswordResetEmail: mocks.passwordReset }));
 vi.mock("@/lib/email/emailVerification", () => ({ sendEmailVerificationEmail: mocks.verification }));
 
-import { deliverOutboxBatch, deliverOutboxBatchWithCount } from "@/lib/outbox";
+import { deliverOutboxBatch, deliverOutboxBatchWithCount, shareOutboxBatch } from "@/lib/outbox";
 
 // Expected links below use this base URL; pin it so a release environment's
 // NEXT_PUBLIC_BASE_URL cannot change them.
@@ -398,7 +398,7 @@ describe("event broadcast delivery", () => {
     }));
   });
 
-  it("claims account emails first, then the rest in the order of the per-organisation ranking", async () => {
+  it("claims account emails first, then the rest in the order of the per-owner ranking", async () => {
     const reset = message({ id: "reset_1", kind: "password-reset", createdAt: new Date("2030-01-02T00:00:00Z") });
     const rest = ["ticket_0", "bulk_0", "ticket_1"].map((id) => message({ id, kind: id.startsWith("bulk") ? "attendance-check" : "rsvp-confirmation" }));
     mocks.findMany.mockImplementation(async ({ where, take }: { where: { kind?: { in?: string[] }; id?: { in: string[] } }; take?: number }) =>
@@ -410,22 +410,37 @@ describe("event broadcast delivery", () => {
     const account = mocks.findMany.mock.calls[0]![0];
     expect(account.where.kind.in).toEqual(expect.arrayContaining(["password-reset", "email-verification", "collaborator-invite"]));
     expect(account.where.kind.in).not.toContain("rsvp-confirmation");
-    // One ranking query for the rest of the batch: turns per organisation, tiers within one.
+    // One ranking query for the other mail: turns per owner, the owner's organisations inside a turn, tiers within one.
     expect(mocks.queryRaw).toHaveBeenCalledOnce();
     const [strings, ...values] = mocks.queryRaw.mock.calls[0]! as [TemplateStringsArray, ...unknown[]];
     expect(strings.join("?")).toContain('PARTITION BY m."organisationId"');
+    expect(strings.join("?")).toContain('PARTITION BY "sharer"');
     expect(strings.join("?")).toContain('"lastServedAt" ASC NULLS FIRST');
-    expect(values.at(-1)).toBe(3);
+    // A whole batch is ranked, so the query knows whether other mail is waiting.
+    expect(values.at(-1)).toBe(4);
     const claimed = mocks.updateMany.mock.calls.slice(2).map(([args]) => args.where.id);
     expect(claimed).toEqual(["reset_1", "ticket_0", "bulk_0", "ticket_1"]);
   });
 
-  it("does not query later tiers when account email fills the batch", async () => {
-    mocks.findMany.mockResolvedValueOnce([message({ id: "a", kind: "password-reset" }), message({ id: "b", kind: "email-verification" })]);
+  it("shares the batch with other mail when account email alone would fill it", async () => {
+    const account = [message({ id: "a", kind: "password-reset" }), message({ id: "b", kind: "email-verification" })];
+    const rest = [message({ id: "t1", kind: "rsvp-confirmation" }), message({ id: "t2", kind: "rsvp-confirmation" })];
+    mocks.findMany.mockImplementation(async ({ where }: { where: { id?: { in: string[] } } }) => (where.id ? rest : account));
+    mocks.queryRaw.mockResolvedValue(rest.map(({ id }) => ({ id })));
     mocks.updateMany.mockResolvedValue({ count: 0 });
     await deliverOutboxBatch(2);
-    expect(mocks.findMany).toHaveBeenCalledTimes(1);
-    expect(mocks.queryRaw).not.toHaveBeenCalled();
+    expect(mocks.updateMany.mock.calls.slice(2).map(([args]) => args.where.id)).toEqual(["a", "t1"]);
+  });
+
+  it("alternates the two classes and lets one use what the other leaves", () => {
+    const account = ["a1", "a2", "a3", "a4", "a5", "a6"];
+    const tenant = ["t1", "t2", "t3", "t4", "t5", "t6"];
+    expect(shareOutboxBatch(account, tenant, 6, true)).toEqual(["a1", "t1", "a2", "t2", "a3", "t3"]);
+    expect(shareOutboxBatch(account, tenant, 5, false)).toEqual(["t1", "a1", "t2", "a2", "t3"]);
+    expect(shareOutboxBatch(account, ["t1"], 6, true)).toEqual(["a1", "t1", "a2", "a3", "a4", "a5"]);
+    expect(shareOutboxBatch(["a1"], tenant, 6, false)).toEqual(["t1", "a1", "t2", "t3", "t4", "t5"]);
+    expect(shareOutboxBatch(account, [], 4, false)).toEqual(["a1", "a2", "a3", "a4"]);
+    expect(shareOutboxBatch([], [], 4, true)).toEqual([]);
   });
 
   it("returns new-kind emails an older release failed as unknown to the queue, once", async () => {

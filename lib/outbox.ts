@@ -24,7 +24,7 @@ import { describeOperationalError } from "@/lib/redactSensitiveText";
 import { logOpsError, reportOpsAlert } from "@/lib/opsAlerts";
 import { isSmtpConnectionError, isSmtpErrorBeforeMessage } from "@/lib/email/sendRate";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
-import { markOrganisationsServed } from "@/lib/deliveryTurn";
+import { accountMailGoesFirst, markEmailClassServed, markOrganisationsServed } from "@/lib/deliveryTurn";
 import { queueRegistrationApprovedPush } from "@/lib/push/notify";
 import { deliveryPreference } from "@/lib/email/preferences";
 import { isAnonymisedEmail } from "@/lib/personalData/placeholder";
@@ -207,9 +207,10 @@ type EventBroadcastTestPayload = { to: string; eventId: string; subject: string;
  * Every enqueue helper records the organisation the message is about
  * (OutboxMessage.organisationId), looked up from the payload's registration,
  * team, booking, submission or event with the caller's client, so it sees rows
- * created in the same transaction. Delivery takes turns between organisations
- * (dueMessages). Account mail (reset, verification, collaborator invites) has
- * no organisation; neither has a decline notice, which carries no reference.
+ * created in the same transaction. Delivery takes turns between owners and,
+ * for one owner, between that owner's organisations (dueMessages). Account
+ * mail (reset, verification, collaborator invites) has no organisation;
+ * neither has a decline notice, which carries no reference.
  */
 
 type OrganisationRow = { event: { organisationId: string } | null; eventInstance: { series: { organisationId: string } } | null } | null;
@@ -994,34 +995,67 @@ export const BULK_OUTBOX_KINDS: readonly string[] = ["event-broadcast", "attenda
  * email verification, collaborator invitations, a new address's confirmation
  * link, the Keep my account link of a pending deletion and the one-hour link
  * a guest asks for at /my-data (lib/accountLifecycleMail.ts).
- * They go before every other
- * kind, so a burst of sign-up confirmations (a full venue registering at once)
- * can never hold back someone trying to sign in. Reset and verification links
- * also expire within the hour.
+ * They are their own class in dueMessages: sent ahead of other mail, at
+ * least every second send while other mail waits, so a burst of sign-up
+ * confirmations (a full venue registering at once) can never hold back
+ * someone trying to sign in. Reset and verification links also expire
+ * within the hour.
  */
 export const ACCOUNT_OUTBOX_KINDS: readonly string[] = ["password-reset", "email-verification", "collaborator-invite", EMAIL_CHANGE_VERIFICATION_KIND, ACCOUNT_DELETION_SCHEDULED_KIND, GUEST_DATA_LINK_KIND];
 
 /**
- * Due messages. Account access kinds go first, oldest first. Everything else
- * takes turns between organisations (OutboxMessage.organisationId; rows
- * without one form one group): each organisation's oldest message, then each
- * one's second, and so on. Within one organisation the tiers still hold:
+ * Puts one batch together from the two classes of due mail, each already in
+ * its own order. While both wait they alternate, so account mail takes at
+ * most half of any run of sends (rounded up when it starts) and so does
+ * everything else; once one class runs out the other uses the rest.
+ */
+export function shareOutboxBatch<T>(account: readonly T[], tenant: readonly T[], take: number, accountFirst: boolean): T[] {
+  const batch: T[] = [];
+  let a = 0;
+  let t = 0;
+  let accountNext = accountFirst;
+  while (batch.length < take && (a < account.length || t < tenant.length)) {
+    const fromAccount = a < account.length && (accountNext || t >= tenant.length);
+    batch.push(fromAccount ? account[a++]! : tenant[t++]!);
+    accountNext = !fromAccount;
+  }
+  return batch;
+}
+
+/**
+ * Due messages (docs/DECISIONS.md, 2026-12-28 and 2027-01-03).
+ *
+ * Two classes. Account access kinds, oldest first, and everything else in
+ * the order below. If only one class is waiting it uses the whole batch.
+ * While both wait they alternate (shareOutboxBatch), account mail first
+ * unless account mail was the class that used a send last (accountMailGoesFirst), so
+ * a password reset still leaves with the next send or the one after, and a
+ * burst of account mail can never hold back tickets, or the other way round.
+ *
+ * Everything else takes turns between owners. Organisations whose first
+ * owner (the earliest OWNER membership) is the same account share one turn,
+ * so creating more organisations never earns a larger share of the send
+ * rate. Rows without an organisation form one group, and rows of
+ * organisations that no longer have an owner (deleted ones) another. Inside
+ * an owner's turn that owner's organisations take turns in the same way:
+ * each organisation's first message, then each one's second, the organisation
+ * served least recently first. Within one organisation the tiers still hold:
  * transactional kinds (tickets, bookings, team and submission emails), then
  * guests' own sign-up confirmations, "sign in to register" notices and
  * certificate links (sent because someone typed an address on a public form),
- * then bulk kinds. Within a turn, organisations served least recently go
- * first. So one organisation's backlog, such as a flood of anonymous
- * sign-ups to one public event or a large broadcast, only delays that
- * organisation's own mail (docs/DECISIONS.md, 2027-01-03).
+ * then bulk kinds. Within a turn, owners served least recently go first
+ * (the latest DeliveryTurn time of any organisation whose first owner the
+ * account is, with or without mail due now). So one
+ * owner's backlog, such as a flood of anonymous sign-ups to public events or
+ * a large broadcast, only delays that owner's own mail.
  */
 async function dueMessages(take: number) {
   const now = new Date();
   const account = await prisma.outboxMessage.findMany({
     where: { status: OutboxStatus.PENDING, availableAt: { lte: now }, kind: { in: [...ACCOUNT_OUTBOX_KINDS] } },
-    orderBy: { createdAt: "asc" },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     take,
   });
-  if (account.length >= take) return account;
   const tier = Prisma.sql`CASE
     WHEN "kind" IN (${Prisma.join([...BULK_OUTBOX_KINDS])}) THEN 3
     WHEN "kind" = 'rsvp-confirmation' AND ("payload"->>'guestInitiated') = 'true' THEN 2
@@ -1029,24 +1063,64 @@ async function dueMessages(take: number) {
     WHEN "kind" = 'feedback-certificate' THEN 2
     WHEN "kind" = 'follower-confirm' THEN 2
     ELSE 1 END`;
-  // Within a turn, the organisation served least recently goes first
-  // (DeliveryTurn, lib/deliveryTurn.ts), so with more organisations than one
-  // batch holds every one is still reached within a few batches.
+  // "place": the message's position in its own organisation. "turn": its
+  // position in its owner's group, the owner's organisations alternating by
+  // place. Both the organisation and the owner served least recently go
+  // first (DeliveryTurn, lib/deliveryTurn.ts), so with more of either than
+  // one batch holds every one is still reached within a few batches. The
+  // owner lookups run once per organisation and once per owner with due
+  // mail, never per message. A message's turn is never smaller than its
+  // place, and a batch never reaches past turn `take`, so only each
+  // organisation's first `take` messages are ranked the second time.
   const turns = await prisma.$queryRaw<{ id: string }[]>`
-    SELECT "id" FROM (
-      SELECT m."id", m."createdAt", ${tier} AS "tier", t."lastServedAt",
-        ROW_NUMBER() OVER (PARTITION BY m."organisationId" ORDER BY ${tier}, m."createdAt", m."id") AS "turn"
+    WITH "due" AS (
+      SELECT m."id", m."createdAt", m."organisationId", ${tier} AS "tier", t."lastServedAt",
+        ROW_NUMBER() OVER (PARTITION BY m."organisationId" ORDER BY ${tier}, m."createdAt", m."id") AS "place"
       FROM "OutboxMessage" AS m
       LEFT JOIN "DeliveryTurn" AS t ON t."queue" = 'email' AND t."organisationId" = COALESCE(m."organisationId", '')
       WHERE m."status" = 'PENDING' AND m."availableAt" <= ${sqlUtcTimestamp(now)}
         AND m."kind" NOT IN (${Prisma.join([...ACCOUNT_OUTBOX_KINDS])})
-    ) AS "due"
-    ORDER BY "turn", "tier", "lastServedAt" ASC NULLS FIRST, "createdAt", "id"
-    LIMIT ${take - account.length}`;
+    ), "dueOrganisation" AS (
+      SELECT o."organisationId", (
+        SELECT ms."userId" FROM "Membership" AS ms
+        WHERE ms."organisationId" = o."organisationId" AND ms."role" = 'OWNER'
+        ORDER BY ms."createdAt", ms."id" LIMIT 1
+      ) AS "ownerId"
+      FROM (SELECT DISTINCT "organisationId" FROM "due" WHERE "organisationId" IS NOT NULL) AS o
+    ), "dueOwner" AS (
+      SELECT o."ownerId", (
+        SELECT MAX(t."lastServedAt") FROM "Membership" AS ms
+        JOIN "DeliveryTurn" AS t ON t."queue" = 'email' AND t."organisationId" = ms."organisationId"
+        WHERE ms."userId" = o."ownerId" AND ms."role" = 'OWNER'
+          AND NOT EXISTS (
+            SELECT 1 FROM "Membership" AS e
+            WHERE e."organisationId" = ms."organisationId" AND e."role" = 'OWNER'
+              AND (e."createdAt", e."id") < (ms."createdAt", ms."id")
+          )
+      ) AS "servedAt"
+      FROM (SELECT DISTINCT "ownerId" FROM "dueOrganisation" WHERE "ownerId" IS NOT NULL) AS o
+    ), "shared" AS (
+      SELECT d."id", d."createdAt", d."tier", d."lastServedAt", d."place", w."servedAt" AS "ownerServedAt",
+        CASE WHEN d."organisationId" IS NULL THEN '' WHEN o."ownerId" IS NULL THEN '-' ELSE 'u:' || o."ownerId" END AS "sharer"
+      FROM "due" AS d
+      LEFT JOIN "dueOrganisation" AS o ON o."organisationId" = d."organisationId"
+      LEFT JOIN "dueOwner" AS w ON w."ownerId" = o."ownerId"
+      WHERE d."place" <= ${take}
+    ), "ranked" AS (
+      SELECT "id", "createdAt", "tier",
+        COALESCE("ownerServedAt", MAX("lastServedAt") OVER (PARTITION BY "sharer")) AS "servedAt",
+        ROW_NUMBER() OVER (PARTITION BY "sharer" ORDER BY "place", "tier", "lastServedAt" ASC NULLS FIRST, "createdAt", "id") AS "turn"
+      FROM "shared"
+    )
+    SELECT "id" FROM "ranked"
+    ORDER BY "turn", "tier", "servedAt" ASC NULLS FIRST, "createdAt", "id"
+    LIMIT ${take}`;
   if (turns.length === 0) return account;
   const rows = await prisma.outboxMessage.findMany({ where: { id: { in: turns.map((row) => row.id) } } });
   const byId = new Map(rows.map((row) => [row.id, row]));
-  return [...account, ...turns.flatMap((row) => byId.get(row.id) ?? [])];
+  const tenant = turns.flatMap((row) => byId.get(row.id) ?? []);
+  if (account.length === 0) return tenant;
+  return shareOutboxBatch(account, tenant, take, await accountMailGoesFirst());
 }
 
 /**
@@ -1234,7 +1308,10 @@ async function deliverBatch(limit: number, options: OutboxBatchOptions): Promise
       stopped = "budget";
       break;
     }
-    if (!ACCOUNT_OUTBOX_KINDS.includes(message.kind)) await markOrganisationsServed("email", [message.organisationId]);
+    const accountMail = ACCOUNT_OUTBOX_KINDS.includes(message.kind);
+    if (!accountMail) await markOrganisationsServed("email", [message.organisationId]);
+    // Set when the message goes back to the queue as it was: its class has then not used its turn.
+    let returnedUnsent = false;
 
     try {
       const removeAfterDelivery = containsCapability(message.kind, message.payload);
@@ -1889,6 +1966,7 @@ async function deliverBatch(limit: number, options: OutboxBatchOptions): Promise
         });
         failed += 1;
         stopped = "connection";
+        returnedUnsent = true;
         break;
       }
       // A refusal about this recipient's mailbox (docs/EMAIL_BOUNCES.md). A
@@ -1943,6 +2021,12 @@ async function deliverBatch(limit: number, options: OutboxBatchOptions): Promise
         stopped = "connection";
         break;
       }
+    } finally {
+      // The class used one of this pass's sends (handed over, bounced, failed
+      // with an attempt, or dropped), so the other class starts the next
+      // batch. Counting only handed-over mail would let a class whose
+      // messages keep being dropped or refused start every batch.
+      if (!returnedUnsent) await markEmailClassServed(accountMail ? "account" : "tenant");
     }
   }
   await finishDeliveryCounts(tally, bounced > 0);

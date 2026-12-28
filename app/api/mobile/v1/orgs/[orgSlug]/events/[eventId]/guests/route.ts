@@ -4,6 +4,7 @@ import { eventRoute } from "@/lib/mobile/eventRoute";
 import { mobileActionError, mobileError, mobileOk, parseJsonBody, parseQuery } from "@/lib/mobile/http";
 import { canSeeGuests, listGuests, loadGuest } from "@/lib/mobile/organiser";
 import { guestSchema } from "@/lib/mobile/schemas";
+import { submittedAnswersSchema } from "@/lib/registrationFields";
 
 const querySchema = z.object({
   status: z.enum(["ALL", "CONFIRMED", "WAITLISTED", "PENDING_APPROVAL", "REJECTED"]).default("ALL"),
@@ -25,7 +26,7 @@ export const GET = eventRoute("GET /api/mobile/v1/orgs/:orgSlug/events/:eventId/
 const addSchema = z.object({
   name: z.string().max(200),
   email: z.string().max(320),
-  answers: z.record(z.string(), z.unknown()).optional(),
+  answers: submittedAnswersSchema.optional(),
 }).strict();
 
 /** Add a guest exactly as the dashboard's "Add attendee" (addManualRsvp). */

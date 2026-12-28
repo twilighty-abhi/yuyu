@@ -111,11 +111,21 @@ function typedAddress(value: string | undefined): string | null {
   return address.includes("@") && address.length <= 320 ? address : null;
 }
 
-/** Every bare address in a header value (`a <b@c>, d@e`), lower case. */
-function headerAddresses(value: string): string[] {
+/**
+ * Only the start of a header value is searched for addresses, and only the
+ * first few envelope headers of a message are read: a real report has one or
+ * two, each far shorter. Together these bound the work for one message.
+ */
+const MAX_HEADER_ADDRESS_TEXT = 2 * MAX_FIELD_LENGTH;
+const MAX_ENVELOPE_HEADERS = 8;
+
+/** The bare addresses in a header value (`a <b@c>, d@e`), lower case; at most `limit` of them. */
+function headerAddresses(value: string, limit: number = MAX_ADDRESSES): string[] {
   const found: string[] = [];
-  for (const match of value.matchAll(/<([^<>\s]+@[^<>\s]+)>|([^\s<>,;"]+@[^\s<>,;"]+)/g)) {
+  if (limit <= 0) return found;
+  for (const match of value.slice(0, MAX_HEADER_ADDRESS_TEXT).matchAll(/<([^<>\s]+@[^<>\s]+)>|([^\s<>,;"]+@[^\s<>,;"]+)/g)) {
     found.push((match[1] ?? match[2]!).toLowerCase());
+    if (found.length >= limit) break;
   }
   return found;
 }
@@ -157,8 +167,12 @@ export async function parseBounceReport(raw: ArrayBuffer | Uint8Array | string):
   const addAll = (values: string[]) => {
     for (const value of values) if (addresses.size < MAX_ADDRESSES) addresses.add(value);
   };
+  let envelopeHeaders = 0;
   for (const header of email.headers) {
-    if (ENVELOPE_HEADERS.has(header.key)) addAll(headerAddresses(header.value));
+    if (!ENVELOPE_HEADERS.has(header.key)) continue;
+    if (addresses.size >= MAX_ADDRESSES || envelopeHeaders >= MAX_ENVELOPE_HEADERS) break;
+    envelopeHeaders += 1;
+    addAll(headerAddresses(header.value, MAX_ADDRESSES - addresses.size));
   }
 
   let recipients: DsnRecipient[] | null = null;

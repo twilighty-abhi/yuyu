@@ -82,3 +82,42 @@ Both render nothing when database.caSecret.name is empty.
         path: ca.pem
 {{- end }}
 {{- end }}
+
+{{/*
+NetworkPolicy egress rule for DNS. Renders nothing when
+networkPolicy.egress.allowDns is false.
+*/}}
+{{- define "yuyu.networkPolicyDnsRule" -}}
+{{- $egress := .Values.networkPolicy.egress | default dict -}}
+{{- if $egress.allowDns -}}
+- ports:
+    - protocol: UDP
+      port: 53
+    - protocol: TCP
+      port: 53
+  {{- with $egress.dnsTo }}
+  to:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+NetworkPolicy egress rule for PostgreSQL and Redis. Call with
+(dict "backing" .Values.networkPolicy.egress.backingServices "ports" <list>).
+Without `to` (backingServices.allowAnyDestination=true) the ports are open to
+any address. Renders nothing when the port list is empty.
+*/}}
+{{- define "yuyu.networkPolicyBackingRule" -}}
+{{- if .ports -}}
+- ports:
+    {{- range .ports }}
+    - protocol: TCP
+      port: {{ . }}
+    {{- end }}
+  {{- with .backing.to }}
+  to:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- end }}

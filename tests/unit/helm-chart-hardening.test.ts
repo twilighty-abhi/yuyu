@@ -1,5 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { load } from "js-yaml";
+import { load, loadAll } from "js-yaml";
 import { describe, expect, it } from "vitest";
 
 const read = (file: string) => readFileSync(`charts/yuyu/${file}`, "utf8");
@@ -21,13 +22,25 @@ type Values = {
     resources: { limits: Record<string, string> };
     podSecurityContext: { runAsNonRoot: boolean; runAsUser: number };
   };
-  networkPolicy: { enabled: boolean };
+  networkPolicy: {
+    enabled: boolean;
+    ingress: { from: unknown[]; allowAllSources: boolean };
+    egress: {
+      allowDns: boolean;
+      dnsTo: unknown[];
+      backingServices: { to: unknown[]; allowAnyDestination: boolean; ports: number[] };
+      public: { enabled: boolean; cidr: string; except: string[]; ports: number[] };
+      rules: unknown[];
+    };
+    migrationEgress: { ports: number[]; rules: unknown[] };
+  };
   database: { caSecret: { name: string; key: string } };
 };
 const values = load(read("values.yaml")) as Values;
 
-// The chart is rendered by Helm, which CI does not run; these checks read the
-// templates and the defaults. `helm lint` and `helm template` were run by hand.
+// Most checks read the templates and the defaults. The "rendered" block at the
+// end runs `helm template` and is skipped where Helm is not installed (GitHub's
+// ubuntu runners have it).
 describe("Helm chart hardening", () => {
   it("mounts no Kubernetes API token in application or migration pods", () => {
     expect(values.automountServiceAccountToken).toBe(false);
@@ -53,9 +66,9 @@ describe("Helm chart hardening", () => {
     expect(values.migration.podSecurityContext).toMatchObject({ runAsNonRoot: true, runAsUser: 1000 });
   });
 
-  it("ships an optional NetworkPolicy template and image digest support", () => {
+  it("ships a NetworkPolicy that is on by default, and image digest support", () => {
     expect(existsSync("charts/yuyu/templates/networkpolicy.yaml")).toBe(true);
-    expect(values.networkPolicy.enabled).toBe(false);
+    expect(values.networkPolicy.enabled).toBe(true);
     expect(values.image.digest).toBe("");
     expect(read("templates/_helpers.tpl")).toMatch(/sha256:\[a-f0-9\]\{64\}/);
   });
@@ -82,5 +95,140 @@ describe("Helm chart hardening", () => {
       expect(template).toMatch(/include "yuyu\.databaseCaVolume"/);
     }
     expect(read("templates/_helpers.tpl")).toMatch(/mountPath: \/etc\/yuyu\/db-ca/);
+  });
+
+  it("makes the operator state the ingress sources and the backing services", () => {
+    const policy = read("templates/networkpolicy.yaml");
+    const { ingress, egress, migrationEgress } = values.networkPolicy;
+    // Nothing is open by default: no sources, no opt-out, and a render failure for each.
+    expect(ingress).toEqual({ from: [], allowAllSources: false });
+    expect(egress.backingServices).toEqual({ to: [], allowAnyDestination: false, ports: [5432, 6379] });
+    expect(policy).toMatch(/if and \(not \$ingress\.from\) \(not \$ingress\.allowAllSources\) \}\}\n\{\{- fail /);
+    expect(policy).toMatch(/if and \(not \$backing\.to\) \(not \$backing\.allowAnyDestination\) \}\}\n\{\{- fail /);
+    // Public egress leaves out private, carrier-grade NAT and link-local (metadata) ranges.
+    expect(egress.public.enabled).toBe(true);
+    expect(egress.public.cidr).toBe("0.0.0.0/0");
+    expect(egress.public.except).toEqual(["10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16"]);
+    expect(egress.public.ports).toEqual([443, 8443, 465, 587]);
+    expect(egress.rules).toEqual([]);
+    expect(migrationEgress).toEqual({ ports: [5432], rules: [] });
+    const text = read("values.yaml");
+    expect(text).toMatch(/kubernetes\.io\/metadata\.name: ingress-nginx/);
+    expect(text).toMatch(/kubernetes\.io\/metadata\.name: traefik/);
+  });
+});
+
+type Peer = Record<string, unknown>;
+type Port = { protocol: string; port: number | string };
+type Policy = {
+  kind: string;
+  metadata: { name: string };
+  spec: {
+    policyTypes: string[];
+    ingress?: Array<{ from?: Peer[]; ports: Port[] }>;
+    egress?: Array<{ to?: Peer[]; ports: Port[] }>;
+  };
+};
+
+const helmAvailable = spawnSync("helm", ["version", "--short"], { encoding: "utf8" }).status === 0;
+
+function helmTemplate(...args: string[]) {
+  const result = spawnSync("helm", ["template", "yuyu", "charts/yuyu", ...args], { encoding: "utf8" });
+  const documents = result.status === 0 ? (loadAll(result.stdout).filter(Boolean) as Policy[]) : [];
+  return {
+    status: result.status,
+    stderr: result.stderr,
+    documents,
+    policies: documents.filter((document) => document.kind === "NetworkPolicy"),
+  };
+}
+
+const ciValues = (name: string) => ["--values", `charts/yuyu/ci/${name}-values.yaml`];
+const tcp = (ports: Port[]) => ports.filter((port) => port.protocol === "TCP").map((port) => port.port);
+
+describe.skipIf(!helmAvailable)("Helm chart network policy (rendered)", () => {
+  it("does not render with the defaults alone", () => {
+    const rendered = helmTemplate();
+    expect(rendered.status).not.toBe(0);
+    expect(rendered.stderr).toMatch(/networkPolicy\.ingress\.from is empty/);
+    expect(rendered.stderr).toMatch(/allowAllSources=true/);
+  });
+
+  it("needs the backing services too, and refuses a list together with its opt-out", () => {
+    const ingressOnly = helmTemplate("--set", "networkPolicy.ingress.allowAllSources=true");
+    expect(ingressOnly.status).not.toBe(0);
+    expect(ingressOnly.stderr).toMatch(/networkPolicy\.egress\.backingServices\.to is empty/);
+
+    const both = helmTemplate(...ciValues("network-policy"), "--set", "networkPolicy.ingress.allowAllSources=true");
+    expect(both.status).not.toBe(0);
+    expect(both.stderr).toMatch(/both set/);
+  });
+
+  it("limits ingress to the stated sources and egress to DNS, the stated peers and public addresses", () => {
+    const rendered = helmTemplate(...ciValues("network-policy"));
+    expect(rendered.status).toBe(0);
+    const app = rendered.policies.find((policy) => policy.metadata.name === "yuyu-yuyu");
+    const migrate = rendered.policies.find((policy) => policy.metadata.name === "yuyu-yuyu-migrate");
+    expect(app?.spec.policyTypes).toEqual(["Ingress", "Egress"]);
+    expect(app?.spec.ingress).toHaveLength(1);
+    expect(app?.spec.ingress?.[0].ports).toEqual([{ protocol: "TCP", port: "http" }]);
+    expect(app?.spec.ingress?.[0].from).toEqual([
+      {
+        namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": "ingress-nginx" } },
+        podSelector: { matchLabels: { "app.kubernetes.io/name": "ingress-nginx", "app.kubernetes.io/component": "controller" } },
+      },
+    ]);
+
+    const [dns, backing, open, ...rest] = app?.spec.egress ?? [];
+    expect(rest).toEqual([]);
+    expect(dns.ports.map((port) => port.port)).toEqual([53, 53]);
+    expect(tcp(backing.ports)).toEqual([5432, 6379]);
+    expect(backing.to).toEqual([{ ipBlock: { cidr: "10.20.0.0/24" } }]);
+    expect(tcp(open.ports)).toEqual([443, 8443, 465, 587]);
+    expect(open.to).toEqual([
+      { ipBlock: { cidr: "0.0.0.0/0", except: ["10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16"] } },
+    ]);
+    // Every egress rule except DNS names its destinations.
+    for (const rule of [backing, open]) expect(rule.to?.length).toBeGreaterThan(0);
+
+    // The migration Job: no ingress, DNS and the database only.
+    expect(migrate?.spec.policyTypes).toEqual(["Ingress", "Egress"]);
+    expect(migrate?.spec.ingress).toBeUndefined();
+    expect(migrate?.spec.egress).toHaveLength(2);
+    expect(tcp(migrate?.spec.egress?.[1].ports ?? [])).toEqual([5432]);
+    expect(migrate?.spec.egress?.[1].to).toEqual([{ ipBlock: { cidr: "10.20.0.0/24" } }]);
+  });
+
+  it("renders the explicit opt-outs without peers", () => {
+    const rendered = helmTemplate(...ciValues("network-policy-opt-out"));
+    expect(rendered.status).toBe(0);
+    const app = rendered.policies.find((policy) => policy.metadata.name === "yuyu-yuyu");
+    expect(app?.spec.ingress).toEqual([{ ports: [{ protocol: "TCP", port: "http" }] }]);
+    expect(app?.spec.egress?.[1].to).toBeUndefined();
+    // The public rule keeps its exclusions.
+    expect(app?.spec.egress?.[2].to?.[0]).toMatchObject({ ipBlock: { except: expect.arrayContaining(["169.254.0.0/16"]) } });
+  });
+
+  it("creates no policy when disabled, and adds extra rules and DNS peers when given", () => {
+    const disabled = helmTemplate(...ciValues("network-policy-disabled"));
+    expect(disabled.status).toBe(0);
+    expect(disabled.policies).toEqual([]);
+    expect(disabled.documents.some((document) => document.kind === "Deployment")).toBe(true);
+
+    const extended = helmTemplate(
+      ...ciValues("network-policy"),
+      "--set-json",
+      'networkPolicy.egress.rules=[{"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"minio"}}}],"ports":[{"protocol":"TCP","port":9000}]}]',
+      "--set-json",
+      'networkPolicy.egress.dnsTo=[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"kube-system"}}}]',
+      "--set",
+      "networkPolicy.egress.public.enabled=false",
+    );
+    expect(extended.status).toBe(0);
+    const egress = extended.policies.find((policy) => policy.metadata.name === "yuyu-yuyu")?.spec.egress ?? [];
+    expect(egress).toHaveLength(3);
+    expect(egress[0].to).toEqual([{ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": "kube-system" } } }]);
+    expect(tcp(egress[2].ports)).toEqual([9000]);
+    expect(egress.some((rule) => rule.to?.some((peer) => "ipBlock" in peer && (peer.ipBlock as { cidr: string }).cidr === "0.0.0.0/0"))).toBe(false);
   });
 });

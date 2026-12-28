@@ -39,6 +39,11 @@ import { GET as participantsRoute } from "@/app/api/v1/events/[eventId]/particip
 const suffix = randomUUID().replace(/-/g, "");
 const PARENT_EMAIL = `parent-${suffix}@example.test`;
 const ACCOUNT_EMAIL = `account-${suffix}@example.test`;
+// Guardian consent as stored on the child's registration. Both values are
+// distinctive on purpose: the responses are searched for them as text, and a
+// short value such as "v1" also turns up by chance inside generated ids.
+const CONSENT_VERSION = "guardian-consent-wording-sentinel";
+const CONSENT_AT = "2029-12-24T07:08:09.123Z";
 let orgA = "";
 let orgB = "";
 let eventId = "";
@@ -131,7 +136,7 @@ describe.sequential("machine API reads with personal data", () => {
         { fieldId: phone.id, valueText: "+441632960001" },
         { fieldId: first.id, valueBool: true },
       ] } });
-    const child = await created({ eventId, attendeeKey: `child:${guest.id}:1`, guestEmail: PARENT_EMAIL, guestName: "Sam Example", guardianRsvpId: guest.id, guardianName: "Alex Example", guardianEmail: PARENT_EMAIL, guardianConsentAt: new Date("2030-02-01T10:00:00Z"), guardianConsentVersion: "v1", status: RsvpStatus.CONFIRMED, createdAt: new Date("2030-02-01T10:00:00Z") });
+    const child = await created({ eventId, attendeeKey: `child:${guest.id}:1`, guestEmail: PARENT_EMAIL, guestName: "Sam Example", guardianRsvpId: guest.id, guardianName: "Alex Example", guardianEmail: PARENT_EMAIL, guardianConsentAt: new Date(CONSENT_AT), guardianConsentVersion: CONSENT_VERSION, status: RsvpStatus.CONFIRMED, createdAt: new Date("2030-02-01T10:00:00Z") });
     const withAccount = await created({ eventId, attendeeKey: `user:${accountUserId}`, userId: accountUserId, guestName: "Typed name", status: RsvpStatus.WAITLISTED, createdAt: new Date("2030-02-02T10:00:00Z") });
     const pending = await created({ eventId, attendeeKey: `guest:pending-${suffix}@example.test`, guestEmail: `pending-${suffix}@example.test`, guestName: "Pending Person", status: RsvpStatus.PENDING_APPROVAL, createdAt: new Date("2030-02-03T10:00:00Z") });
     const rejected = await created({ eventId, attendeeKey: `guest:rejected-${suffix}@example.test`, guestEmail: `rejected-${suffix}@example.test`, guestName: "Rejected Person", status: RsvpStatus.REJECTED, createdAt: new Date("2030-02-04T10:00:00Z") });
@@ -165,7 +170,7 @@ describe.sequential("machine API reads with personal data", () => {
     expect(list?.data.map((row) => row.id)).toEqual([ids.removable, ids.rejected, ids.pending, ids.withAccount, ...[ids.guest, ids.child].sort().reverse()]);
     expect(list?.data.map((row) => row.status)).toEqual(expect.arrayContaining(["CONFIRMED", "WAITLISTED", "PENDING_APPROVAL", "REJECTED"]));
     const serialized = JSON.stringify(list);
-    for (const secret of [PARENT_EMAIL, ACCOUNT_EMAIL, accountUserId, "+441632960001", ...tokens, "Tenant B Person", "v1"]) expect(serialized).not.toContain(secret);
+    for (const secret of [PARENT_EMAIL, ACCOUNT_EMAIL, accountUserId, "+441632960001", ...tokens, "Tenant B Person", "guardianConsent", CONSENT_VERSION, CONSENT_AT]) expect(serialized).not.toContain(secret);
     expect(list?.data.find((row) => row.id === ids.withAccount)?.displayName).toBe("Account Holder");
     expect(list?.data.find((row) => row.id === ids.child)).toMatchObject({ isChild: true, guardianRegistrationId: ids.guest, displayName: "Sam Example" });
     expect(list?.data.find((row) => row.id === ids.guest)).toMatchObject({ isChild: false, guardianRegistrationId: null, teamId: null, isCrew: false, isWalkIn: false });
@@ -197,7 +202,7 @@ describe.sequential("machine API reads with personal data", () => {
     expect(byId.get(ids.child)?.answers).toEqual({});
     expect(byId.get(ids.withAccount)?.contact?.email).toBe(ACCOUNT_EMAIL);
     const serialized = JSON.stringify(list);
-    for (const secret of [...tokens, accountUserId, "guardianConsent", "v1", `user:${accountUserId}`]) expect(serialized).not.toContain(secret);
+    for (const secret of [...tokens, accountUserId, "guardianConsent", CONSENT_VERSION, CONSENT_AT, `user:${accountUserId}`]) expect(serialized).not.toContain(secret);
   });
 
   it("reads one registration inside its event and organisation only", async () => {

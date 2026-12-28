@@ -1,6 +1,7 @@
 import { BroadcastAttendanceFilter, EventPrivacyType, EventStatus, RegistrationMode, RsvpStatus, SoloPolicy } from "@prisma/client";
 import { ATTENDANCE_NOTE_MAX } from "@/lib/attendanceCheck";
 import { z } from "@/lib/zod";
+import { submittedAnswersSchema } from "@/lib/registrationFields";
 import { isValidTimeZone, zonedInputToIso } from "@/lib/timeZone";
 import { isReservedEventSlug } from "@/lib/slug";
 import { isSupportedRecurrenceRule } from "@/lib/recurrence";
@@ -460,12 +461,12 @@ const rsvpTargetBase = z
 export const rsvpGuestSchema = rsvpTargetBase.extend({
   guestEmail: z.string().trim().email("Valid email required"),
   name: attendeeNameSchema,
-  answers: z.record(z.string(), z.unknown()).optional().default({}),
+  answers: submittedAnswersSchema.optional().default({}),
 });
 
 export const rsvpLoggedInSchema = rsvpTargetBase.extend({
   name: attendeeNameSchema.optional().or(z.literal("")),
-  answers: z.record(z.string(), z.unknown()).optional().default({}),
+  answers: submittedAnswersSchema.optional().default({}),
 });
 
 /** Children one parent may register with them (Event/EventGroup CHECK constraints keep the setting in 1..10). */
@@ -493,7 +494,7 @@ export const manualRsvpSchema = z.object({
   eventId: z.string().trim().min(1),
   guestEmail: z.string().trim().email("Valid email required"),
   name: attendeeNameSchema,
-  answers: z.record(z.string(), z.unknown()).optional().default({}),
+  answers: submittedAnswersSchema.optional().default({}),
 });
 
 /** An organisation admin editing an existing RSVP registration. */
@@ -510,7 +511,7 @@ export const updateRsvpRegistrationSchema = z
       .email("Valid email required")
       .optional()
       .or(z.literal("")),
-    answers: z.record(z.string(), z.unknown()).optional().default({}),
+    answers: submittedAnswersSchema.optional().default({}),
   })
   .refine(
     (d) => Boolean(d.eventId?.length) !== Boolean(d.eventInstanceId?.length),

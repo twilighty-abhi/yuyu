@@ -111,10 +111,13 @@ function typedAddress(value: string | undefined): string | null {
   return address.includes("@") && address.length <= 320 ? address : null;
 }
 
+/** Only the start of a header value is searched for addresses; a real envelope header is far shorter. */
+const MAX_HEADER_ADDRESS_TEXT = 4096;
+
 /** Every bare address in a header value (`a <b@c>, d@e`), lower case. */
 function headerAddresses(value: string): string[] {
   const found: string[] = [];
-  for (const match of value.matchAll(/<([^<>\s]+@[^<>\s]+)>|([^\s<>,;"]+@[^\s<>,;"]+)/g)) {
+  for (const match of value.slice(0, MAX_HEADER_ADDRESS_TEXT).matchAll(/<([^<>\s]+@[^<>\s]+)>|([^\s<>,;"]+@[^\s<>,;"]+)/g)) {
     found.push((match[1] ?? match[2]!).toLowerCase());
   }
   return found;

@@ -1,5 +1,6 @@
 import type { ProposalLevel, SpeakerCallStatus, SpeakerProposalStatus } from "@prisma/client";
 import { z } from "@/lib/zod";
+import { submittedAnswersSchema } from "@/lib/registrationFields";
 
 /*
  * Call for speakers rules (docs/SPEAKER_CALL.md, roadmap 4.4). Pure and
@@ -187,7 +188,7 @@ export const proposalContentSchema = z
     abstract: textBlock("the abstract", PROPOSAL_ABSTRACT_MAX).min(1, "Write an abstract."),
     details: textBlock("the notes for reviewers", PROPOSAL_DETAILS_MAX).optional().default(""),
     coSpeakers: z.array(coSpeakerSchema).max(MAX_CO_SPEAKERS, `Name up to ${MAX_CO_SPEAKERS} co-speakers.`).optional().default([]),
-    answers: z.record(z.string().max(64), z.unknown()).optional().default({}),
+    answers: submittedAnswersSchema.optional().default({}),
   })
   .strict();
 export type ProposalContentInput = z.infer<typeof proposalContentSchema>;

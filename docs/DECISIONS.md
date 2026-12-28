@@ -36,7 +36,16 @@ and `Pass.viewToken`). Decided:
   code.** The iOS model requires the field as a string and matches it raw;
   Android ignores it when the hash is present. Sending the check-in code
   keeps both decoding, and removes the ticket token from the roster
-  (contract 1.11.0).
+  (contract 1.12.0).
+- **Wallet digests carry a QR generation marker** (`TICKET_QR_GENERATION`,
+  a constant, never the value). Without it a Google pass saved again kept
+  its old object and barcode, and live passes were never refreshed. The
+  migration marks live passes of confirmed registrations due; the update
+  worker delivers each once at its usual pace.
+- **The contract number is 1.12.0.** 1.11.0 is reserved for pulled
+  notifications, which the released Android app already calls by that
+  number. `scanCode` is on `Registration`, the `POST /rsvp` result and
+  `myRsvp`, so an app has it straight after registering.
 - **Existing rows are filled by a table rewrite**, not an `UPDATE`: see the
   [release notes](PRODUCTION_RELEASE.md#20270212070000_ticket_scan_code).
 
@@ -45,7 +54,8 @@ permission still see ticket links (**Copy ticket**, the "Ticket URL" CSV
 column); that is a separate permission from `CHECK_IN`. There is no switch
 to stop accepting ticket tokens at check-in for an event; add one only if an
 organiser needs older QR codes refused. The apps draw `ticketToken` as the
-QR until they are updated to draw `Registration.scanCode`.
+QR until they are updated to draw `scanCode`. The ticket token is not
+rotated, so QR codes saved or printed earlier remain ticket links.
 
 ## 2026-12-28: The outbox shares the send rate between owners, and between account mail and other mail
 

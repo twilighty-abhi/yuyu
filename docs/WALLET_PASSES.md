@@ -151,10 +151,23 @@ Super admin → **Settings** → **Wallet passes** (`app/actions/wallet-settings
   built-in privacy policy says both.
 - The QR value is the same value as on the ticket page: the registration's
   check-in code, never the ticket token that the wallet route takes in its
-  path. A pass saved before check-in codes existed holds the ticket token
-  until it is next updated or added again; check-in accepts both. The QR
-  value is never logged, audited, put in a webhook, an error, an identifier
-  or a URL other than the guest's own save link.
+  path. The QR value is never logged, audited, put in a webhook, an error,
+  an identifier or a URL other than the guest's own save link.
+- A pass saved before check-in codes existed holds the ticket token in its
+  barcode; check-in accepts both, but that barcode contains the guest's
+  ticket link. The digests carry a constant that says which kind of value
+  the QR holds (`TICKET_QR_GENERATION` in `lib/wallet/content.ts`, never the
+  value), so older passes are replaced as follows:
+  - **Live updates on.** The migration that added check-in codes marks the
+    live passes of confirmed registrations due, and the update worker
+    delivers each one again once: Apple devices are pushed and download the
+    pass with the check-in code, and the Google object is patched with it.
+    This runs at the worker's usual pace (see [Live updates](#live-updates)).
+  - **Live updates off (static passes).** Nothing reaches a pass that is
+    already saved. An Apple pass keeps its old barcode until the guest adds
+    it again from the ticket page. A Google pass that is saved again gets a
+    new object with the check-in code (its id includes the digest); the
+    older object stays in the guest's wallet until they remove it.
 
 ## Venue coordinates
 

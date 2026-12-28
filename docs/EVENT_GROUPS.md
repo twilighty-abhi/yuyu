@@ -868,7 +868,7 @@ an optional `passScanCode`, handled like `ticketToken`. Since roster version
 5 (mobile contract 1.4.0) rows carry `ticketTokenHash` and `passScanCodeHash`
 instead: the web desk receives only the hashes and hashes each scan with Web
 Crypto before matching; the mobile roster keeps the raw pass code,
-deprecated. Roster version 6 (mobile contract 1.11.0) adds `scanCodeHash`,
+deprecated. Roster version 6 (mobile contract 1.12.0) adds `scanCodeHash`,
 the hash of an ordinary registration's check-in code, and no roster carries
 a ticket token ([Ticket check-in codes](SECURITY.md#ticket-check-in-codes)).
 

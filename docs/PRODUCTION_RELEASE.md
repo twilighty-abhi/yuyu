@@ -2453,3 +2453,48 @@ if they really are invalid. A cleared image simply disappears from its page.
   and the app registers again then. An image-only
   rollback is safe. To remove the columns after rolling back for good:
   `ALTER TABLE "InstanceSetting" DROP COLUMN "fcmEnabled", DROP COLUMN "fcmProjectId", DROP COLUMN "fcmServiceAccountEncrypted", DROP COLUMN "apnsEnabled", DROP COLUMN "apnsTeamId", DROP COLUMN "apnsKeyId", DROP COLUMN "apnsBundleId", DROP COLUMN "apnsPrivateKeyEncrypted", DROP COLUMN "apnsSandbox"; DELETE FROM "PushSubscription" WHERE "platform" IN ('android', 'ios');`.
+
+### `20270211020000_ticket_scan_code`
+
+- **What it adds.** [Ticket check-in codes](SECURITY.md#ticket-check-in-codes):
+  the SQL function `ticket_scan_code()` (`yyp_t_` plus 27 base64url
+  characters from the server's cryptographic random source), the column
+  `RSVP.scanCode TEXT NOT NULL DEFAULT ticket_scan_code()`, the CHECK
+  `RSVP_scan_code_shape` and the unique index `RSVP_scanCode_key`. Every
+  existing registration gets its own code in the same statement. From this
+  release on a ticket's QR (ticket page, downloaded image, wallet pass,
+  printed badge) holds that code instead of the ticket token, and check-in
+  accepts both. No enum value, no new table, no new outbox kind.
+  `npm run db:verify` checks the column, its default, the CHECK, the index
+  and the function.
+- **Locks.** One `ALTER TABLE "RSVP"` with a volatile default: PostgreSQL
+  rewrites the table and rebuilds every index on it under ACCESS EXCLUSIVE,
+  held until the migration commits, and the unique index is built under the
+  same lock. Registration, check-in and every read of `RSVP` (the dashboard,
+  ticket pages) wait for it. Measured on a test database with 500,000 synthetic registrations
+  (PostgreSQL 15 on a laptop): about 26 seconds for the rewrite and 2 for
+  the index, so allow roughly 5 seconds per 100,000 registrations and
+  rehearse on a copy of the latest backup. The rewrite needs free disk space of about the size of `RSVP` and
+  its indexes, released when it commits. It was chosen over adding a
+  nullable column and running `UPDATE`, which would fire the row triggers on
+  `RSVP` (one `AuditEvent` per registration), leave the table twice its size
+  and still hold the same lock. Run the migration outside doors-open hours,
+  with the lock timeout from the
+  [lock checklist](production-operations.md#lock-checklist-for-the-team-judging-and-large-event-migrations).
+- **While both releases run.** The previous release's inserts get a code
+  from the default. Until every replica runs this release, a replica of the
+  previous one does not recognise a check-in code at the desk ("No matching
+  ticket found"); searching by name works. Finish the rollout before doors
+  open.
+- **Mobile API.** Contract 1.11.0 ([Mobile API](MOBILE_API.md)): additive
+  fields; the roster's deprecated raw `ticketToken` now holds the check-in
+  code. Released apps keep working unchanged.
+- **Rollback.** The previous release never names the column, so its inserts
+  get the default and an image-only rollback keeps working. One caveat:
+  tickets viewed, downloaded, saved to a wallet or printed on a badge while
+  this release ran carry check-in codes, which the previous release cannot
+  read at the desk, the station or in the apps. After such a rollback, check
+  those guests in by name, or roll forward. Tickets issued earlier are
+  unaffected. To remove the column for good (only together with the release
+  that added it):
+  `ALTER TABLE "RSVP" DROP COLUMN "scanCode"; DROP FUNCTION ticket_scan_code();`.

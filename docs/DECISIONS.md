@@ -4,6 +4,49 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-28: A ticket's QR holds a check-in code, not the ticket link
+
+An ordinary registration had one secret, `RSVP.checkInToken`: it was the
+ticket link and also the value in the QR code, on printed badges and in
+wallet passes. Event-group passes already keep these apart (`Pass.scanCode`
+and `Pass.viewToken`). Decided:
+
+- **Every registration has a check-in code, `RSVP.scanCode`**, and anything
+  shown or printed for scanning holds it. It only lets authorised staff
+  check its holder in; the ticket page and every ticket action still look up
+  `checkInToken` alone. See [Ticket check-in codes](SECURITY.md#ticket-check-in-codes).
+- **Check-in keeps accepting the ticket token**, with no end date, because
+  tickets already printed, downloaded or saved to a wallet carry it and must
+  work at the door. Staff surfaces answer such a scan with the check-in
+  code, so the token is not copied on to a new badge.
+- **The database generates the code** (`ticket_scan_code()` as the column
+  default) rather than `crypto.randomBytes` in each code path. There are
+  more than a dozen places that insert registrations, raw SQL among them,
+  and the previous release inserts without the column during an upgrade or
+  after a rollback; a default covers them all and cannot be forgotten. It
+  uses `gen_random_uuid()` (the server's cryptographic source) through
+  SHA-256, with no extension.
+- **The code has the pass-code shape, with its own prefix (`yyp_t_`).** The
+  released Android app matches a `yyp_`-shaped scan against
+  `passScanCodeHash` offline. With that shape, and the hash repeated in that
+  field, the released app checks in new and old QR codes offline without an
+  update. A separate prefix (`yyt_`) would have been simpler to read but
+  would have left released apps unable to match new tickets offline.
+- **The mobile roster's raw `ticketToken` field now holds the check-in
+  code.** The iOS model requires the field as a string and matches it raw;
+  Android ignores it when the hash is present. Sending the check-in code
+  keeps both decoding, and removes the ticket token from the roster
+  (contract 1.11.0).
+- **Existing rows are filled by a table rewrite**, not an `UPDATE`: see the
+  [release notes](PRODUCTION_RELEASE.md#20270211020000_ticket_scan_code).
+
+**Not done.** Organisers with the registration-management or export
+permission still see ticket links (**Copy ticket**, the "Ticket URL" CSV
+column); that is a separate permission from `CHECK_IN`. There is no switch
+to stop accepting ticket tokens at check-in for an event; add one only if an
+organiser needs older QR codes refused. The apps draw `ticketToken` as the
+QR until they are updated to draw `Registration.scanCode`.
+
 ## 2026-12-26: An email template's required value must be shown, not only tested
 
 The email template check (`checkEmailTemplate`, `lib/emailTemplates/sanitize.ts`)

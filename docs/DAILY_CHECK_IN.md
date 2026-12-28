@@ -248,6 +248,10 @@ surface above.
 - Days are dates of an event the caller can already see; they are not
   personal data. Realtime channels stay keyed by registration id and never
   carry ticket tokens.
+- A scan on any day takes the registration's check-in code, or the ticket
+  token of a QR issued earlier
+  ([Ticket check-in codes](SECURITY.md#ticket-check-in-codes)); the day
+  never changes which codes are accepted.
 
 ## Testing
 

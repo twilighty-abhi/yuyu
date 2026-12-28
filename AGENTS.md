@@ -279,7 +279,16 @@ field, constraint, or cascade from a component alone.
   stored only as SHA-256 digests, refresh tokens rotate and reuse revokes the
   session, sessions are bound to `sessionVersion`, mutations go through
   `lib/core/*`, responses are strict DTOs, and ticket tokens go only to their
-  owner or `CHECK_IN` roster holders.
+  owner. Check-in staff and rosters get check-in codes or hashes, never a
+  ticket token.
+- A ticket's QR holds the registration's check-in code (`RSVP.scanCode`,
+  docs/SECURITY.md "Ticket check-in codes"), never `RSVP.checkInToken`, the
+  guest's own ticket link. Anything shown or printed for scanning uses
+  `badgeQrValue`; check-in lookups use `scannedTicketWhere`
+  (`lib/core/passScan.ts`), which also accepts the ticket token of QR codes
+  issued earlier. The ticket page and ticket actions look up `checkInToken`
+  only; never add a lookup by `scanCode` outside check-in
+  (`tests/unit/ticket-qr-value.test.ts`).
 - Operational alerts leave the instance: keep them redacted through
   `lib/opsAlerts.ts`, keep the webhook URL write-only and encrypted, and keep
   the public `POST /api/client-errors` same-origin, size-capped, rate limited,

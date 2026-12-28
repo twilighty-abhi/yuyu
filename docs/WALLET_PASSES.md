@@ -22,7 +22,9 @@ a super admin turns them on, [live updates](#live-updates) (version 2).
   venue (or "Online"), the guest's name, the organisation, the event colour as
   the background, the event cover as the strip image (Apple) or hero image
   (Google), the organisation logo when there is one, and the same QR value as
-  the ticket. A crew ticket says so.
+  the ticket: the registration's check-in code
+  ([Ticket check-in codes](SECURITY.md#ticket-check-in-codes)), which only
+  lets staff check the holder in. A crew ticket says so.
 - With venue coordinates on the event, Apple Wallet suggests the pass on the
   lock screen near the venue.
 - **Static** while live updates are off (the default): if the event changes,
@@ -147,9 +149,12 @@ Super admin → **Settings** → **Wallet passes** (`app/actions/wallet-settings
   the holder's name, its state) go to Google too, and Apple's push service
   learns only that a pass type's device should check for an update. The
   built-in privacy policy says both.
-- The QR value is the same bearer value as on the ticket page. It is never
-  logged, audited, put in a webhook, an error, an identifier or a URL other
-  than the guest's own save link.
+- The QR value is the same value as on the ticket page: the registration's
+  check-in code, never the ticket token that the wallet route takes in its
+  path. A pass saved before check-in codes existed holds the ticket token
+  until it is next updated or added again; check-in accepts both. The QR
+  value is never logged, audited, put in a webhook, an error, an identifier
+  or a URL other than the guest's own save link.
 
 ## Venue coordinates
 

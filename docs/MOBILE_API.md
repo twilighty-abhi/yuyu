@@ -291,7 +291,12 @@ with `?upcoming=`, `?past=` and `?certificates=`; this endpoint does not.
 }
 ```
 
-`Registration = { "rsvpId", "status", "checkedInAt|null", "registeredAt", "canCancel", "ticketToken|null" (only for CONFIRMED), "event": EventSummary, "instanceId|null", "team"?: MyTeam }`.
+`Registration = { "rsvpId", "status", "checkedInAt|null", "registeredAt", "canCancel", "ticketToken|null" (only for CONFIRMED), "scanCode|null" (only for CONFIRMED, contract 1.11.0), "event": EventSummary, "instanceId|null", "team"?: MyTeam }`.
+Draw `scanCode` as the ticket's QR. `ticketToken` is the owner's own ticket
+link (the ticket page, `/api/ticket/:token/status` and `/events`): keep it
+out of the QR, because a QR is photographed and a check-in code only lets
+staff check the holder in ([Ticket check-in codes](SECURITY.md#ticket-check-in-codes)).
+An app that still draws `ticketToken` keeps working: check-in accepts both.
 For a recurring-series occurrence `instanceId` is set and `event` describes the
 series (its `id`/`slug`, the occurrence's times, no cover image).
 
@@ -640,7 +645,7 @@ with a member's `rsvpId` for contact details).
   Matches guest names and emails and, on team events, team names (teams of the
   same event only, listing their members). Rows carry `teamName`.
 - `GET …/check-in/stats` → `{ "confirmed", "checkedIn", "recent": [{ "rsvpId", "displayName", "checkedInAt" }] }` (ten latest).
-- `GET …/check-in/roster` → `{ "generatedAt", "isGrouped"?, "rows": [Guest & { "ticketToken", "ticketTokenHash", "passScanCode"?, "passScanCodeHash"?, "checkInDetails", "registrationDetails" }] }` (see "Roster token hashes (contract 1.4.0)" below) (rows carry `teamName` like `Guest`; `passScanCode` is present for event-group pass registrations — match scans against it as well as `ticketToken`, and keep it like `ticketToken`. `isGrouped: true` appears only for events in an event group: a pass-shaped code that matches no row there should be checked online, and at events without `isGrouped` it is simply not found. Clients must ignore roster and row fields they don't know, such as `passScanCode` and `isGrouped` on older apps.)
+- `GET …/check-in/roster` → `{ "generatedAt", "isGrouped"?, "rows": [Guest & { "ticketToken", "scanCodeHash", "ticketTokenHash", "passScanCode"?, "passScanCodeHash", "checkInDetails", "registrationDetails" }] }` (see "Roster hashes (contracts 1.4.0 and 1.11.0)" below) (rows carry `teamName` like `Guest`; `passScanCode` is present for event-group pass registrations. `isGrouped: true` appears only for events in an event group: a pass-shaped code that matches no row there should be checked online, and at events without `isGrouped` it is simply not found. Clients must ignore roster and row fields they don't know, such as `passScanCode` and `isGrouped` on older apps.)
   (as `downloadOfflineCheckInRoster`: confirmed, waitlisted and pending). Keep it
   in encrypted storage and delete it after the event.
 - `POST …/check-in/sync` `{ "checkIns": [{ "rsvpId", "checkedInAt", "force", "clientMutationId"? }] }` (1–500)
@@ -653,16 +658,35 @@ with a member's `rsvpId` for contact details).
   checked in (for their day) are answered from one read, without a write and
   without counting.
 
-#### Roster token hashes (contract 1.4.0)
+#### Roster hashes (contracts 1.4.0 and 1.11.0)
 
-Roster rows add `ticketTokenHash` and, for pass registrations,
-`passScanCodeHash`: the SHA-256 of the exact raw value (UTF-8), as lowercase
-hex. Match a scan by parsing it exactly as for `rawInput`, hashing the result
-and comparing it with both hashes; store only the hashes. The raw
-`ticketToken` and `passScanCode` in roster rows are deprecated: they are a
-bearer capability (open and cancel the ticket) that a check-in volunteer's
-device does not need, and they are removed after the Android release that
-matches hashes. The web offline desk already receives only the hashes.
+A registration can be scanned by three different codes, and a roster row
+carries the SHA-256 of each exact raw value (UTF-8), as lowercase hex:
+
+| Field | Hash of | Since |
+| --- | --- | --- |
+| `scanCodeHash` | The registration's check-in code (`yyp_t_` plus 27 characters): what its QR holds | 1.11.0 |
+| `ticketTokenHash` | The ticket token, which QR codes issued before 1.11.0 hold. The token itself is never in a roster | 1.4.0 |
+| `passScanCodeHash` | The event-group pass QR, for a pass registration. Since 1.11.0 it is always present: for an ordinary registration it repeats `scanCodeHash` | 1.4.0 |
+
+Match a scan by parsing it exactly as for `rawInput`, hashing the result and
+comparing it with all three hashes; store only the hashes.
+
+The raw `ticketToken` and `passScanCode` fields of a roster row are
+deprecated. Since 1.11.0 `ticketToken` holds the registration's **check-in
+code**, never the ticket token: the ticket token opens and cancels a ticket,
+which a check-in volunteer's device does not need, so it no longer leaves the
+server in a roster. The field keeps its name and stays a required string, so
+earlier apps decode it as before. The web offline desk receives only the
+hashes.
+
+**Earlier apps.** An app that matches by hash (contract 1.4.0 and later)
+finds older QR codes through `ticketTokenHash`, and new ones because a
+check-in code has the pass-code shape (`^yyp_[A-Za-z0-9_-]{26,40}$`) and its
+hash is in `passScanCodeHash`. An app that matches the raw `ticketToken`
+finds new QR codes offline; for an older QR it needs a connection, where
+`rawInput` accepts both. At an event in an event group, such an app may
+answer "check online" instead of "not found" for an unknown check-in code.
 
 #### Per-day check-in (contract 1.1.0)
 

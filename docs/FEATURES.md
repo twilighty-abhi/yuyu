@@ -371,6 +371,10 @@ walk-ins ([Event groups](EVENT_GROUPS.md#walk-in-entry)). Off unless turned on.
   address already registered for the event is sent its existing ticket and
   nothing new is made). Before the window, after the end or when full, the
   page says so; a rush that can't get a turn asks them to try again.
+  One link takes at most 600 registrations an hour and 3,000 a day
+  (`doorRegistrationKeyHourly`, `doorRegistrationKeyDaily`,
+  [Security](SECURITY.md)); past that the form sends guests to the desk,
+  where **Add walk-in** still works, and **Replace link** starts a new count.
   Joining, leaving or deleting a group deletes the event's door link. Unknown, replaced and turned-off keys and events that aren't live
   are a plain 404. Undoing such a guest's check-in keeps the registration.
 - **Mobile API 1.7.0**: `GET`/`POST /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/walk-ins`

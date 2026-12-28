@@ -8,6 +8,7 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/rateLimit", () => ({
   getClientIpFromHeaders: () => "203.0.113.7",
   registrationRateLimit: mocks.limit,
+  recordGuestConfirmation: vi.fn(),
 }));
 
 import { POST } from "@/app/api/rsvp/route";

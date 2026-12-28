@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { EventEntryMode, EventPermission, EventPrivacyType, EventStatus, MembershipRole, RegistrationFieldType, RsvpStatus } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -461,6 +461,12 @@ describe.sequential("on-the-spot registration", () => {
       expect(emailed.status).toBe(200);
       expect(await emailed.json()).toEqual({ ok: true, data: { ticketToken: null, emailed: true } });
     }
+    // The link's hourly and daily counts hold only the two registrations made:
+    // the refused requests and the repeated address cost it nothing.
+    const { recordRateLimitHit } = await import("@/lib/rateLimit");
+    const link = `door:${createHash("sha256").update(key, "utf8").digest("hex").slice(0, 32)}`;
+    expect((await recordRateLimitHit("doorRegistrationKeyHourly", link))?.count).toBe(3);
+    expect((await recordRateLimitHit("doorRegistrationKeyDaily", link))?.count).toBe(3);
   });
 
   it("serves Add walk-in to the app for CHECK_IN holders only, without the ticket token", async () => {

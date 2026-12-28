@@ -82,21 +82,24 @@ describe("account lifecycle emails", () => {
   it("tells owners what stopped after a member lost access, with counts only", () => {
     const base = { organisationName: "<b>Makers</b>", reason: "removed" as const, dashboardUrl: "https://x.test/dashboard/makers", integrationsDisconnected: 0, webhooksPaused: 0, coOrganiserGrantsToReview: 0, apiClientsKept: 0 };
     const all = buildMemberAccessNoticeEmail({ ...base, integrationsDisconnected: 1, webhooksPaused: 2, coOrganiserGrantsToReview: 3, apiClientsKept: 1 }, "Yuyu");
-    expect(all.text).toContain("A member was removed from <b>Makers</b>");
-    expect(all.text).toContain("1 integration account they connected was disconnected");
-    expect(all.text).toContain("2 webhooks they created were paused");
-    expect(all.text).toContain("3 co-organisers they invited still have access");
+    expect(all.text).toContain("A member was removed from <b>Makers</b>.");
+    expect(all.text).toContain("1 connected integration account was disconnected");
+    expect(all.text).toContain("2 webhooks were paused");
+    expect(all.text).toContain("3 co-organisers invited by that member still have access");
     expect(all.text).toContain("Nothing was removed");
-    expect(all.text).toContain("1 API client they created is still active");
+    expect(all.text).toContain("1 API client created by that member is still active");
     expect(all.text).toContain("https://x.test/dashboard/makers");
     expect(all.html).not.toContain("<b>Makers</b>");
     expect(`${all.text}${all.html}`.toLowerCase()).not.toContain("unsubscribe");
     const one = buildMemberAccessNoticeEmail({ ...base, reason: "role_changed", webhooksPaused: 1 }, "Yuyu");
-    expect(one.text).toContain("A member's role was lowered in");
-    expect(one.text).toContain("1 webhook they created was paused");
+    expect(one.subject).toBe("Check what was stopped in <b>Makers</b>");
+    expect(one.text).toContain("took permissions away from one or more members. They are still members.");
+    expect(one.text).toContain("1 webhook was paused");
+    expect(`${one.subject}${one.text}`).not.toMatch(/former/i);
+    expect(buildMemberAccessNoticeEmail({ ...base, reason: "role_changed", coOrganiserGrantsToReview: 2 }, "Yuyu").text).toContain("2 co-organisers invited by those members still have access");
     expect(one.text).not.toContain("integration account");
     expect(one.text).not.toContain("co-organiser");
-    expect(buildMemberAccessNoticeEmail({ ...base, reason: "left", webhooksPaused: 1 }, "Yuyu").text).toContain("A member left <b>Makers</b>");
+    expect(buildMemberAccessNoticeEmail({ ...base, reason: "left", webhooksPaused: 1 }, "Yuyu").text).toContain("A member left <b>Makers</b>.");
     expect(buildMemberAccessNoticeEmail({ ...base, reason: "account_deleted", webhooksPaused: 1 }, "Yuyu").text).toContain("deleted their Yuyu account");
 
     const payload = { to: "a@example.test", userId: "u", organisationId: "o", reason: "left", integrationsDisconnected: 1, webhooksPaused: 0, coOrganiserGrantsToReview: 0, apiClientsKept: 0 };

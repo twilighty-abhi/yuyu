@@ -8,8 +8,7 @@ import { cachedDateTimeFormat } from "@/lib/format/intlCache";
  * scheduled" email with its Keep my account link, the link that confirms a
  * new email address, the notice to the old address after a change, and the
  * notice to organisers that a crew member left because they deleted their
- * account, the notice to owners that what a former organiser set up was
- * stopped, and the one-hour link a guest without an account asks for at
+ * account, the notice to owners that what a member set up was stopped, and the one-hour link a guest without an account asks for at
  * /my-data. All essential mail (lib/email/categories.ts): no unsubscribe link.
  *
  * Builders are pure so tests can read the wording; senders never log a link.
@@ -108,42 +107,49 @@ export type MemberAccessNoticeParams = {
 const counted = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /**
- * To the owners, after a member lost access and something they had set up
- * was stopped or needs a look (docs/PERMISSIONS.md, "When a member loses
- * access"). Counts only: the member is never named here; the Members page
- * and the audit log say who.
+ * To the owners, after a membership or role change stopped something or
+ * left something to check (docs/PERMISSIONS.md, "When a member loses
+ * access"). Counts only: nobody is named here; the Members page and the
+ * audit log say who. A role change leaves the people in the organisation,
+ * and an edit or archive of a custom role can cover several of them, so that
+ * wording names neither a "former" organiser nor one person.
  */
 export function buildMemberAccessNoticeEmail(params: MemberAccessNoticeParams, accountName = peekInstanceBranding().name): BuiltEmail {
-  const subject = `Check what a former organiser set up in ${params.organisationName}`;
+  const subject = `Check what was stopped in ${params.organisationName}`;
+  const roleChange = params.reason === "role_changed";
   const what = {
-    removed: "A member was removed from",
-    left: "A member left",
-    role_changed: "A member's role was lowered in",
-    account_deleted: `A member deleted their ${accountName} account and so left`,
+    removed: `A member was removed from ${params.organisationName}.`,
+    left: `A member left ${params.organisationName}.`,
+    role_changed: `A role change in ${params.organisationName} took permissions away from one or more members. They are still members.`,
+    account_deleted: `A member of ${params.organisationName} deleted their ${accountName} account.`,
   }[params.reason];
-  const lines = [`${what} ${params.organisationName}. ${accountName} stopped what they had set up there that could keep sending guests' details outside the organisation:`];
+  const lines = [`${what} To keep guests' details from going on being sent outside the organisation, ${accountName} stopped some of what had been set up there. This is what was stopped, and what is left for you to check:`];
   if (params.integrationsDisconnected > 0) {
+    const one = params.integrationsDisconnected === 1;
     lines.push(
-      `${counted(params.integrationsDisconnected, "integration account they connected was", "integration accounts they connected were")} disconnected, and the syncs using ${params.integrationsDisconnected === 1 ? "it" : "them"} stopped. What was already copied stays in the outside service. To keep syncing, connect an account again under Settings → Integrations.`,
+      `${counted(params.integrationsDisconnected, "connected integration account was", "connected integration accounts were")} disconnected, and the syncs using ${one ? "it" : "them"} stopped. What was already copied stays in the outside service. To keep syncing, connect an account again under Settings → Integrations.`,
     );
   }
   if (params.webhooksPaused > 0) {
+    const one = params.webhooksPaused === 1;
     lines.push(
-      `${counted(params.webhooksPaused, "webhook they created was", "webhooks they created were")} paused. Check where ${params.webhooksPaused === 1 ? "it sends" : "they send"} under Settings → Webhooks, then turn ${params.webhooksPaused === 1 ? "it" : "them"} back on or delete ${params.webhooksPaused === 1 ? "it" : "them"}.`,
+      `${counted(params.webhooksPaused, "webhook was", "webhooks were")} paused. Check where ${one ? "it sends" : "they send"} under Settings → Webhooks, then turn ${one ? "it" : "them"} back on or delete ${one ? "it" : "them"}.`,
     );
   }
   if (params.coOrganiserGrantsToReview > 0) {
+    const one = params.coOrganiserGrantsToReview === 1;
     lines.push(
-      `${counted(params.coOrganiserGrantsToReview, "co-organiser they invited still has", "co-organisers they invited still have")} access to your events. Nothing was removed: review ${params.coOrganiserGrantsToReview === 1 ? "it" : "them"} on the Members page and keep or remove each one.`,
+      `${counted(params.coOrganiserGrantsToReview, "co-organiser invited by", "co-organisers invited by")} ${roleChange ? "those members" : "that member"} still ${one ? "has" : "have"} access to your events. Nothing was removed: review ${one ? "it" : "them"} on the Members page and keep or remove each one.`,
     );
   }
   if (params.apiClientsKept > 0) {
+    const one = params.apiClientsKept === 1;
     lines.push(
-      `${counted(params.apiClientsKept, "API client they created is", "API clients they created are")} still active. API clients belong to the organisation and keep working; if they may have a copy of a credential, rotate it under Settings → API.`,
+      `${counted(params.apiClientsKept, "API client created by", "API clients created by")} ${roleChange ? "those members" : "that member"} ${one ? "is" : "are"} still active. API clients belong to the organisation and keep working; if a copy of a credential may be held elsewhere, rotate it under Settings → API.`,
     );
   }
   const text = `${subject}\n\n${lines.join("\n\n")}\n\nOpen ${params.organisationName}:\n${params.dashboardUrl}\n\n${emailSenderName()}`;
-  return { subject, text, html: layout("Check what a former organiser set up", lines, { label: "Open the dashboard", url: params.dashboardUrl }) };
+  return { subject, text, html: layout("Check what was stopped", lines, { label: "Open the dashboard", url: params.dashboardUrl }) };
 }
 
 /**

@@ -13,12 +13,15 @@ import {
   ANSWERS_MAX,
   ANSWER_TEXT_MAX,
   EMAIL_ANSWER_MAX_LENGTH,
+  MAX_EVENT_QUESTIONS,
   isBasicEmailAddress,
   submittedAnswersSchema,
 } from "@/lib/registrationFields";
 import { validateAndNormalizeAnswers } from "@/lib/rsvpCore";
 import { manualRsvpSchema, rsvpGuestSchema, rsvpLoggedInSchema, updateRsvpRegistrationSchema } from "@/lib/validators";
-import { proposalContentSchema } from "@/lib/speakerCall";
+import { MAX_CALL_QUESTIONS, proposalContentSchema } from "@/lib/speakerCall";
+import { MAX_GROUP_QUESTIONS } from "@/lib/eventGroupRules";
+import { SPEAKER_QUESTIONS_MAX } from "@/lib/speakerPortal";
 import { walkInPersonSchema } from "@/lib/core/standaloneWalkIns";
 import { groupBookingSchema } from "@/lib/core/groupPasses";
 import { parseBounceReport } from "@/lib/email/bounceReports";
@@ -149,6 +152,14 @@ describe("answer validation with long input", () => {
 describe("the submitted answers schema", () => {
   const key = (index: number) => `q${index}`;
 
+  it("allows more keys than any form can have questions", () => {
+    expect(MAX_EVENT_QUESTIONS).toBe(300);
+    for (const cap of [MAX_EVENT_QUESTIONS, MAX_GROUP_QUESTIONS, MAX_CALL_QUESTIONS, SPEAKER_QUESTIONS_MAX]) expect(ANSWERS_MAX).toBeGreaterThan(cap);
+    const full = Object.fromEntries(Array.from({ length: MAX_EVENT_QUESTIONS }, (_, index) => [`question_${index}`, "x"]));
+    expect(submittedAnswersSchema.safeParse(full).success).toBe(true);
+    expect(rsvpGuestSchema.safeParse({ orgSlug: "demo", eventSlug: "launch", guestEmail: "ada@example.com", name: "Ada Lovelace", answers: full }).success).toBe(true);
+  });
+
   it("takes the largest answers a form can ask for", () => {
     const answers = {
       ...Object.fromEntries(Array.from({ length: ANSWERS_MAX - 6 }, (_, index) => [key(index), "x"])),
@@ -206,5 +217,25 @@ describe("bounce report headers", () => {
     const report = await parseBounceReport(raw);
     expect(performance.now() - start).toBeLessThan(BUDGET_MS);
     expect(report.envelopeAddresses).toContain(verp);
+  });
+
+  it("bounds the work for a message with many full-length envelope headers", async () => {
+    const verp = "bounces+cm5x8k2p90000abcdqrstuvwx.abcdefghijklm@mail.example.org";
+    const names = ["To", "Delivered-To", "X-Original-To", "Envelope-To", "X-Envelope-To"];
+    const filler = Array.from({ length: 60 }, (_, index) => `${names[index % names.length]}: ${"a".repeat(4_000)}`);
+    const raw = [`Delivered-To: ${verp}`, ...filler, "From: mailer-daemon@example.net", "Subject: Undelivered", "", "Nothing to see."].join("\r\n");
+    const start = performance.now();
+    const report = await parseBounceReport(raw);
+    expect(performance.now() - start).toBeLessThan(200);
+    expect(report.envelopeAddresses).toEqual([verp]);
+  });
+
+  it("stops reading addresses once it holds as many as it keeps", async () => {
+    const many = (prefix: string) => Array.from({ length: 12 }, (_, index) => `${prefix}${index}@example.net`).join(", ");
+    const raw = [...["a", "b", "c", "d", "e"].map((prefix) => `To: ${many(prefix)}`), "From: mailer-daemon@example.net", "", "Body."].join("\r\n");
+    const report = await parseBounceReport(raw);
+    expect(report.envelopeAddresses).toHaveLength(40);
+    expect(report.envelopeAddresses).toContain("d3@example.net");
+    expect(report.envelopeAddresses).not.toContain("d4@example.net");
   });
 });

@@ -225,7 +225,7 @@ networkPolicy:
     #             app.kubernetes.io/name: ingress-nginx
     #             app.kubernetes.io/component: controller
     #
-    #   Traefik:
+    #   Traefik (k3s runs its bundled Traefik in kube-system, not traefik):
     #     from:
     #       - namespaceSelector:
     #           matchLabels:
@@ -235,12 +235,14 @@ networkPolicy:
     #             app.kubernetes.io/name: traefik
     #
     # namespaceSelector and podSelector in ONE list item mean "these pods in
-    # that namespace"; as two items they mean "either". Check the labels with
+    # that namespace"; as two items they mean "either". `namespaceSelector: {}`
+    # on its own means every pod in every namespace. Check the labels with
     # `kubectl get pods -n <namespace> --show-labels`. A controller that runs
     # with hostNetwork, or a cloud load balancer that sends traffic straight to
     # pod addresses, needs an ipBlock with the node or load balancer range.
     from: []
-    # Opt-out: true lets every pod in the cluster (and anything else that can
+    # Opt-out. Must be a real boolean: a quoted "false" is refused.
+    # true lets every pod in the cluster (and anything else that can
     # route to the pod) call the application port directly, without passing
     # the ingress controller. Not recommended on a shared cluster.
     allowAllSources: false
@@ -272,7 +274,7 @@ networkPolicy:
       #       - ipBlock:
       #           cidr: 10.20.0.0/24
       to: []
-      # Opt-out: true allows the ports below to any address, including other
+      # Opt-out (a real boolean, as above): true allows the ports below to any address, including other
       # namespaces of this cluster.
       allowAnyDestination: false
       # TCP ports the application pods may reach on those peers.
@@ -280,16 +282,21 @@ networkPolicy:
     # HTTPS (object storage, Google sign-in, the alert webhook, organisation
     # webhooks on 443 or 8443, web push, wallet passes) and SMTP submission, to
     # public IPv4 addresses only. Private, link-local (cloud metadata) and
-    # carrier-grade NAT ranges are excluded.
+    # carrier-grade NAT ranges are excluded, with three blocks that are never
+    # public. Add your cluster's pod, service and node CIDRs to `except` when
+    # they are outside these ranges.
     public:
       enabled: true
       cidr: 0.0.0.0/0
       except:
+        - 0.0.0.0/8
         - 10.0.0.0/8
         - 100.64.0.0/10
         - 169.254.0.0/16
         - 172.16.0.0/12
         - 192.168.0.0/16
+        - 198.18.0.0/15
+        - 240.0.0.0/4
       ports: [443, 8443, 465, 587]
     # Further NetworkPolicyEgressRule entries for the application pods,
     # rendered as written. Use it for an S3 endpoint or SMTP relay inside the

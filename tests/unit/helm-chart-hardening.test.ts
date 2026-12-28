@@ -39,8 +39,8 @@ type Values = {
 const values = load(read("values.yaml")) as Values;
 
 // Most checks read the templates and the defaults. The "rendered" block at the
-// end runs `helm template` and is skipped where Helm is not installed (GitHub's
-// ubuntu runners have it).
+// end runs `helm template`. Without Helm it is skipped on a developer machine
+// and fails in CI (GitHub's ubuntu runners have Helm).
 describe("Helm chart hardening", () => {
   it("mounts no Kubernetes API token in application or migration pods", () => {
     expect(values.automountServiceAccountToken).toBe(false);
@@ -108,13 +108,16 @@ describe("Helm chart hardening", () => {
     // Public egress leaves out private, carrier-grade NAT and link-local (metadata) ranges.
     expect(egress.public.enabled).toBe(true);
     expect(egress.public.cidr).toBe("0.0.0.0/0");
-    expect(egress.public.except).toEqual(["10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16"]);
+    expect(egress.public.except).toEqual(["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "198.18.0.0/15", "240.0.0.0/4"]);
     expect(egress.public.ports).toEqual([443, 8443, 465, 587]);
     expect(egress.rules).toEqual([]);
     expect(migrationEgress).toEqual({ ports: [5432], rules: [] });
     const text = read("values.yaml");
     expect(text).toMatch(/kubernetes\.io\/metadata\.name: ingress-nginx/);
     expect(text).toMatch(/kubernetes\.io\/metadata\.name: traefik/);
+    expect(text).toMatch(/k3s/);
+    // Every switch and peer list goes through the type checks, enabled or not.
+    expect(policy.startsWith('{{- include "yuyu.networkPolicyValidate" . }}')).toBe(true);
   });
 });
 
@@ -146,6 +149,14 @@ function helmTemplate(...args: string[]) {
 const ciValues = (name: string) => ["--values", `charts/yuyu/ci/${name}-values.yaml`];
 const tcp = (ports: Port[]) => ports.filter((port) => port.protocol === "TCP").map((port) => port.port);
 
+const inCi = Boolean(process.env.CI);
+
+describe.runIf(!helmAvailable && inCi)("Helm chart network policy (Helm missing in CI)", () => {
+  it("has Helm available, so the rendered checks are not skipped silently", () => {
+    expect.fail("helm is not installed on this CI runner; install it so the chart can be rendered");
+  });
+});
+
 describe.skipIf(!helmAvailable)("Helm chart network policy (rendered)", () => {
   it("does not render with the defaults alone", () => {
     const rendered = helmTemplate();
@@ -161,7 +172,74 @@ describe.skipIf(!helmAvailable)("Helm chart network policy (rendered)", () => {
 
     const both = helmTemplate(...ciValues("network-policy"), "--set", "networkPolicy.ingress.allowAllSources=true");
     expect(both.status).not.toBe(0);
-    expect(both.stderr).toMatch(/both set/);
+    expect(both.stderr).toMatch(/networkPolicy\.ingress\.from and networkPolicy\.ingress\.allowAllSources=true are both set/);
+
+    const backingBoth = helmTemplate(...ciValues("network-policy"), "--set", "networkPolicy.egress.backingServices.allowAnyDestination=true");
+    expect(backingBoth.status).not.toBe(0);
+    expect(backingBoth.stderr).toMatch(/backingServices\.to and networkPolicy\.egress\.backingServices\.allowAnyDestination=true are both set/);
+  });
+
+  it("refuses a switch that is not a real boolean, so a quoted false never opens a rule", () => {
+    const switches = [
+      "networkPolicy.enabled",
+      "networkPolicy.ingress.allowAllSources",
+      "networkPolicy.egress.allowDns",
+      "networkPolicy.egress.backingServices.allowAnyDestination",
+      "networkPolicy.egress.public.enabled",
+    ];
+    for (const name of switches) {
+      for (const text of ["false", "no", "true"]) {
+        const rendered = helmTemplate(...ciValues("network-policy"), "--set-string", `${name}=${text}`);
+        expect(rendered.status, `${name}="${text}"`).not.toBe(0);
+        expect(rendered.stderr).toContain(`${name} must be true or false`);
+      }
+    }
+    // Also with the policy switched off, and with nothing else stated.
+    const quotedOptOut = helmTemplate("--set-string", "networkPolicy.ingress.allowAllSources=false");
+    expect(quotedOptOut.status).not.toBe(0);
+    expect(quotedOptOut.stderr).toMatch(/allowAllSources must be true or false/);
+    const disabled = helmTemplate("--set", "networkPolicy.enabled=false", "--set-string", "networkPolicy.egress.backingServices.allowAnyDestination=no");
+    expect(disabled.status).not.toBe(0);
+  });
+
+  it("refuses peer lists that are missing, not lists, or hold entries that are not peers", () => {
+    const backing = ["--set", "networkPolicy.egress.backingServices.allowAnyDestination=true"];
+    const from = (json: string) => helmTemplate(...backing, "--set-json", `networkPolicy.ingress.from=${json}`);
+
+    for (const json of ["null", "[]"]) {
+      const rendered = from(json);
+      expect(rendered.status, json).not.toBe(0);
+      expect(rendered.stderr).toMatch(/networkPolicy\.ingress\.from is empty/);
+    }
+    const noIngress = helmTemplate(...backing, "--set-json", "networkPolicy.ingress=null");
+    expect(noIngress.status).not.toBe(0);
+    expect(noIngress.stderr).toMatch(/networkPolicy\.ingress\.from is empty/);
+
+    for (const json of ["[{}]", '[{"podSelector":null}]', '[{"ports":[]}]']) {
+      const rendered = from(json);
+      expect(rendered.status, json).not.toBe(0);
+      expect(rendered.stderr).toMatch(/networkPolicy\.ingress\.from\[0\] sets none of podSelector, namespaceSelector or ipBlock/);
+    }
+    const nullEntry = from("[null]");
+    expect(nullEntry.status).not.toBe(0);
+    expect(nullEntry.stderr).toMatch(/networkPolicy\.ingress\.from\[0\] must be a NetworkPolicyPeer/);
+    for (const json of ['"x"', '{"podSelector":{}}']) {
+      const rendered = from(json);
+      expect(rendered.status, json).not.toBe(0);
+      expect(rendered.stderr).toMatch(/networkPolicy\.ingress\.from must be a list/);
+    }
+    // A second entry is checked too, and an empty selector is a real peer.
+    const second = from('[{"podSelector":{}},{}]');
+    expect(second.status).not.toBe(0);
+    expect(second.stderr).toMatch(/from\[1\] sets none/);
+    expect(from('[{"podSelector":{}}]').status).toBe(0);
+
+    // The same check guards the other two peer lists.
+    for (const name of ["networkPolicy.egress.backingServices.to", "networkPolicy.egress.dnsTo"]) {
+      const rendered = helmTemplate(...ciValues("network-policy"), "--set-json", `${name}=[{}]`);
+      expect(rendered.status, name).not.toBe(0);
+      expect(rendered.stderr).toContain(`${name}[0] sets none of podSelector, namespaceSelector or ipBlock`);
+    }
   });
 
   it("limits ingress to the stated sources and egress to DNS, the stated peers and public addresses", () => {
@@ -186,7 +264,7 @@ describe.skipIf(!helmAvailable)("Helm chart network policy (rendered)", () => {
     expect(backing.to).toEqual([{ ipBlock: { cidr: "10.20.0.0/24" } }]);
     expect(tcp(open.ports)).toEqual([443, 8443, 465, 587]);
     expect(open.to).toEqual([
-      { ipBlock: { cidr: "0.0.0.0/0", except: ["10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16"] } },
+      { ipBlock: { cidr: "0.0.0.0/0", except: ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "198.18.0.0/15", "240.0.0.0/4"] } },
     ]);
     // Every egress rule except DNS names its destinations.
     for (const rule of [backing, open]) expect(rule.to?.length).toBeGreaterThan(0);

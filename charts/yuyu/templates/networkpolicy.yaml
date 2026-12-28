@@ -1,3 +1,4 @@
+{{- include "yuyu.networkPolicyValidate" . }}
 {{- if .Values.networkPolicy.enabled }}
 {{- $np := .Values.networkPolicy }}
 {{- $ingress := $np.ingress | default dict }}
@@ -6,7 +7,7 @@
 {{- $public := $egress.public | default dict }}
 {{- $migration := $np.migrationEgress | default dict }}
 {{- if and (not $ingress.from) (not $ingress.allowAllSources) }}
-{{- fail "networkPolicy.ingress.from is empty: name the pods that may call Yuyu, normally your ingress controller. Example for ingress-nginx:\n\n  networkPolicy:\n    ingress:\n      from:\n        - namespaceSelector:\n            matchLabels:\n              kubernetes.io/metadata.name: ingress-nginx\n\n(Traefik: use the namespace Traefik runs in, usually `traefik`.) To let every source reach the application port, set networkPolicy.ingress.allowAllSources=true; to create no NetworkPolicy at all, set networkPolicy.enabled=false. See \"Network policy\" in charts/yuyu/README.md." }}
+{{- fail "networkPolicy.ingress.from is empty: name the pods that may call Yuyu, normally your ingress controller. Example for ingress-nginx:\n\n  networkPolicy:\n    ingress:\n      from:\n        - namespaceSelector:\n            matchLabels:\n              kubernetes.io/metadata.name: ingress-nginx\n\n(Traefik: use the namespace Traefik runs in, usually `traefik`; on k3s it is `kube-system`.) To let every source reach the application port, set networkPolicy.ingress.allowAllSources=true; to create no NetworkPolicy at all, set networkPolicy.enabled=false. See \"Network policy\" in charts/yuyu/README.md." }}
 {{- end }}
 {{- if and $ingress.from $ingress.allowAllSources }}
 {{- fail "networkPolicy.ingress.from and networkPolicy.ingress.allowAllSources=true are both set: keep one of them." }}

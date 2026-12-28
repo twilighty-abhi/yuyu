@@ -121,3 +121,65 @@ any address. Renders nothing when the port list is empty.
   {{- end }}
 {{- end }}
 {{- end }}
+
+{{/*
+Fails unless a NetworkPolicy switch is a real boolean (or unset). A quoted
+"false" or "no" is a non-empty string, which a template condition reads as
+true. Call with (dict "name" "<values path>" "value" <value>).
+*/}}
+{{- define "yuyu.networkPolicyBool" -}}
+{{- if not (or (kindIs "bool" .value) (kindIs "invalid" .value)) }}
+{{- fail (printf "%s must be true or false (a YAML boolean, not the string %q)" .name (toString .value)) }}
+{{- end }}
+{{- end }}
+
+{{/*
+Fails unless a NetworkPolicy peer list is a list of maps that each set at least
+one of podSelector, namespaceSelector or ipBlock to a non-null value. An unset
+or null list passes (the callers decide whether empty is allowed). Call with
+(dict "name" "<values path>" "value" <value>).
+*/}}
+{{- define "yuyu.networkPolicyPeers" -}}
+{{- $name := .name -}}
+{{- if not (kindIs "invalid" .value) }}
+{{- if not (kindIs "slice" .value) }}
+{{- fail (printf "%s must be a list of NetworkPolicyPeer entries" $name) }}
+{{- end }}
+{{- range $index, $peer := .value }}
+{{- if not (kindIs "map" $peer) }}
+{{- fail (printf "%s[%d] must be a NetworkPolicyPeer (a map with podSelector, namespaceSelector or ipBlock)" $name $index) }}
+{{- end }}
+{{- $set := 0 }}
+{{- range $key := list "podSelector" "namespaceSelector" "ipBlock" }}
+{{- if and (hasKey $peer $key) (not (kindIs "invalid" (get $peer $key))) }}
+{{- $set = add1 $set }}
+{{- end }}
+{{- end }}
+{{- if not $set }}
+{{- fail (printf "%s[%d] sets none of podSelector, namespaceSelector or ipBlock" $name $index) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+Checks every networkPolicy switch and peer list. Included by
+networkpolicy.yaml before anything is rendered, whether or not the policy is
+enabled, so that a mistyped switch never passes silently.
+*/}}
+{{- define "yuyu.networkPolicyValidate" -}}
+{{- $np := .Values.networkPolicy | default dict }}
+{{- $ingress := $np.ingress | default dict }}
+{{- $egress := $np.egress | default dict }}
+{{- $backing := $egress.backingServices | default dict }}
+{{- $public := $egress.public | default dict }}
+{{- include "yuyu.networkPolicyBool" (dict "name" "networkPolicy.enabled" "value" $np.enabled) }}
+{{- include "yuyu.networkPolicyBool" (dict "name" "networkPolicy.ingress.allowAllSources" "value" $ingress.allowAllSources) }}
+{{- include "yuyu.networkPolicyBool" (dict "name" "networkPolicy.egress.allowDns" "value" $egress.allowDns) }}
+{{- include "yuyu.networkPolicyBool" (dict "name" "networkPolicy.egress.backingServices.allowAnyDestination" "value" $backing.allowAnyDestination) }}
+{{- include "yuyu.networkPolicyBool" (dict "name" "networkPolicy.egress.public.enabled" "value" $public.enabled) }}
+{{- include "yuyu.networkPolicyBool" (dict "name" "migration.enabled" "value" .Values.migration.enabled) }}
+{{- include "yuyu.networkPolicyPeers" (dict "name" "networkPolicy.ingress.from" "value" $ingress.from) }}
+{{- include "yuyu.networkPolicyPeers" (dict "name" "networkPolicy.egress.backingServices.to" "value" $backing.to) }}
+{{- include "yuyu.networkPolicyPeers" (dict "name" "networkPolicy.egress.dnsTo" "value" $egress.dnsTo) }}
+{{- end }}

@@ -48,7 +48,7 @@ vi.mock("@/lib/email", () => ({
   sendRSVPConfirmation: mocks.sendRsvp,
 }));
 vi.mock("@/lib/email/preferences", () => ({ deliveryPreference: mocks.preference }));
-vi.mock("@/lib/deliveryTurn", () => ({ markOrganisationsServed: vi.fn() }));
+vi.mock("@/lib/deliveryTurn", () => ({ markOrganisationsServed: vi.fn(), markEmailClassServed: vi.fn(), accountMailGoesFirst: vi.fn(async () => true) }));
 vi.mock("@/lib/instanceBrandingSettings", () => ({ getInstanceBranding: vi.fn() }));
 vi.mock("@/lib/opsAlerts", () => ({ reportOpsAlert: vi.fn() }));
 

@@ -2454,7 +2454,39 @@ if they really are invalid. A cleared image simply disappears from its page.
   rollback is safe. To remove the columns after rolling back for good:
   `ALTER TABLE "InstanceSetting" DROP COLUMN "fcmEnabled", DROP COLUMN "fcmProjectId", DROP COLUMN "fcmServiceAccountEncrypted", DROP COLUMN "apnsEnabled", DROP COLUMN "apnsTeamId", DROP COLUMN "apnsKeyId", DROP COLUMN "apnsBundleId", DROP COLUMN "apnsPrivateKeyEncrypted", DROP COLUMN "apnsSandbox"; DELETE FROM "PushSubscription" WHERE "platform" IN ('android', 'ios');`.
 
-### `20270211020000_ticket_scan_code`
+### `20270212060000_collaborator_granted_by`
+
+- **What it adds.** What a member set up stops with their access
+  ([Permissions](PERMISSIONS.md#when-a-member-loses-access)): one nullable
+  column, `EventCollaborator.grantedByUserId` (`TEXT`, no default, no foreign
+  key, no index). No backfill: existing co-organiser grants keep NULL and are
+  never listed for review. No new table, constraint or enum value. New
+  outbox kind `member-access-notice` (essential), listed in
+  `OUTBOX_KINDS_ADDED_AFTER_1_1` through `ACCOUNT_LIFECYCLE_OUTBOX_KINDS`.
+  `WebhookEndpoint.disabledReason` gains the value `creator_lost_access` (a
+  plain string, not an enum). `npm run db:verify` now requires the column.
+- **Locks.** `ALTER TABLE "EventCollaborator" ADD COLUMN` with no default is
+  a catalogue-only change under a brief ACCESS EXCLUSIVE lock on
+  `EventCollaborator`; no rewrite and no scan. Dashboard permission checks
+  for co-organisers wait for it for the length of the statement;
+  registration and check-in writes do not touch the table.
+- **Behaviour change to tell organisers about.** From this release, when a
+  member is removed, leaves, is demoted or deletes their account, the
+  integration accounts they connected are disconnected (their syncs stop)
+  and the webhook endpoints they created are paused until an owner or admin
+  turns them back on. Nothing changes at upgrade time: the rule applies to
+  membership changes made after it. Connections and endpoints whose creator
+  already left before the upgrade are not touched (their creator is still
+  recorded if the account exists; review them by hand under Settings →
+  Integrations and Settings → Webhooks).
+- **Rollback.** The previous release ignores the column and the outbox kind
+  (its worker fails a queued `member-access-notice` permanently; the roll
+  forward requeues it once). It shows an endpoint paused for
+  `creator_lost_access` as plainly **Disabled**, and turning it back on
+  works. An image-only rollback is safe. To remove the column after rolling
+  back for good: `ALTER TABLE "EventCollaborator" DROP COLUMN "grantedByUserId";`
+
+### `20270212070000_ticket_scan_code`
 
 - **What it adds.** [Ticket check-in codes](SECURITY.md#ticket-check-in-codes):
   the SQL function `ticket_scan_code()` (`yyp_t_` plus 27 base64url

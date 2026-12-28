@@ -296,7 +296,7 @@ try {
   ]);
   const inviteColumnNames = new Set(inviteColumns.map((row) => `${row.table_name}.${row.column_name}`));
   missing.push(
-    ...["OrganisationInvite.tokenHash", "EventCollaborator.updatedAt"].filter((column) => !inviteColumnNames.has(column)),
+    ...["OrganisationInvite.tokenHash", "EventCollaborator.updatedAt", "EventCollaborator.grantedByUserId"].filter((column) => !inviteColumnNames.has(column)),
     ...(inviteConstraints.length > 0 ? [] : ["OrganisationInvite_token_hash_shape"]),
     ...(inviteIndexes.length > 0 ? [] : ["OrganisationInvite_tokenHash_key"]),
   );
@@ -766,7 +766,7 @@ try {
     ...(doorConstraints.some((row) => row.conname === "EventDoorRegistration_eventId_fkey" && row.confdeltype === "c") ? [] : ["EventDoorRegistration_eventId_fkey:ON DELETE CASCADE"]),
     ...(doorIndexes.length > 0 ? [] : ["EventDoorRegistration_keyHash_key"]),
   );
-  // Ticket check-in codes (20270211020000_ticket_scan_code): every
+  // Ticket check-in codes (20270212070000_ticket_scan_code): every
   // registration's QR value, its generator and the shape and unique rules.
   const [scanCodeColumns, scanCodeConstraints, scanCodeIndexes, scanCodeFunctions] = await Promise.all([
     prisma.$queryRaw`SELECT is_nullable, column_default FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'RSVP' AND column_name = 'scanCode'`,

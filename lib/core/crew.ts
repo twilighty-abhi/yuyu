@@ -487,9 +487,9 @@ function isCrewJoinOpen(event: { status: EventStatus; endDateTime: Date }) {
 /**
  * Self sign-up through the crew link. The member starts hidden from the
  * public page until an organiser reviews them, and gets their ticket by email.
- * Callers rate limit before calling.
+ * Callers rate limit before calling; `emailReport` is set when a ticket email was queued.
  */
-export async function joinCrewWithLink(token: unknown, input: unknown): Promise<CrewResult<{ eventTitle: string }>> {
+export async function joinCrewWithLink(token: unknown, input: unknown, emailReport?: { queuedEmail: boolean }): Promise<CrewResult<{ eventTitle: string }>> {
   const page = await loadCrewJoinPage(token);
   if (!page) return fail("This crew link is no longer valid. Ask the organisers for a new one.");
   if (!page.open) return fail("This event is no longer taking crew sign-ups.");
@@ -501,5 +501,7 @@ export async function joinCrewWithLink(token: unknown, input: unknown): Promise<
   emitCrewTicketCreated(result);
   // Generic wording: the link must not reveal whether an email is already on the crew.
   if (!result.ok) return result.error === ALREADY_ON_CREW || result.error === LINK_SIGNUP_IGNORED ? { ok: true, data: { eventTitle: event.title } } : result;
+  // Only a member who was really added is emailed a ticket; for the caller's per-mailbox limit, never in the answer.
+  if (emailReport) emailReport.queuedEmail = true;
   return { ok: true, data: { eventTitle: event.title } };
 }

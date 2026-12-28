@@ -97,4 +97,14 @@ describe("password account creation", () => {
     await resendEmailVerification({ email: "missing@example.test" });
     expect(mocks.rateLimit).toHaveBeenCalledWith("emailVerification", "missing@example.test");
   });
+
+  it("limits sign-up and resend per mailbox, however the address is tagged", async () => {
+    mocks.userFind.mockResolvedValue({ id: "existing_user", passwordHash: "hash" });
+    // The account keeps the address as typed; only the limit key drops the tag.
+    await expect(signUpWithPassword({ name: "Person", email: "Person+one@Example.test", password: "new-password" }))
+      .resolves.toEqual({ ok: true, data: { email: "person+one@example.test" } });
+    expect(mocks.rateLimit).toHaveBeenCalledWith("signup", "person@example.test");
+    await resendEmailVerification({ email: "person+two@example.test" });
+    expect(mocks.rateLimit).toHaveBeenCalledWith("emailVerification", "person@example.test");
+  });
 });

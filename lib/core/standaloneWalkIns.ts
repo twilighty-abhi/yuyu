@@ -16,7 +16,8 @@ import { asksAtDoor, doorRegistrationState, doorRegistrationWindow, takesStandal
 import { hashDoorKey, isDoorKeyShape, walkInAttendeeKey } from "@/lib/doorRegistrationKey";
 import { submittedAnswersSchema, toFieldDefinition } from "@/lib/registrationFields";
 import { CAPACITY_TRANSACTION_OPTIONS, isTransactionBusyError, REGISTRATION_BUSY_MESSAGE } from "@/lib/transactionBusy";
-import { checkRateLimitById, rateLimitSubject } from "@/lib/rateLimit";
+import { checkRateLimitById, rateLimitSubject, recordDoorRegistration } from "@/lib/rateLimit";
+import { reportOpsAlert } from "@/lib/opsAlerts";
 
 /**
  * On-the-spot registration for individual events outside an event group
@@ -373,11 +374,16 @@ export const DOOR_ENDED = "This event has ended.";
  * form. Places are checked before the address, so "full" says nothing
  * about it either.
  */
-export async function registerAtDoor(input: z.infer<typeof doorRegistrationInputSchema>, now: Date = new Date()): Promise<DoorRegistrationOutcome> {
+export async function registerAtDoor(
+  input: z.infer<typeof doorRegistrationInputSchema>,
+  now: Date = new Date(),
+  /** Set to whether a ticket email was queued, for the caller's per-mailbox limit only; never part of the answer. */
+  emailReport?: { queuedEmail: boolean },
+): Promise<DoorRegistrationOutcome> {
   const located = await findDoorEvent(prisma, input.orgSlug, input.eventSlug, input.key);
   if (!located) return { state: "unknown" };
   const email = input.email ? input.email : null;
-  let committed: { outcome: DoorRegistrationOutcome; rsvpId: string | null };
+  let committed: { outcome: DoorRegistrationOutcome; rsvpId: string | null; queuedEmail?: boolean };
   const emailed: DoorRegistrationOutcome = { state: "emailed" };
   try {
     committed = await prisma.$transaction(async (tx) => {
@@ -398,6 +404,7 @@ export async function registerAtDoor(input: z.infer<typeof doorRegistrationInput
           // Repeating the form is no mailer: one resend per address and event every 15 minutes, same answer either way.
           if (existing.status !== RsvpStatus.REJECTED && (await checkRateLimitById("registrationNotice", `${event.id}:${rateLimitSubject(email)}`))) {
             await enqueueRsvpConfirmation(tx, { to: email, eventTitle: event.title, status: existing.status, checkInToken: existing.checkInToken });
+            return { ...nothing(emailed), queuedEmail: true };
           }
           return nothing(emailed);
         }
@@ -421,7 +428,7 @@ export async function registerAtDoor(input: z.infer<typeof doorRegistrationInput
       }
       if (email) {
         await enqueueRsvpConfirmation(tx, { to: email, eventTitle: event.title, status: RsvpStatus.CONFIRMED, checkInToken: created.checkInToken, guestInitiated: true });
-        return { outcome: emailed, rsvpId: created.id };
+        return { outcome: emailed, rsvpId: created.id, queuedEmail: true };
       }
       return { outcome: { state: "registered", ticketToken: created.checkInToken, rsvpId: created.id }, rsvpId: created.id };
     }, CAPACITY_TRANSACTION_OPTIONS);
@@ -431,6 +438,20 @@ export async function registerAtDoor(input: z.infer<typeof doorRegistrationInput
     if (email && error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return { state: "emailed" };
     throw error;
   }
-  if (committed.rsvpId) emitWebhookEvent({ type: "registration.created", rsvpId: committed.rsvpId });
+  if (emailReport) emailReport.queuedEmail = committed.queuedEmail === true;
+  if (committed.rsvpId) {
+    emitWebhookEvent({ type: "registration.created", rsvpId: committed.rsvpId });
+    // The link's hourly and daily caps count registrations made, nothing else
+    // (docs/SECURITY.md). The one that fills a window tells the operators once.
+    const { reached } = await recordDoorRegistration(input.key);
+    if (reached) {
+      reportOpsAlert({
+        level: "warning",
+        source: "registration",
+        title: `A door registration link reached its limit for the ${reached}: guests are sent to the desk until the window ends or the link is replaced`,
+        context: { event: located.id, window: reached },
+      });
+    }
+  }
   return committed.outcome;
 }

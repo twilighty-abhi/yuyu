@@ -5,6 +5,7 @@ import { auth } from "@/lib/auth";
 import { submitRsvpCore } from "@/lib/rsvpCore";
 import { publicRsvpResult, type PublicRsvpResult } from "@/lib/rsvpPublicResult";
 import { isRegistrationRateLimited } from "@/lib/actionRateLimit";
+import { recordGuestConfirmation } from "@/lib/rateLimit";
 import type { ActionResult } from "./org";
 
 export async function submitRsvp(
@@ -18,7 +19,10 @@ export async function submitRsvp(
   const limited = await isRegistrationRateLimited(subject);
   if (limited) return { ok: false, error: limited };
   const userId = session?.user?.id ?? null;
-  const result = await submitRsvpCore(input, { userId });
+  const emailReport = { queuedEmail: false };
+  const result = await submitRsvpCore(input, { userId, emailReport });
+  // Count the mailbox only when an email was queued to the typed address; the answer is the same either way.
+  if (result.ok && !userId && emailReport.queuedEmail) await recordGuestConfirmation(subject);
 
   if (result.ok) {
     const orgSlug =

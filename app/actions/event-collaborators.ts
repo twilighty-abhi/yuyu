@@ -12,7 +12,7 @@ import { enqueueCollaboratorInvite } from "@/lib/outbox";
 import { getRequestOrigin } from "@/lib/publicUrl";
 import { startOutboxWorker } from "@/lib/outboxWorker";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
-import { retireCollaboratorInvites } from "@/lib/memberInviteCleanup";
+import { memberStillHolds, retireCollaboratorInvites } from "@/lib/memberInviteCleanup";
 import { avoidsReservedEventGrants } from "@/lib/permissionCatalogue";
 import type { ActionResult } from "./org";
 
@@ -80,7 +80,11 @@ export async function createEventCollaboratorInvite(input: unknown): Promise<Act
   const origin = await getRequestOrigin();
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60_000);
   const inviteTarget = parsed.data.eventId ? { eventId: parsed.data.eventId } : { eventSeriesId: parsed.data.eventSeriesId! };
-  const { invite, superseded } = await prisma.$transaction(async (tx) => {
+  const outcome = await prisma.$transaction(async (tx) => {
+    // Invites a member created are revoked when they lose `events.collaborators`
+    // (lib/core/memberAccessCleanup.ts); read it again under their row lock so
+    // one created while they are being removed or demoted cannot outlive that.
+    if (!(await memberStillHolds(tx, session.user.id, org.id, "events.collaborators"))) return null;
     // The newest invite for this email and event replaces any earlier unused one.
     const superseded = await retireCollaboratorInvites(tx, inviteTarget, parsed.data.email.toLowerCase());
     const created = await tx.eventCollaboratorInvite.create({ data: {
@@ -91,6 +95,8 @@ export async function createEventCollaboratorInvite(input: unknown): Promise<Act
     await enqueueCollaboratorInvite(tx, { to: parsed.data.email.toLowerCase(), eventTitle: exists.title, inviteUrl: `${origin}/join/event-collaborator/${token}`, expiresAt: expiresAt.toISOString() });
     return { invite: created, superseded };
   });
+  if (!outcome) return { ok: false, error: "You do not have permission to invite collaborators." };
+  const { invite, superseded } = outcome;
   await recordAuditEvent({ action: "EVENT_COLLABORATOR_INVITED", actorUserId: session.user.id, organisationId: org.id, targetType: "EventCollaboratorInvite", targetId: invite.id, ...(superseded ? { metadata: { invitesSuperseded: superseded } } : {}) });
   startOutboxWorker();
   revalidatePath(`/dashboard/${org.slug}`);
@@ -132,7 +138,9 @@ export async function updateEventCollaboratorPermissions(input: unknown): Promis
     const collaborator = await tx.eventCollaborator.findFirst({ where, select: { id: true, user: { select: { email: true } } } });
     if (!collaborator) return null;
     // updatedAt is set explicitly: acceptance refuses invites older than the last change.
-    const updated = await tx.eventCollaborator.updateMany({ where: { id: collaborator.id }, data: { permissions: parsed.data.permissions, updatedAt: new Date() } });
+    // Whoever sets the grants answers for them from now on (`grantedByUserId`, docs/PERMISSIONS.md).
+    if (!(await memberStillHolds(tx, session.user.id, org.id, "events.collaborators"))) return null;
+    const updated = await tx.eventCollaborator.updateMany({ where: { id: collaborator.id }, data: { permissions: parsed.data.permissions, grantedByUserId: session.user.id, updatedAt: new Date() } });
     if (!updated.count) return null;
     // An older, broader invite must not silently undo the change.
     return retireCollaboratorInvites(tx, collaboratorTarget(parsed.data), collaborator.user.email);
@@ -165,5 +173,37 @@ export async function cancelEventCollaboratorInvite(input: unknown): Promise<Act
   await recordAuditEvent({ action: "EVENT_COLLABORATOR_INVITE_CANCELLED", actorUserId: session.user.id, organisationId: org.id, targetType: "EventCollaboratorInvite", targetId: parsed.data.inviteId });
   if (parsed.data.eventId) revalidatePath(`/dashboard/${org.slug}/event/${parsed.data.eventId}`);
   revalidatePath("/dashboard");
+  return { ok: true };
+}
+
+/**
+ * Keep a co-organiser's access after the member who gave it lost
+ * `events.collaborators` (removed, left, demoted or account deleted): the
+ * confirming owner or admin becomes the recorded giver, so the grant leaves
+ * the review list (lib/core/memberAccessCleanup.ts
+ * `loadCollaboratorGrantsForReview`). The grants themselves do not change.
+ */
+export async function confirmEventCollaborator(input: unknown): Promise<ActionResult> {
+  const session = await auth();
+  const parsed = target.extend({ collaboratorId: z.string().min(1) }).safeParse(input);
+  if (!session?.user?.id || !parsed.success) return { ok: false, error: "Invalid request." };
+  const userId = session.user.id;
+  if (await isActionRateLimited("action", userId)) return { ok: false, error: "Too many attempts. Please try again later." };
+  const org = await requireAdmin(parsed.data.organisationSlug, userId);
+  if (!org) return { ok: false, error: "You do not have permission." };
+  const where = collaboratorWhere(parsed.data, org.id);
+  const confirmed = await prisma.$transaction(async (tx) => {
+    if (!(await memberStillHolds(tx, userId, org.id, "events.collaborators"))) return false;
+    const collaborator = await tx.eventCollaborator.findFirst({ where, select: { id: true } });
+    if (!collaborator) return false;
+    // `updatedAt` is left alone (the client sets it on every update otherwise): the grants did not change.
+    const updated = await tx.$executeRaw`UPDATE "EventCollaborator" SET "grantedByUserId" = ${userId} WHERE "id" = ${collaborator.id}`;
+    if (updated !== 1) return false;
+    await recordAuditEvent({ action: "EVENT_COLLABORATOR_CONFIRMED", actorUserId: userId, organisationId: org.id, targetType: "EventCollaborator", targetId: collaborator.id, client: tx });
+    return true;
+  });
+  if (!confirmed) return { ok: false, error: "Collaborator not found." };
+  revalidatePath(`/dashboard/${org.slug}/members`);
+  if (parsed.data.eventId) revalidatePath(`/dashboard/${org.slug}/event/${parsed.data.eventId}`);
   return { ok: true };
 }

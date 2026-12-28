@@ -59,7 +59,14 @@ followers and agenda items do not exist yet; when they ship they register in
 the personal data registry and go with the account.
 
 While pending, nothing else changes: registrations, tickets, memberships and
-organisations stay as they are. Leaving an organisation does not count a
+organisations stay as they are. That includes what the person set up for
+their organisations: integration accounts they connected keep syncing and
+webhook endpoints they answer for keep delivering through the grace period,
+because the person can still keep the account and the membership still
+exists. They stop only when the account is actually deleted (step 4 below),
+as when the person leaves ([Permissions](PERMISSIONS.md#when-a-member-loses-access)).
+An owner or admin who wants them stopped sooner removes the member, or
+disconnects and switches them off by hand. Leaving an organisation does not count a
 pending co-owner as an owner either.
 
 ## Keep my account
@@ -114,7 +121,13 @@ races a running deletion; super-admin cancellation is refused from then on too.
    order and id order: everything left (past registrations, ones that could
    not be cancelled) is anonymised with `anonymiseRegistrations`, the
    account's bookings with `anonymiseBookings`, the rows no foreign key
-   reaches are deleted with `deleteForUser`, `ACCOUNT_DELETED` is audited
+   reaches are deleted with `deleteForUser`, what the person set up in each
+   organisation they still belong to stops as when they leave it
+   (`endMembershipAccess`, [Permissions](PERMISSIONS.md#when-a-member-loses-access):
+   integrations they connected are disconnected, webhooks they created are
+   paused, their unused invites are deleted, audited `MEMBER_ACCESS_ENDED`
+   with counts and no actor, and the other owners get a
+   `member-access-notice` email), `ACCOUNT_DELETED` is audited
    (counts only, no actor), and the `User` row is deleted. Its cascades and
    set-nulls remove memberships, sessions, accounts, MFA, saved views,
    drafts, co-organiser grants, judge assignments, scores and reviews, and
@@ -280,6 +293,7 @@ All `essential` (`lib/email/categories.ts`) and in
 | `email-change-verification` | the new address | One-hour link; in `ACCOUNT_OUTBOX_KINDS`; removed after delivery |
 | `email-changed-notice` | the old address | No link |
 | `crew-removed-notice` | organisation owners and admins | Event and role only; sent only while the recipient is still an owner or admin |
+| `member-access-notice` | the organisation's other owners | Counts only, never the member; also sent on removal, leaving and role changes ([Permissions](PERMISSIONS.md#when-a-member-loses-access)); sent only while the recipient is still an owner |
 | `guest-data-link` | the address typed at `/my-data` | One-hour link; in `ACCOUNT_OUTBOX_KINDS`; removed after delivery; only for addresses with guest registrations or bookings |
 
 ## Tests

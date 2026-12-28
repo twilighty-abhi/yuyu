@@ -6,8 +6,8 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { recordAuditEvent } from "@/lib/audit";
-import { lockUserRow, removeCoOrganiserAccess, revokeInvitesCreatedBy } from "@/lib/memberInviteCleanup";
-import { revokeMcpGrantsForMembership } from "@/lib/core/mcpConnections";
+import { lockUserRow } from "@/lib/memberInviteCleanup";
+import { accessLossAuditMetadata, endMembershipAccess, MEMBERSHIP_CHANGE_TRANSACTION } from "@/lib/core/memberAccessCleanup";
 import type { ActionResult } from "./org";
 import { flattenZodErrors } from "./utils";
 
@@ -50,6 +50,9 @@ export async function leaveOrganisation(input: unknown): Promise<ActionResult> {
   if (!org) return { ok: false, error: NOT_A_MEMBER };
 
   const outcome = await prisma.$transaction(async (tx) => {
+    // The member's row first, then the organisation's: the order removal, role changes, account
+    // deletion and the create paths use (lib/memberInviteCleanup.ts `memberStillHolds`).
+    await lockUserRow(tx, userId);
     await tx.$queryRaw`SELECT "id" FROM "Organisation" WHERE "id" = ${org.id} FOR UPDATE`;
     const membership = await tx.membership.findUnique({
       where: { userId_organisationId: { userId, organisationId: org.id } },
@@ -61,16 +64,14 @@ export async function leaveOrganisation(input: unknown): Promise<ActionResult> {
       const otherOwners = await tx.membership.count({ where: { organisationId: org.id, role: "OWNER", userId: { not: userId }, user: { deleteScheduledAt: null } } });
       if (otherOwners < 1) return "sole-owner" as const;
     }
-    await lockUserRow(tx, userId);
     // Scoped to the caller's own user id as well as the row id.
     const removed = await tx.membership.deleteMany({ where: { id: membership.id, userId, organisationId: org.id } });
     if (removed.count !== 1) return "not-member" as const;
-    // Invites the leaver created stop working with them, and their co-organiser access here ends.
-    const revoked = await revokeInvitesCreatedBy(tx, org.id, userId);
+    // Leaving ends all their access here, as removal does: invites they created, their
+    // co-organiser grants and AI assistants, and the integrations and webhooks they set up
+    // (docs/PERMISSIONS.md, "When a member loses access").
     const user = await tx.user.findUnique({ where: { id: userId }, select: { email: true } });
-    const access = await removeCoOrganiserAccess(tx, org.id, { id: userId, email: user?.email ?? null });
-    // Their AI assistants here stop too, and do not come back if they rejoin (docs/MCP.md).
-    const assistants = await revokeMcpGrantsForMembership(tx, org.id, userId);
+    const ended = await endMembershipAccess(tx, { organisationId: org.id, user: { id: userId, email: user?.email ?? null }, reason: "left", actorUserId: userId });
     await recordAuditEvent({
       action: "ORGANISATION_MEMBER_LEFT",
       actorUserId: userId,
@@ -79,14 +80,14 @@ export async function leaveOrganisation(input: unknown): Promise<ActionResult> {
       targetId: membership.id,
       metadata: {
         role: membership.role,
-        invitesRevoked: revoked.organisationInvites + revoked.collaboratorInvites + access.invitesRevoked,
-        coOrganiserGrantsRemoved: access.grantsRemoved,
-        assistantConnectionsRevoked: assistants,
+        ...accessLossAuditMetadata(ended),
+        coOrganiserGrantsRemoved: ended.coOrganiserGrantsRemoved,
+        assistantConnectionsRevoked: ended.assistantConnectionsRevoked,
       },
       client: tx,
     });
     return "left" as const;
-  });
+  }, MEMBERSHIP_CHANGE_TRANSACTION);
 
   if (outcome === "not-member") return { ok: false, error: NOT_A_MEMBER };
   if (outcome === "sole-owner") return { ok: false, error: SOLE_OWNER_ERROR };

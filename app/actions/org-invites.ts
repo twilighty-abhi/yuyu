@@ -9,6 +9,7 @@ import type { ActionResult } from "./org";
 import { flattenZodErrors } from "./utils";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { recordAuditEvent } from "@/lib/audit";
+import { memberStillHolds } from "@/lib/memberInviteCleanup";
 import { createOrganisationInviteToken, hashOrganisationInviteToken, organisationInviteTokenPlaceholder } from "@/lib/organisationInviteToken";
 
 export async function createOrgInvite(input: unknown): Promise<
@@ -59,19 +60,28 @@ export async function createOrgInvite(input: unknown): Promise<
     // Only the digest is stored: this response is the one time the link exists in full.
     const token = createOrganisationInviteToken();
     try {
-      const invite = await prisma.organisationInvite.create({
-        data: {
-          organisationId: org.id,
-          tokenHash: hashOrganisationInviteToken(token),
-          token: organisationInviteTokenPlaceholder(),
-          role: "MEMBER",
-          customRoleId,
-          createdByUserId: session.user.id,
-          expiresAt,
-        },
-        select: { id: true },
+      const userId = session.user.id;
+      const invite = await prisma.$transaction(async (tx) => {
+        // Invite links a member created are deleted when they lose `members.invite`
+        // (lib/core/memberAccessCleanup.ts); read it again under their row lock so a link
+        // created while they are being removed or demoted cannot outlive that.
+        if (!(await memberStillHolds(tx, userId, org.id, "members.invite"))) return null;
+        const created = await tx.organisationInvite.create({
+          data: {
+            organisationId: org.id,
+            tokenHash: hashOrganisationInviteToken(token),
+            token: organisationInviteTokenPlaceholder(),
+            role: "MEMBER",
+            customRoleId,
+            createdByUserId: userId,
+            expiresAt,
+          },
+          select: { id: true },
+        });
+        await recordAuditEvent({ action: "ORGANISATION_INVITE_CREATED", actorUserId: userId, organisationId: org.id, targetType: "OrganisationInvite", targetId: created.id, ...(customRoleId ? { metadata: { customRoleId } } : {}), client: tx });
+        return created;
       });
-      await recordAuditEvent({ action: "ORGANISATION_INVITE_CREATED", actorUserId: session.user.id, organisationId: org.id, targetType: "OrganisationInvite", targetId: invite.id, ...(customRoleId ? { metadata: { customRoleId } } : {}) });
+      if (!invite) return { ok: false, error: "You do not have permission to invite members." };
       revalidatePath(`/dashboard/${org.slug}/members`);
       return { ok: true, data: { token, inviteId: invite.id } };
     } catch (e: unknown) {

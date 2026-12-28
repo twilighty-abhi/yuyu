@@ -7,7 +7,7 @@ import { z } from "@/lib/zod";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { isGroupBookingRateLimited, isPassManageLinkRateLimited, isRegistrationRateLimited } from "@/lib/actionRateLimit";
-import { REGISTRATION_DAILY_LIMIT_MESSAGE } from "@/lib/rateLimit";
+import { REGISTRATION_DAILY_LIMIT_MESSAGE, recordGuestConfirmation } from "@/lib/rateLimit";
 import { canManageEvents, getMembership } from "@/lib/permissions";
 import {
   addEventsWithManageToken,
@@ -103,6 +103,10 @@ export async function bookGroupPassesAction(rawInput: unknown): Promise<PassResu
     allowManageLinkEmail: async (contactEmail) => !(await isPassManageLinkRateLimited(contactEmail)),
   });
   if (result.ok) revalidatePath(groupPagePath(orgSlug, groupSlug));
+  // A new booking emails its passes to the contact address: count it per
+  // mailbox. A repeat for an address that already has a booking draws on the
+  // manage-link limits instead.
+  if (result.ok && result.data.kind === "created") await recordGuestConfirmation(email);
   // A new booking is "registered", "you already have a booking" is counted
   // apart as "existing", and a refusal by its reason.
   if (!preview) await countOutcome(() => groupFormOutcome(result));

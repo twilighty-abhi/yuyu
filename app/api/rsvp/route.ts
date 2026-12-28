@@ -8,7 +8,7 @@ import { refuseCrossSiteJsonMutation } from "@/lib/sameOriginGuard";
 import { MAX_CHILDREN_PER_REGISTRATION, childRegistrationSchema, teamRegistrationIntentSchema, type ChildRegistration, type TeamRegistrationIntent } from "@/lib/validators";
 import { flattenZodErrors } from "@/app/actions/utils";
 import { withApiMonitoring } from "@/lib/apiMonitor";
-import { getClientIpFromHeaders, registrationRateLimit } from "@/lib/rateLimit";
+import { getClientIpFromHeaders, recordGuestConfirmation, registrationRateLimit } from "@/lib/rateLimit";
 import { visitSourceSchema } from "@/lib/pageAnalytics/normalize";
 import { recordRegistrationSource } from "@/lib/pageAnalytics/record";
 import { funnelTarget, type FormOutcome } from "@/lib/formAnalytics/normalize";
@@ -97,8 +97,13 @@ export const POST = withApiMonitoring("POST /api/rsvp", async (request: Request)
   const session = await auth();
   const userId = session?.user?.id ?? null;
 
-  const result = await submitRsvpCore(body, { userId, team, children });
+  const emailReport = { queuedEmail: false };
+  const result = await submitRsvpCore(body, { userId, team, children, emailReport });
   countOutcome(() => formOutcome(result));
+  // Count the mailbox only when an email was queued to the typed address (a
+  // new ticket, or the notice a repeat gets at most every 15 minutes). The
+  // report is not part of the result, so the answer is the same either way.
+  if (result.ok && !userId && emailReport.queuedEmail) await recordGuestConfirmation(guestEmail);
 
   if (result.ok && result.data) {
     const orgSlug =

@@ -6,11 +6,9 @@ import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { CUSTOM_ROLE_GRANT_SELECT, hasOrgPermission } from "@/lib/permissionCatalogue";
-import { integrationAdapterFor } from "@/lib/integrations/adapters";
 import { auditColumnNames, isSyncColumnKey, MAX_SYNC_COLUMNS, syncColumnOptions, validateSyncColumns, type SyncColumnOption } from "@/lib/integrations/columns";
-import { decryptIntegrationCredentials } from "@/lib/integrations/credentials";
+import { deleteIntegrationConnection, INTEGRATION_DISCONNECT_TRANSACTION, revokeIntegrationGrant } from "@/lib/integrations/disconnect";
 import { MAX_INTEGRATION_SYNCS_PER_EVENT, MAX_INTEGRATION_SYNCS_PER_ORGANISATION } from "@/lib/integrations/providers";
-import { connectionQuotaKey } from "@/lib/integrations/quota";
 import type { ActionResult } from "@/app/actions/org";
 
 /*
@@ -28,7 +26,6 @@ export const INTEGRATION_NOT_FOUND = "Integration not found.";
 export const SYNC_NOT_FOUND = "Sync not found.";
 export const INTEGRATION_PERMISSION_ERROR = "Only organisation owners and admins can manage integrations.";
 export const INTEGRATION_REAUTH_ERROR = "For security, sign in again before choosing what is copied to another service.";
-const REVOKE_TIMEOUT_MS = 10_000;
 
 export type IntegrationActor = { userId: string | null; recentSignIn: boolean };
 
@@ -262,34 +259,18 @@ export async function disconnectIntegration(userId: string | null, input: unknow
   });
   if (!connection) return { ok: false, error: INTEGRATION_NOT_FOUND };
 
-  let revoked = false;
-  const adapter = integrationAdapterFor(connection.provider);
-  if (adapter) {
-    try {
-      const credentials = decryptIntegrationCredentials(access.organisation.id, connection.credentialsEncrypted);
-      await adapter.revoke({ credentials, signal: AbortSignal.timeout(REVOKE_TIMEOUT_MS) });
-      revoked = true;
-    } catch {
-      // Category only: the reason can hold provider text.
-      console.warn("[integrations] could not revoke a grant at the provider while disconnecting");
-    }
-  }
+  const revoked = await revokeIntegrationGrant({ organisationId: access.organisation.id, provider: connection.provider, credentialsEncrypted: connection.credentialsEncrypted });
 
-  const deleted = await prisma.$transaction(async (tx) => {
-    const result = await tx.integrationConnection.deleteMany({ where: { id: connection.id, organisationId: access.organisation.id } });
-    if (result.count !== 1) return false;
-    await tx.integrationQuotaWindow.deleteMany({ where: { key: connectionQuotaKey(connection.id) } });
-    await recordAuditEvent({
-      action: "INTEGRATION_DISCONNECTED",
-      actorUserId: access.userId,
+  const deleted = await prisma.$transaction((tx) =>
+    deleteIntegrationConnection(tx, {
       organisationId: access.organisation.id,
-      targetType: "IntegrationConnection",
-      targetId: connection.id,
-      metadata: { provider: connection.provider, revoked, syncCount: connection._count.syncs },
-      client: tx,
-    });
-    return true;
-  });
+      connection: { id: connection.id, provider: connection.provider, syncCount: connection._count.syncs },
+      actorUserId: access.userId,
+      metadata: { revoked },
+    }),
+    // The delete cascades to one row per registration per sync (lib/integrations/disconnect.ts).
+    INTEGRATION_DISCONNECT_TRANSACTION,
+  );
   if (!deleted) return { ok: false, error: INTEGRATION_NOT_FOUND };
   return { ok: true, data: { revoked } };
 }

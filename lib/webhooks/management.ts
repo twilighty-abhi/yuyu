@@ -2,7 +2,7 @@ import "server-only";
 
 import { WebhookDeliveryStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { isWebhookEventType, type WebhookEndpointState, type WebhookEventType } from "@/lib/webhooks/eventTypes";
+import { isWebhookEventType, WEBHOOK_CREATOR_LOST_ACCESS_REASON, type WebhookEndpointState, type WebhookEventType } from "@/lib/webhooks/eventTypes";
 import { webhookHostLabel } from "@/lib/webhooks/urlSafety";
 import { WEBHOOK_AUTO_DISABLED_REASON } from "@/lib/webhooks/delivery";
 
@@ -88,7 +88,7 @@ function summary(record: EndpointRecord): WebhookEndpointSummary {
     host: webhookHostLabel(record.url),
     description: record.description,
     eventTypes: record.eventTypes.filter(isWebhookEventType),
-    state: record.enabled ? "enabled" : record.disabledReason === WEBHOOK_AUTO_DISABLED_REASON ? "auto_disabled" : "disabled",
+    state: record.enabled ? "enabled" : record.disabledReason === WEBHOOK_AUTO_DISABLED_REASON ? "auto_disabled" : record.disabledReason === WEBHOOK_CREATOR_LOST_ACCESS_REASON ? "paused_creator" : "disabled",
     consecutiveFailures: record.consecutiveFailures,
     disabledAt: record.disabledAt?.toISOString() ?? null,
     createdAt: record.createdAt.toISOString(),

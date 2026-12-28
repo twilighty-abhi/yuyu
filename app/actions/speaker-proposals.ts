@@ -3,6 +3,7 @@
 import { auth } from "@/lib/auth";
 import type { ActionResult } from "./org";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
+import { mailboxKey } from "@/lib/mailboxKey";
 import { submitSpeakerProposal, updateSpeakerProposal, withdrawSpeakerProposal, type SubmitOutcome } from "@/lib/core/speakerCalls";
 import { startOutboxWorker } from "@/lib/outboxWorker";
 
@@ -23,7 +24,7 @@ async function currentUserId() {
 export async function submitProposalAction(input: unknown): Promise<ActionResult<SubmitOutcome>> {
   const userId = await currentUserId();
   const email = typeof (input as { email?: unknown } | null)?.email === "string" ? (input as { email: string }).email : undefined;
-  if (await isActionRateLimited("proposalSubmit", userId ?? email)) return { ok: false, error: TOO_MANY };
+  if (await isActionRateLimited("proposalSubmit", userId ?? (email === undefined ? undefined : mailboxKey(email)))) return { ok: false, error: TOO_MANY };
   const result = await submitSpeakerProposal(input, { userId });
   if (result.ok) startOutboxWorker();
   return result;

@@ -8,6 +8,7 @@ import { prisma } from "@/lib/db";
 import type { ActionResult } from "./org";
 import { flattenZodErrors } from "./utils";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
+import { mailboxKey } from "@/lib/mailboxKey";
 import { enqueuePasswordReset } from "@/lib/outbox";
 import { revokeUserMobileSessions } from "@/lib/mobileAuth";
 import { revokePersonalCalendarFeed } from "@/lib/core/calendarFeeds";
@@ -42,7 +43,7 @@ export async function requestPasswordReset(
   }
 
   const { email } = parsed.data;
-  if (await isActionRateLimited("passwordReset", email)) {
+  if (await isActionRateLimited("passwordReset", mailboxKey(email))) {
     // Keep this indistinguishable from the usual non-enumerating response.
     return { ok: true, data: { sent: true } };
   }

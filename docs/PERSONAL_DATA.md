@@ -208,7 +208,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `CheckInListEvent` | excluded | set null (actor) | kept | event lifetime |
 | `OutboxMessage` | excluded (private links) | delete (by `payload.to`, not while sending) | – | expires |
 | `Asset` | excluded (files) | none (unused-upload sweep) | – | expires |
-| `WebhookEndpoint` | excluded | set null (creator) | – | organisation lifetime |
+| `WebhookEndpoint` | excluded | set null (creator); an endpoint that was on is paused first | – | organisation lifetime |
 | `WebhookDelivery` | excluded | none (30-day clean-up) | – | expires |
 | `ApiIdempotencyKey` | excluded (an integration's request log: a registration id and status, never a name, email or token) | none (24-hour clean-up) | – | expires 24 hours after the request |
 | `SavedView` | excluded | cascade | – | until deleted |
@@ -219,7 +219,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `EmailSendRecord` | excluded (30-day delivery record for the bounce mailbox) | none (keyed by email HMAC) | – | expires 30 days after sending |
 | `EventBadgeDesign` | excluded | set null (editor) | – | event lifetime |
 | `OrganisationFollower` | `organisationFollows` (rows tied to the account or made with its verified address; never the token digest or email key) | delete (by account and address; account rows also cascade) | – | expires (unconfirmed after 7 days); confirmed until unfollowed, unsubscribed or the organisation is deleted |
-| `IntegrationConnection` | excluded (organisation settings, secrets) | set null (who connected it); the account label is kept on purpose, see below | – | organisation lifetime |
+| `IntegrationConnection` | excluded (organisation settings, secrets) | disconnected (deleted with its credentials, label and syncs) in every organisation the person still belongs to, see below; set null (who connected it) otherwise | – | organisation lifetime |
 | `IntegrationSync` | excluded | set null (creator) | – | event lifetime |
 | `IntegrationSyncRow` | excluded (no values) | none (the registration is anonymised) | marked, so the next sync rewrites the outside row | policy: anonymised (rows marked; the next sync overwrites the outside copy) |
 | `WalletPass` | excluded (delivery state) | anonymise | deleted (with group passes of the registrations) | expires 30 days after the event |
@@ -242,11 +242,12 @@ registration is deleted the next sync deletes its outside row, and when one
 is anonymised the next sync overwrites it; the outside copy is otherwise the
 organisation's responsibility, and the settings screen says so. A
 connection's account label (what the provider calls the account, often an
-address; for Notion, the workspace name and the chosen page's title) stays
-when the member who connected it deletes their Yuyu account:
-the stored sign-in still acts as that outside account, and owners and admins
-need the label to know which access they would disconnect or revoke.
-Disconnecting deletes it with the connection.
+address; for Notion, the workspace name and the chosen page's title) is
+deleted with the connection. A connection does not outlive its member's
+access ([Permissions](PERMISSIONS.md#when-a-member-loses-access)): when the
+member who connected it is removed, leaves, loses `integrations.manage` or
+deletes their Yuyu account, it is disconnected, because the stored sign-in
+acts as that member's outside account.
 
 "Not yet" marks personal data the export leaves out today; adding it is a
 follow-up that needs no registry change beyond moving the rule to

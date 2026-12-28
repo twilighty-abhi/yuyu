@@ -8,6 +8,8 @@ export type TeamMemberRow = {
   email?: string | null;
   /** Only for viewers who may remove this person: co-organiser grants on this organisation's events and series. */
   coOrganiserRoles?: number;
+  /** Only for viewers who may remove this person or change roles: integration accounts they connected and webhooks they answer for that are on. */
+  setUp?: { integrations: number; webhooks: number };
   role: MembershipRole;
   /** The member's active custom role (docs/PERMISSIONS.md#custom-roles). */
   customRole?: { id: string; name: string } | null;

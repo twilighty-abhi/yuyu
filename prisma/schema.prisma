@@ -1288,14 +1288,18 @@ model EventSeries {
 
 /// A user-scoped grant for exactly one standalone event or recurring series.
 model EventCollaborator {
-  id            String            @id @default(cuid())
-  eventId       String?
-  eventSeriesId String?
-  userId        String
-  permissions   EventPermission[]
-  createdAt     DateTime          @default(now())
+  id              String            @id @default(cuid())
+  eventId         String?
+  eventSeriesId   String?
+  userId          String
+  permissions     EventPermission[]
+  /// The member who gave the grant: whoever created the accepted invite, or last
+  /// changed or confirmed it. No relation on purpose (the id outlives that
+  /// account). Null for grants made before this was recorded.
+  grantedByUserId String?
+  createdAt       DateTime          @default(now())
   /// Last change of the grants; an invite created before it can no longer be accepted.
-  updatedAt     DateTime          @default(now()) @updatedAt
+  updatedAt       DateTime          @default(now()) @updatedAt
 
   event  Event?       @relation(fields: [eventId], references: [id], onDelete: Cascade)
   series EventSeries? @relation(fields: [eventSeriesId], references: [id], onDelete: Cascade)
@@ -2031,7 +2035,7 @@ model RSVP {
   status                 RsvpStatus @default(CONFIRMED)
   /// The guest's own ticket link (`/ticket/{checkInToken}`): a bearer
   /// credential that opens the ticket page and its actions. Since
-  /// 20270211020000 it is no longer what the QR holds, but check-in still
+  /// 20270212070000 it is no longer what the QR holds, but check-in still
   /// accepts it, because tickets issued before then carry it in their QR.
   checkInToken           String     @unique @default(cuid(2))
   /// The check-in code: the only thing in this registration's QR (ticket

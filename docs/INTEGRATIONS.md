@@ -23,6 +23,12 @@ can be made.
   disconnecting do not.
 - Every change shares the `integrationManage` rate limit (30 per minute per
   member and address).
+- A connection is tied to the member who made it
+  (`IntegrationConnection.connectedByUserId`; **Connect again** by another
+  admin moves it to them). When that member is removed, leaves, is demoted
+  so they no longer hold `integrations.manage`, or deletes their account,
+  the connection is disconnected automatically: see
+  [When the member who connected it loses access](#when-the-member-who-connected-it-loses-access).
 
 ## Data model
 
@@ -188,12 +194,54 @@ again. A provider that is not configured simply leaves its syncs waiting
   provider confirmed revocation, and the screen asks the organiser to remove
   access at the provider when it did not.
 
+### When the member who connected it loses access
+
+The stored sign-in acts as that member's own outside account, so it does not
+outlive their power to connect one
+([Permissions](PERMISSIONS.md#when-a-member-loses-access)). Inside the
+transaction that removes the membership or lowers the role,
+`lib/core/memberAccessCleanup.ts` deletes every connection of that
+organisation whose `connectedByUserId` is the member, through the same
+`deleteIntegrationConnection` the Disconnect button uses
+(`lib/integrations/disconnect.ts`): credentials, syncs, row maps and quota
+window go together, so the worker finds nothing left to sync and Yuyu can
+no longer act as that account. The audit event says `revoked: false`,
+`automatic: true` and `reason: connector_removed`, `connector_left`,
+`connector_role_changed` or `connector_account_deleted`.
+
+Unlike the Disconnect button, this path does **not** ask the provider to
+revoke the grant. A provider may revoke per outside account and client
+rather than per connection (Google does, see [Google Sheets](#google-sheets)),
+so revoking here would also end the same person's connection in another
+organisation, which a membership change in this one must never do. The
+outside account is the departed member's own: Yuyu stays listed among its
+connected apps until they remove it there, but holds no credentials for this
+organisation any more.
+
+Other members' connections, and the same member's connections in other
+organisations, are untouched. Syncs the member added on someone else's
+connection stay: the copy lives in that other member's outside account. The
+organisation's other owners are emailed what was disconnected. To keep
+syncing, an owner or admin connects an account again and adds the syncs
+again; what was already copied stays in the outside service.
+
+The delete cascades to one `IntegrationSyncRow` per registration per sync,
+so the membership transactions and the Disconnect button pass an explicit
+60-second transaction limit (`INTEGRATION_DISCONNECT_TRANSACTION`) rather
+than the default 5 seconds; in tests 500,000 rows take about a quarter of a
+second.
+
+`saveIntegrationConnection` reads `integrations.manage` again inside its
+transaction, under the member's row lock, and answers `not-found` when the
+member no longer holds it, so a connection cannot be saved while its member
+is being removed or demoted.
+
 ## Audit
 
 | Action | Metadata |
 | --- | --- |
 | `INTEGRATION_CONNECTED`, `INTEGRATION_RECONNECTED` | provider, scope names |
-| `INTEGRATION_DISCONNECTED` | provider, whether revocation was confirmed, sync count |
+| `INTEGRATION_DISCONNECTED` | provider, whether revocation was confirmed, sync count; `automatic` and `reason` when the member who connected it lost access |
 | `INTEGRATION_SYNC_CREATED` | provider, event id, column count and column names |
 | `INTEGRATION_SYNC_COLUMNS_CHANGED` | provider, column count and names, columns added and removed |
 | `INTEGRATION_SYNC_RESYNC_REQUESTED`, `INTEGRATION_SYNC_REMOVED` | provider (and event id) |

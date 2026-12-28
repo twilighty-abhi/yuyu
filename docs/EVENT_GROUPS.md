@@ -459,7 +459,7 @@ does, a new manage token replaces the old one and the new link is emailed.
 It answers only for published groups. A booking's manage link is reissued
 at most once an hour (`MANAGE_LINK_RESEND_MS`), whether asked for here or by
 registering again, and both draw on their own limits: `passManageLinkEmail`
-(5 an hour per email) and `passManageLinkIp` (100 an hour per address, so a
+(5 an hour per mailbox) and `passManageLinkIp` (100 an hour per address, so a
 venue network full of families is not blocked). Neither is shared with
 account password resets. A request over the limit gets "Too many attempts",
 never the usual reply. Someone who knows an address can therefore send it

@@ -38,7 +38,7 @@ and `Pass.viewToken`). Decided:
   keeps both decoding, and removes the ticket token from the roster
   (contract 1.11.0).
 - **Existing rows are filled by a table rewrite**, not an `UPDATE`: see the
-  [release notes](PRODUCTION_RELEASE.md#20270211020000_ticket_scan_code).
+  [release notes](PRODUCTION_RELEASE.md#20270212070000_ticket_scan_code).
 
 **Not done.** Organisers with the registration-management or export
 permission still see ticket links (**Copy ticket**, the "Ticket URL" CSV

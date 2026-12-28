@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { prisma } from "@/lib/db";
-import { cancelEmailChange, confirmEmailChange, requestEmailChange } from "@/lib/core/accountEmail";
+import { cancelEmailChange, confirmEmailChange, EMAIL_CHANGE_OTHER_ACCOUNT, EMAIL_CHANGE_SIGN_IN_REQUIRED, requestEmailChange } from "@/lib/core/accountEmail";
 import { deliverAccountLifecycleMessage } from "@/lib/accountLifecycleMail";
 
 /*
@@ -12,7 +12,10 @@ import { deliverAccountLifecycleMessage } from "@/lib/accountLifecycleMail";
  * a one-hour link stored only as a digest; an address another account uses
  * gets the same answer and no email; confirming swaps the address, marks it
  * verified, signs out everywhere and tells the old address (masked); links
- * are single use; a race for the same address is refused.
+ * are single use; a race for the same address is refused. Confirming needs
+ * the session of the account that asked as well as the link: signed out or
+ * from another account it is refused and the link stays usable. The
+ * configured super-admin address is never handed to an existing account.
  */
 
 const suffix = randomUUID().replaceAll("-", "").slice(0, 16);
@@ -57,7 +60,7 @@ describe.sequential("account email change", () => {
     expect((await prisma.user.findUniqueOrThrow({ where: { id: person.id } })).email).toBe(person.email);
 
     const before = await prisma.user.findUniqueOrThrow({ where: { id: person.id }, select: { sessionVersion: true } });
-    expect(await confirmEmailChange(token)).toEqual({ ok: true, data: { email: address("new") } });
+    expect(await confirmEmailChange(token, person.id)).toEqual({ ok: true, data: { email: address("new") } });
     const after = await prisma.user.findUniqueOrThrow({ where: { id: person.id }, select: { email: true, pendingEmail: true, emailVerified: true, sessionVersion: true } });
     expect(after).toMatchObject({ email: address("new"), pendingEmail: null });
     expect(after.emailVerified).not.toBeNull();
@@ -65,7 +68,7 @@ describe.sequential("account email change", () => {
     expect(await prisma.session.count({ where: { userId: person.id } })).toBe(0);
     // The personal calendar feed link is a user-bound credential too: it ends with the sessions.
     expect(await prisma.personalCalendarFeed.count({ where: { userId: person.id } })).toBe(0);
-    expect((await confirmEmailChange(token)).ok).toBe(false);
+    expect((await confirmEmailChange(token, person.id)).ok).toBe(false);
 
     const notice = await prisma.outboxMessage.findFirstOrThrow({ where: { kind: "email-changed-notice", payload: { path: ["to"], equals: person.email! } } });
     expect(JSON.stringify(notice.payload)).not.toContain(address("new"));
@@ -89,14 +92,72 @@ describe.sequential("account email change", () => {
     const { message, token } = await linkTokenFor(person.id);
     const rival = await prisma.user.create({ data: { email: address("contested") } });
     userIds.push(rival.id);
-    expect((await confirmEmailChange(token)).ok).toBe(false);
+    expect((await confirmEmailChange(token, person.id)).ok).toBe(false);
     expect((await prisma.user.findUniqueOrThrow({ where: { id: person.id } })).email).toBe(person.email);
 
     await requestEmailChange(person.id, { email: address("later") });
     const later = await linkTokenFor(person.id);
     await cancelEmailChange(person.id);
     expect(await deliverAccountLifecycleMessage(later.message.kind, later.message.payload, "<test@example.test>")).toBe("drop");
-    expect((await confirmEmailChange(later.token)).ok).toBe(false);
+    expect((await confirmEmailChange(later.token, person.id)).ok).toBe(false);
     expect(message.id).not.toBe(later.message.id);
+  });
+
+  it("needs the session of the account that asked: signed out and other accounts are refused and the link stays usable", async () => {
+    const person = await makeUser("asker");
+    const other = await makeUser("bystander");
+    await prisma.session.create({ data: { userId: person.id, sessionToken: `email-asker-session-${suffix}`, expires: new Date(Date.now() + 86_400_000) } });
+    await requestEmailChange(person.id, { email: address("mailbox") });
+    const { token } = await linkTokenFor(person.id);
+    const unchanged = async () => {
+      const row = await prisma.user.findUniqueOrThrow({ where: { id: person.id }, select: { email: true, pendingEmail: true, sessionVersion: true } });
+      expect(row).toMatchObject({ email: person.email, pendingEmail: address("mailbox"), sessionVersion: person.sessionVersion });
+      expect(await prisma.session.count({ where: { userId: person.id } })).toBe(1);
+      expect(await prisma.verificationToken.count({ where: { identifier: `email-change:${person.id}`, token: sha256(token) } })).toBe(1);
+    };
+
+    // Signed out: the same answer for a real link and for one that never existed.
+    const signedOut = await confirmEmailChange(token, null);
+    expect(signedOut).toEqual({ ok: false, error: EMAIL_CHANGE_SIGN_IN_REQUIRED });
+    expect(await confirmEmailChange(token, undefined)).toEqual(signedOut);
+    expect(await confirmEmailChange(token, "")).toEqual(signedOut);
+    expect(await confirmEmailChange("0".repeat(64), null)).toEqual(signedOut);
+    await unchanged();
+
+    // Another signed-in account: refused, nothing about the requesting account, and nothing of its own changes.
+    const refused = await confirmEmailChange(token, other.id);
+    expect(refused).toEqual({ ok: false, error: EMAIL_CHANGE_OTHER_ACCOUNT });
+    expect(JSON.stringify(refused)).not.toContain(suffix);
+    expect(JSON.stringify(refused)).not.toContain(person.id);
+    await unchanged();
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: other.id }, select: { email: true, pendingEmail: true } })).toEqual({ email: other.email, pendingEmail: null });
+    expect(await prisma.auditEvent.count({ where: { targetId: person.id, action: "ACCOUNT_EMAIL_CHANGED" } })).toBe(0);
+
+    // The account that asked can still confirm with the same link.
+    expect(await confirmEmailChange(token, person.id)).toEqual({ ok: true, data: { email: address("mailbox") } });
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: person.id } })).email).toBe(address("mailbox"));
+    expect(await prisma.session.count({ where: { userId: person.id } })).toBe(0);
+  });
+
+  it("never hands the configured super-admin address to an existing account", async () => {
+    const previous = process.env.SUPER_ADMIN_EMAIL;
+    try {
+      const person = await makeUser("climber");
+      process.env.SUPER_ADMIN_EMAIL = address("Operator").toUpperCase();
+      // The same answer as any other address, and no email.
+      expect(await requestEmailChange(person.id, { email: address("operator") })).toEqual({ ok: true, data: { pendingEmail: address("operator") } });
+      expect(await prisma.outboxMessage.count({ where: { kind: "email-change-verification", payload: { path: ["userId"], equals: person.id } } })).toBe(0);
+
+      // A link issued before the address was reserved is refused too.
+      delete process.env.SUPER_ADMIN_EMAIL;
+      await requestEmailChange(person.id, { email: address("operator") });
+      const { token } = await linkTokenFor(person.id);
+      process.env.SUPER_ADMIN_EMAIL = address("operator");
+      expect((await confirmEmailChange(token, person.id)).ok).toBe(false);
+      expect((await prisma.user.findUniqueOrThrow({ where: { id: person.id } })).email).toBe(person.email);
+    } finally {
+      if (previous === undefined) delete process.env.SUPER_ADMIN_EMAIL;
+      else process.env.SUPER_ADMIN_EMAIL = previous;
+    }
   });
 });

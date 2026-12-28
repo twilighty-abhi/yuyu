@@ -6,8 +6,14 @@ import { signOutAndClearDevice as signOut } from "@/lib/signOut.client";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/display";
 
-export function ConfirmEmailChangeForm({ token }: { token: string }) {
+/**
+ * Shown only to a signed-in visitor. The server decides whether this account
+ * is the one the link was issued for; a refusal leaves the link usable, so
+ * "Use a different account" signs out and returns here after the next sign-in.
+ */
+export function ConfirmEmailChangeForm({ token, signedInAs, loginHref }: { token: string; signedInAs: string | null; loginHref: string }) {
   const [pending, startTransition] = useTransition();
+  const [switching, startSwitch] = useTransition();
   const [error, setError] = useState<string | null>(null);
   return (
     <form
@@ -28,9 +34,23 @@ export function ConfirmEmailChangeForm({ token }: { token: string }) {
       <p className="text-center text-body-ui text-ink-secondary">
         Confirm to make this the address you sign in with. You&apos;ll be signed out everywhere and can sign in again with the new address.
       </p>
+      <p className="text-center text-caption text-ink-muted">
+        {signedInAs ? <>You&apos;re signed in as <span className="text-ink wrap-anywhere">{signedInAs}</span>. </> : null}
+        This works only from the account that asked for the change.
+      </p>
       {error ? <Callout tone="danger" role="alert">{error}</Callout> : null}
-      <Button type="submit" variant="primary" size="lg" fullWidth disabled={pending}>
+      <Button type="submit" variant="primary" size="lg" fullWidth disabled={pending || switching}>
         {pending ? "Confirming…" : "Confirm new email"}
+      </Button>
+      <Button
+        type="button"
+        variant="quiet"
+        size="md"
+        fullWidth
+        disabled={pending || switching}
+        onClick={() => startSwitch(async () => { await signOut({ callbackUrl: loginHref }); })}
+      >
+        {switching ? "Signing out…" : "Use a different account"}
       </Button>
     </form>
   );

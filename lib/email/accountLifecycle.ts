@@ -62,9 +62,11 @@ export function buildAccountDeletionScheduledEmail(params: { keepUrl: string; de
 export function buildEmailChangeVerificationEmail(params: { confirmUrl: string }, accountName = peekInstanceBranding().name): BuiltEmail {
   const subject = `Confirm your new ${accountName} email address`;
   const lines = [
-    `Someone signed in to a ${accountName} account asked to use this address for it. Confirm it to make this the address you sign in with and receive account email at.`,
+    `Someone signed in to an existing ${accountName} account asked to use this address as that account's email address, in place of its current one.`,
+    "If that was you, confirm it to make this the address you sign in with and receive account email at. You need to be signed in to that account to confirm; if you are not, you are asked to sign in first.",
+    "If that was not you, ignore this email and do not confirm. Nothing changes, and no account can use this address unless it is confirmed.",
   ];
-  const smallPrint = "This link expires in 1 hour. If you did not ask for this, ignore this email: nothing changes.";
+  const smallPrint = "This link expires in 1 hour and works only for the account that asked for the change.";
   const text = `${subject}\n\n${lines.join("\n\n")}\n\nConfirm this address:\n${params.confirmUrl}\n\n${smallPrint}\n\n${emailSenderName()}`;
   return { subject, text, html: layout("Confirm your new email address", lines, { label: "Confirm this address", url: params.confirmUrl }, smallPrint) };
 }

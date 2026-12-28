@@ -2,10 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "@/lib/zod";
+import { auth } from "@/lib/auth";
 import { requireAuth } from "@/lib/permissions";
 import { hasRecentAuthentication } from "@/lib/reauth";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
-import { cancelEmailChange, confirmEmailChange, requestEmailChange } from "@/lib/core/accountEmail";
+import { cancelEmailChange, confirmEmailChange, EMAIL_CHANGE_SIGN_IN_REQUIRED, requestEmailChange } from "@/lib/core/accountEmail";
 import type { ActionResult } from "./org";
 
 const RATE_LIMITED = "Too many attempts. Please try again later.";
@@ -30,10 +31,18 @@ export async function cancelEmailChangeAction(): Promise<ActionResult> {
 
 const confirmSchema = z.object({ token: z.string().max(128) }).strict();
 
-/** /confirm-email: the emailed link's button. No session needed; the link proves the new mailbox. */
+/**
+ * /confirm-email: the emailed link's button. The link proves the new mailbox;
+ * the session must be the account that asked for the change, which
+ * `confirmEmailChange` checks again against the link. Answers rather than
+ * redirecting when signed out, so the page can offer a sign-in that returns here.
+ */
 export async function confirmEmailChangeAction(input: unknown): Promise<ActionResult<{ email: string }>> {
+  const session = await auth();
+  const userId = session?.user?.id;
+  if (!userId) return { ok: false, error: EMAIL_CHANGE_SIGN_IN_REQUIRED };
   const parsed = confirmSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "This link is invalid or has expired." };
-  if (await isActionRateLimited("auth", parsed.data.token)) return { ok: false, error: RATE_LIMITED };
-  return confirmEmailChange(parsed.data.token);
+  if (await isActionRateLimited("auth", userId)) return { ok: false, error: RATE_LIMITED };
+  return confirmEmailChange(parsed.data.token, userId);
 }

@@ -1,4 +1,23 @@
+{{- include "yuyu.networkPolicyValidate" . }}
 {{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy }}
+{{- $ingress := $np.ingress | default dict }}
+{{- $egress := $np.egress | default dict }}
+{{- $backing := $egress.backingServices | default dict }}
+{{- $public := $egress.public | default dict }}
+{{- $migration := $np.migrationEgress | default dict }}
+{{- if and (not $ingress.from) (not $ingress.allowAllSources) }}
+{{- fail "networkPolicy.ingress.from is empty: name the pods that may call Yuyu, normally your ingress controller. Example for ingress-nginx:\n\n  networkPolicy:\n    ingress:\n      from:\n        - namespaceSelector:\n            matchLabels:\n              kubernetes.io/metadata.name: ingress-nginx\n\n(Traefik: use the namespace Traefik runs in, usually `traefik`; on k3s it is `kube-system`.) To let every source reach the application port, set networkPolicy.ingress.allowAllSources=true; to create no NetworkPolicy at all, set networkPolicy.enabled=false. See \"Network policy\" in charts/yuyu/README.md." }}
+{{- end }}
+{{- if and $ingress.from $ingress.allowAllSources }}
+{{- fail "networkPolicy.ingress.from and networkPolicy.ingress.allowAllSources=true are both set: keep one of them." }}
+{{- end }}
+{{- if and (not $backing.to) (not $backing.allowAnyDestination) }}
+{{- fail "networkPolicy.egress.backingServices.to is empty: name where PostgreSQL and Redis are (a namespaceSelector/podSelector for services in the cluster, or an ipBlock for managed services). Example:\n\n  networkPolicy:\n    egress:\n      backingServices:\n        to:\n          - ipBlock:\n              cidr: 10.20.0.0/24\n\nTo allow the database and Redis ports to any address, set networkPolicy.egress.backingServices.allowAnyDestination=true. See \"Network policy\" in charts/yuyu/README.md." }}
+{{- end }}
+{{- if and $backing.to $backing.allowAnyDestination }}
+{{- fail "networkPolicy.egress.backingServices.to and networkPolicy.egress.backingServices.allowAnyDestination=true are both set: keep one of them." }}
+{{- end }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -13,27 +32,35 @@ spec:
     - Ingress
     - Egress
   ingress:
-    # Only the application port. Without `from`, every source may reach it.
+    # Only the application port.
     - ports:
         - protocol: TCP
           port: http
-      {{- with .Values.networkPolicy.ingress.from }}
+      {{- if $ingress.from }}
       from:
-        {{- toYaml . | nindent 8 }}
+        {{- toYaml $ingress.from | nindent 8 }}
+      {{- else }}
+      # networkPolicy.ingress.allowAllSources=true: no `from`, every source.
       {{- end }}
   egress:
-    {{- if .Values.networkPolicy.egress.allowDns }}
-    - ports:
-        - protocol: UDP
-          port: 53
+    {{- include "yuyu.networkPolicyDnsRule" . | nindent 4 }}
+    {{- include "yuyu.networkPolicyBackingRule" (dict "backing" $backing "ports" $backing.ports) | nindent 4 }}
+    {{- if and $public.enabled $public.ports }}
+    - to:
+        - ipBlock:
+            cidr: {{ $public.cidr | default "0.0.0.0/0" }}
+            {{- with $public.except }}
+            except:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+      ports:
+        {{- range $public.ports }}
         - protocol: TCP
-          port: 53
+          port: {{ . }}
+        {{- end }}
     {{- end }}
-    {{- with .Values.networkPolicy.egress.rules }}
+    {{- with $egress.rules }}
     {{- toYaml . | nindent 4 }}
-    {{- end }}
-    {{- if not (or .Values.networkPolicy.egress.allowDns .Values.networkPolicy.egress.rules) }}
-    []
     {{- end }}
 {{- if .Values.migration.enabled }}
 ---
@@ -59,18 +86,10 @@ spec:
     - Ingress
     - Egress
   egress:
-    {{- if .Values.networkPolicy.egress.allowDns }}
-    - ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
-    {{- end }}
-    {{- with .Values.networkPolicy.migrationEgress.rules }}
+    {{- include "yuyu.networkPolicyDnsRule" . | nindent 4 }}
+    {{- include "yuyu.networkPolicyBackingRule" (dict "backing" $backing "ports" $migration.ports) | nindent 4 }}
+    {{- with $migration.rules }}
     {{- toYaml . | nindent 4 }}
-    {{- end }}
-    {{- if not (or .Values.networkPolicy.egress.allowDns .Values.networkPolicy.migrationEgress.rules) }}
-    []
     {{- end }}
 {{- end }}
 {{- end }}

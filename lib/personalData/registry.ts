@@ -645,7 +645,7 @@ export const personalDataRegistry = {
     anonymise: { action: "not-applicable", reason: "Transient: removed by the outbox clean-up." },
     retention: { action: "expires", note: "Sent and failed messages are purged after OUTBOX_RETENTION_DAYS (default 30, lib/retention.ts)." },
   },
-  DeliveryTurn: { personal: false, reason: "Which organisation a delivery queue served last." },
+  DeliveryTurn: { personal: false, reason: "Which organisation, or which class of email (account or other), a delivery queue served last." },
   OperationalHeartbeat: { personal: false, reason: "Scheduler run state." },
   InstanceSetting: {
     personal: false,

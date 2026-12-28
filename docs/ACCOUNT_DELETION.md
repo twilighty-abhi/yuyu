@@ -163,9 +163,34 @@ Both need the fresh super-admin step-up and are rate limited per admin.
    `email-change-verification`, audited `ACCOUNT_EMAIL_CHANGE_REQUESTED`
    (no addresses). If another account already uses the address, the answer is
    the same and nothing is sent, so the form never reveals who has an account.
-   The current address stays the sign-in address until the link is used.
-2. `/confirm-email?token=…` shows a button (opening the page changes
-   nothing). Confirming, under the `User` row lock, swaps the address, marks it
+   The configured `SUPER_ADMIN_EMAIL` address is treated the same way: an
+   existing account can never change to it (and a link issued before the
+   setting named the address is refused at confirmation). The current address
+   stays the sign-in address until the link is used.
+2. `/confirm-email?token=…` needs both the link and a session of the account
+   that asked. The link proves the new mailbox; the session proves the
+   account. `confirmEmailChange` takes the caller's user id and refuses unless
+   it is the user the link was issued for, so the server action is not the
+   only gate.
+   - Signed out, the page shows no confirm button, only **Sign in to
+     continue**, which returns to the page after sign-in
+     (`safeAuthRedirect`). The action and the core answer a signed-out caller
+     the same for any link, real or not.
+   - Signed in to another account, the answer is a refusal that says only
+     that the link was not requested from this account. **Use a different
+     account** signs out and returns to the page after the next sign-in.
+   - Neither of those refusals uses up the link: the account that asked can
+     still confirm within the hour. A session that ended after the page
+     rendered gets the signed-out answer with `reauthRequired`, and the form
+     offers **Sign in to continue**.
+   - A refusal to the right account because the address can no longer be
+     taken (another account has it, or it is the reserved address) ends the
+     request: the link is used up and `pendingEmail` is cleared, so
+     Account → Email no longer waits for it.
+   - The page does not look the link up when it is opened; only the button
+     does (opening the page changes nothing).
+
+   Confirming, under the `User` row lock, swaps the address, marks it
    verified, increments `sessionVersion` (every issued session carries the old
    address), deletes web sessions, revokes app sessions, ends the personal
    calendar feed link (`revokeUserBoundCredentials`), retires reset, MFA

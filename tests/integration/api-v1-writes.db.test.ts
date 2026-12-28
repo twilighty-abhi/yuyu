@@ -114,9 +114,18 @@ async function outboxFor(to: string) {
   return prisma.outboxMessage.findMany({ where: { payload: { path: ["to"], equals: to } } });
 }
 
+/** Every field name in a JSON value, at any depth. */
+function fieldNames(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(fieldNames);
+  if (value === null || typeof value !== "object") return [];
+  return Object.entries(value).flatMap(([name, child]) => [name, ...fieldNames(child)]);
+}
+
 /** No ticket link, check-in code, name or email anywhere in a response. */
 function expectNoSecretsOrPeople(text: string, person?: { email: string; name: string }) {
-  expect(text).not.toMatch(/token|qr|ticket|scanCode/i);
+  expect(text).not.toMatch(/token|ticket|scanCode/i);
+  // "qr" is looked for in field names only: the generated ids in a response contain it by chance.
+  expect(fieldNames(JSON.parse(text)).filter((name) => /qr/i.test(name))).toEqual([]);
   if (person) {
     expect(text).not.toContain(person.email);
     expect(text).not.toContain(person.name);

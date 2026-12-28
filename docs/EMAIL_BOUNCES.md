@@ -189,7 +189,9 @@ parse the message with `postal-mime` under tight limits (16 levels, 64 parts,
 - **The message it is about**: the VERP address may be in the report's own
   `To`, `Delivered-To`, `X-Original-To`, `Envelope-To` or `X-Envelope-To`,
   the ARF `Original-Mail-From` field, or the `Return-Path` of the returned
-  message or headers. The first one built from the bounce address whose mac
+  message or headers. Only the first 8 of those report headers are read,
+  only the first 1,024 characters of each, and at most 40 addresses in all.
+  The first one built from the bounce address whose mac
   verifies names the outbox id. Messages that are not reports, or name no
   message of Yuyu's, are skipped.
 

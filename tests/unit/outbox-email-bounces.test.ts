@@ -72,7 +72,7 @@ vi.mock("@/lib/email/deliveryStats", () => ({
     return { sent: (organisationId: string | null) => { total += 1; mocks.tallySent(organisationId); }, get total() { return total; }, flush: mocks.tallyFlush };
   },
 }));
-vi.mock("@/lib/deliveryTurn", () => ({ markOrganisationsServed: vi.fn() }));
+vi.mock("@/lib/deliveryTurn", () => ({ markOrganisationsServed: vi.fn(), markEmailClassServed: vi.fn(), accountMailGoesFirst: vi.fn(async () => true) }));
 vi.mock("@/lib/instanceBrandingSettings", () => ({ getInstanceBranding: vi.fn() }));
 vi.mock("@/lib/opsAlerts", () => ({ reportOpsAlert: mocks.alert }));
 

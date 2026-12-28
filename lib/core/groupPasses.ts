@@ -13,7 +13,7 @@ import { enqueueGroupBooking } from "@/lib/outbox";
 import { isValidAttendeeName } from "@/lib/validators";
 import { isValidInternationalPhone, normalizeInternationalPhone } from "@/lib/phone";
 import { compareGroupEvents } from "@/lib/core/eventGroups";
-import { parseFieldSettings, settingsForType, type FieldSettings } from "@/lib/registrationFields";
+import { parseFieldSettings, settingsForType, submittedAnswersSchema, type FieldSettings } from "@/lib/registrationFields";
 import { GUARDIAN_CONSENT_VERSION } from "@/lib/guardianConsent";
 import { asksChildren, parentPhoneQuestion, questionsForChildren } from "@/lib/childRegistration";
 import { isShortOfPlaces, shortOfPlacesMessage } from "@/lib/groupBookingPlaces";
@@ -263,7 +263,7 @@ const personSchema = z
   .object({
     name: z.string().trim().min(1, "Enter a name.").max(200).refine(isValidAttendeeName, "Enter a valid name."),
     eventIds: z.array(z.string().trim().min(1).max(64)).min(1, "Choose at least one event.").max(MAX_EVENTS_PER_PERSON, TOO_MANY_EVENTS),
-    answers: z.record(z.string(), z.unknown()).default({}),
+    answers: submittedAnswersSchema.default({}),
     isMinor: z.boolean().optional(),
     guardianName: z.string().trim().max(200).optional().default(""),
     guardianPhone: z.string().trim().max(40).optional().default(""),
@@ -279,7 +279,7 @@ export const groupBookingSchema = z
     contactName: z.string().trim().min(1, "Enter your name.").max(200).refine(isValidAttendeeName, "Enter a valid name."),
     contactEmail: z.string().trim().toLowerCase().email("Enter a valid email address.").max(254),
     /** Answers to "once per booking" questions. */
-    bookingAnswers: z.record(z.string(), z.unknown()).default({}),
+    bookingAnswers: submittedAnswersSchema.default({}),
     /**
      * The parent first, then their children (docs/EVENT_GROUPS.md,
      * "Registering children"). Anyone after the first is registered as the

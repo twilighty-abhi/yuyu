@@ -14,7 +14,7 @@ import { findPersonRegistrationTx, validateAndNormalizeAnswers } from "@/lib/rsv
 import { deskManagesRegistrations } from "@/lib/core/walkInEntry";
 import { asksAtDoor, doorRegistrationState, doorRegistrationWindow, takesStandaloneWalkIns, walkInFullMessage, walkInRoom } from "@/lib/walkInRules";
 import { hashDoorKey, isDoorKeyShape, walkInAttendeeKey } from "@/lib/doorRegistrationKey";
-import { toFieldDefinition } from "@/lib/registrationFields";
+import { submittedAnswersSchema, toFieldDefinition } from "@/lib/registrationFields";
 import { CAPACITY_TRANSACTION_OPTIONS, isTransactionBusyError, REGISTRATION_BUSY_MESSAGE } from "@/lib/transactionBusy";
 import { checkRateLimitById, rateLimitSubject } from "@/lib/rateLimit";
 
@@ -62,8 +62,6 @@ export const walkInEventSelect = {
 
 export type StandaloneWalkInEvent = Prisma.EventGetPayload<{ select: typeof walkInEventSelect }>;
 
-const MAX_ANSWERS = 200;
-
 /** The person typed at the desk or on the door form. */
 export const walkInPersonSchema = z
   .object({
@@ -76,9 +74,7 @@ export const walkInPersonSchema = z
       .transform((value) => value.toLowerCase())
       .pipe(z.union([z.literal(""), z.string().email("Enter a valid email, or leave it empty.")]))
       .optional(),
-    answers: z
-      .record(z.string().max(64), z.unknown())
-      .refine((value) => Object.keys(value).length <= MAX_ANSWERS, { message: "Too many answers." })
+    answers: submittedAnswersSchema
       .optional()
       .default({}),
   })

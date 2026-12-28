@@ -135,15 +135,29 @@ export const OTHER_MAX_LENGTH = 200;
 /*
  * Outer limits for one submitted set of answers, checked when the request is
  * parsed and before any answer is looked at. They sit above everything a
- * form can ask for (a key is at most 64 characters, a paragraph answer 5,000
- * after trimming, a question 100 options plus "Other"), so no real answer is
- * refused, and at or above what the machine API accepts for the same
- * answers. `validateAndNormalizeAnswers` (lib/rsvpCore.ts) applies each
+ * form can ask for (MAX_EVENT_QUESTIONS questions, a key of at most 64
+ * characters, a paragraph answer of 5,000 after trimming, a question with
+ * 100 options plus "Other"), so no real answer is refused, and at or above
+ * what the machine API accepts for the same answers. `validateAndNormalizeAnswers` (lib/rsvpCore.ts) applies each
  * question's own, smaller limit afterwards.
  */
 /** Twice the longest question key, and what the machine API accepts for a key (lib/api/v1/schemas.ts). */
 export const ANSWER_KEY_MAX = 128;
-export const ANSWERS_MAX = 200;
+/**
+ * Questions one event's registration form can hold. Checked when a NEW
+ * question is added (app/actions/registration-form.ts); a form that already
+ * has more keeps working and can still be edited, reordered and trimmed.
+ * Event groups (MAX_GROUP_QUESTIONS, 100), speaker calls
+ * (MAX_CALL_QUESTIONS, 50) and the speaker portal have lower caps of their own.
+ */
+export const MAX_EVENT_QUESTIONS = 300;
+/**
+ * Keys in one submitted set of answers. A form sends one key per visible
+ * question, so this must stay above MAX_EVENT_QUESTIONS and every other
+ * question cap (tests/unit/answer-input-limits.test.ts checks it); the
+ * margin leaves room for a form made before the cap existed.
+ */
+export const ANSWERS_MAX = 500;
 export const ANSWER_TEXT_MAX = 10_000;
 export const ANSWER_CHOICES_MAX = 200;
 export const ANSWER_CHOICE_TEXT_MAX = 1_000;

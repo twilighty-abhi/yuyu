@@ -171,7 +171,9 @@ async function guest(eventId: string, status: RsvpStatus = RsvpStatus.CONFIRMED)
 /** No ticket or check-in code, token, name or email anywhere in an answer. */
 function expectNoSecretsOrPeople(result: ToolResult, person?: { email?: string | null; name?: string; token?: string }) {
   const text = JSON.stringify(result);
-  expect(text).not.toMatch(/token|ticket|scanCode|qr/i);
+  expect(text).not.toMatch(/token|ticket|scanCode/i);
+  // "qr" is looked for in field names only: generated ids in an answer contain it by chance.
+  expect(text).not.toMatch(/[a-z_]*qr[a-z_]*\\?":/i);
   if (person?.email) expect(text).not.toContain(person.email);
   if (person?.name) expect(text).not.toContain(person.name);
   if (person?.token) expect(text).not.toContain(person.token);

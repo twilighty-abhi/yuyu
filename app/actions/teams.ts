@@ -6,8 +6,8 @@ import { z } from "@/lib/zod";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
-import { isActionRateLimited } from "@/lib/actionRateLimit";
-import type { Bucket } from "@/lib/rateLimit";
+import { isActionRateLimited, isRegistrationRateLimited } from "@/lib/actionRateLimit";
+import { recordGuestConfirmation, type Bucket } from "@/lib/rateLimit";
 import { teamTokenSchema, ticketTokenSchema } from "@/lib/validators";
 import {
   addTeamMemberByLeader,
@@ -172,9 +172,14 @@ export async function addTeamMemberAction(ref: unknown, input: unknown): Promise
   if (!leader) return { ok: false, error: LINK_EXPIRED };
   // Each add sends an email, so it shares the stricter invitation budget.
   if (await limited("invite", `team:${leader.auth.teamId}`)) return { ok: false, error: "Too many members added. Please try again later." };
+  // The member's ticket goes to the typed address, so the add also counts
+  // against the guest sign-up limits for that mailbox (docs/SECURITY.md).
+  const memberEmail = typeof (input as { email?: unknown } | null)?.email === "string" ? (input as { email: string }).email : undefined;
+  if (await isRegistrationRateLimited(memberEmail)) return { ok: false, error: "Too many members added. Please try again later." };
   const result = await addTeamMemberByLeader(leader.auth, input);
   if (!result.ok) return result;
   if (!result.data) return { ok: false, error: "Could not add this member." };
+  await recordGuestConfirmation(memberEmail);
   await afterTeamChange({
     eventId: leader.auth.eventId,
     teamId: leader.auth.teamId,

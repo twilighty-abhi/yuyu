@@ -87,6 +87,11 @@ describe("confirmPasswordReset", () => {
 });
 
 describe("requestPasswordReset", () => {
+  it("limits requests per mailbox, however the address is tagged", async () => {
+    await requestPasswordReset({ email: "Person+reset@Example.com" });
+    expect(rateLimitMock).toHaveBeenCalledWith("passwordReset", "person@example.com");
+  });
+
   it("atomically queues a reset link with its one-time token", async () => {
     await expect(requestPasswordReset({ email: "person@example.com" })).resolves.toEqual({
       ok: true,

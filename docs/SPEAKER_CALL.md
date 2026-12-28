@@ -100,8 +100,8 @@ first.
   generated; only its SHA-256 digest is stored, and the raw value goes only
   into the queued receipt.
 
-Requests are rate limited per client address and per email
-(`proposalSubmit`, 20 an hour); edits and withdrawals per link or account
+Requests are rate limited per client address and per mailbox
+(`proposalSubmit`, 20 an hour; `lib/mailboxKey.ts`); edits and withdrawals per link or account
 (`proposalManage`, 30 a minute).
 
 ## The receipt

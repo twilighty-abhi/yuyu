@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   bookingLimited: vi.fn(),
   book: vi.fn(),
   addEvents: vi.fn(),
+  record: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ auth: async () => null }));
@@ -22,6 +23,7 @@ vi.mock("@/lib/actionRateLimit", () => ({
   isGroupBookingRateLimited: mocks.bookingLimited,
   isPassManageLinkRateLimited: async () => false,
 }));
+vi.mock("@/lib/rateLimit", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/rateLimit")>()), recordGuestConfirmation: mocks.record }));
 vi.mock("@/lib/core/groupPasses", () => ({
   MAX_EVENTS_PER_PERSON: 20,
   MAX_REGISTRATIONS_PER_BOOKING: 40,
@@ -46,6 +48,24 @@ beforeEach(() => {
 });
 
 describe("group-pass registration limits per address", () => {
+  it("counts the contact's mailbox for a new booking only, not for a repeat, a refusal or a manage link", async () => {
+    const booking = { orgSlug: "org", groupSlug: "fest", contactEmail: "Parent+Fest@example.test", people: [{ eventIds: ids(2) }] };
+    mocks.book.mockResolvedValue({ ok: true, data: { kind: "created", viewToken: "view", passes: [], waitlisted: [] } });
+    await bookGroupPassesAction(booking);
+    expect(mocks.record).toHaveBeenCalledExactlyOnceWith(booking.contactEmail);
+    mocks.record.mockClear();
+    // An address that already has a booking: its manage link draws on its own limits.
+    mocks.book.mockResolvedValue({ ok: true, data: { kind: "existing", linkSent: true } });
+    await bookGroupPassesAction(booking);
+    mocks.book.mockResolvedValue({ ok: false, error: "This event is full." });
+    await bookGroupPassesAction(booking);
+    mocks.registrationLimited.mockResolvedValue("Too many registration attempts. Please try again shortly.");
+    await bookGroupPassesAction(booking);
+    mocks.registrationLimited.mockResolvedValue(false);
+    await manageAddEventsAction({ token: "manage-token", passId: "pass_1", eventIds: ids(2) });
+    expect(mocks.record).not.toHaveBeenCalled();
+  });
+
   it("charges a booking by the registrations it asks for, at most 40", async () => {
     await bookGroupPassesAction({ orgSlug: "org", groupSlug: "fest", contactEmail: "a@example.test", people: [{ eventIds: ids(3) }, { eventIds: [...ids(2), "event_0"] }] });
     expect(mocks.bookingLimited).toHaveBeenLastCalledWith(5);

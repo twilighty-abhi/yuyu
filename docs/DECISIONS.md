@@ -47,6 +47,30 @@ to stop accepting ticket tokens at check-in for an event; add one only if an
 organiser needs older QR codes refused. The apps draw `ticketToken` as the
 QR until they are updated to draw `Registration.scanCode`.
 
+## 2026-12-28: Confirming a new account email needs the link and the account's session
+
+- **Both proofs, checked in the core.** The emailed link proves the new
+  mailbox; a signed-in session of the account that asked proves the account.
+  `confirmEmailChange(token, actorUserId)` refuses unless the caller is the
+  user the link was issued for, as sign-up verification already asks for the
+  account's password. A mailbox owner pressing the button in a genuine email
+  therefore cannot verify their address onto an account they cannot sign in
+  to.
+- **A session, not the password again.** Accounts that sign in with Google
+  have no password, and the request already needed a sign-in within 10
+  minutes; any valid session of the same account is enough at confirmation.
+- **Refusals leave the link usable** for its hour and say nothing about the
+  requesting account. A signed-out caller gets the same answer whether or not
+  the link exists; the page never looks a link up on open.
+- **Signed out, the page sends the visitor to sign in and back** with the
+  link in `callbackUrl` (through `safeAuthRedirect`). The link is no longer a
+  capability on its own, and `/login` is `no-store` like the page itself.
+- **`SUPER_ADMIN_EMAIL` is never the target of an email change.** Requests for
+  it answer like an address another account uses (nothing sent), and
+  confirmation re-checks it. An operator who wants an existing account to be
+  the super admin changes that account's address first and then sets the
+  variable to it.
+
 ## 2026-12-26: An email template's required value must be shown, not only tested
 
 The email template check (`checkEmailTemplate`, `lib/emailTemplates/sanitize.ts`)
@@ -1540,7 +1564,9 @@ choice was taken:
   does), so it reveals nothing to someone without the password. The mobile app
   gets the existing `INVALID_REQUEST` code with that message: no contract
   change.
-- **Email change confirms from the new address only** and signs out
+- **Email change confirms from the new address only** (superseded on
+  2026-12-28: it also needs a session of the account that asked, see that
+  entry) and signs out
   everywhere, because every issued session carries the old address. An address
   another account uses gets the same answer and no email. The old address gets
   a notice with the new one masked.

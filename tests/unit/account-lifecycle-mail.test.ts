@@ -55,6 +55,18 @@ describe("account lifecycle emails", () => {
     expect(buildEmailChangeVerificationEmail({ confirmUrl: "https://x.test/confirm-email?token=t" }, "Yuyu").text).toContain("expires in 1 hour");
   });
 
+  it("tells the new address that an existing account asked for it, and to ignore the email otherwise", () => {
+    const email = buildEmailChangeVerificationEmail({ confirmUrl: "https://x.test/confirm-email?token=t" }, "Yuyu");
+    for (const body of [email.text, email.html]) {
+      expect(body).toContain("existing Yuyu account asked to use this address");
+      expect(body).toContain("If that was not you, ignore this email and do not confirm");
+      expect(body).toContain("signed in to that account");
+      expect(body).toContain("works only for the account that asked");
+    }
+    // Nothing identifies the account that asked: the builder is never given its address.
+    expect(email.text.match(/@/g)).toBeNull();
+  });
+
   it("validates payloads strictly", () => {
     expect(asAccountDeletionScheduledPayload({ to: "a@example.test", userId: "u1", keepUrl: "https://x.test/k", deleteAt: deleteAt.toISOString(), startedBySupport: false })).not.toBeNull();
     expect(asAccountDeletionScheduledPayload({ to: "a@example.test", userId: "u1", keepUrl: "javascript:alert(1)", deleteAt: deleteAt.toISOString(), startedBySupport: false })).toBeNull();

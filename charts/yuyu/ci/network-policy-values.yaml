@@ -1,0 +1,19 @@
+# Smallest values that render the chart with its default NetworkPolicy:
+#   helm template yuyu charts/yuyu --values charts/yuyu/ci/network-policy-values.yaml
+# The peers are examples (ingress-nginx, a private database subnet); replace
+# them with your own in a real values file.
+networkPolicy:
+  ingress:
+    from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: ingress-nginx
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: ingress-nginx
+            app.kubernetes.io/component: controller
+  egress:
+    backingServices:
+      to:
+        - ipBlock:
+            cidr: 10.20.0.0/24

@@ -94,6 +94,20 @@ export default async function OrgMembersPage({ params, searchParams }: Props) {
   // review to members who do (events.collaborators), never removed automatically.
   const grantsForReview = hasOrgPermission(membership, "events.collaborators") ? await loadCollaboratorGrantsForReview(prisma, organisation.id, { take: 50 }) : [];
 
+  // What each listed member set up that stops when they lose the permission for it
+  // (lib/core/memberAccessCleanup.ts): the remove and role-change dialogs say how many.
+  const setUp = new Map<string, { integrations: number; webhooks: number }>();
+  if ((mayRemove || mayChangeRoles) && members.length > 0) {
+    const userIds = members.map((m) => m.userId);
+    const [connections, endpoints] = await Promise.all([
+      prisma.integrationConnection.groupBy({ by: ["connectedByUserId"], where: { organisationId: organisation.id, connectedByUserId: { in: userIds } }, _count: { _all: true } }),
+      prisma.webhookEndpoint.groupBy({ by: ["createdByUserId"], where: { organisationId: organisation.id, createdByUserId: { in: userIds }, enabled: true }, _count: { _all: true } }),
+    ]);
+    const entry = (userId: string) => setUp.get(userId) ?? setUp.set(userId, { integrations: 0, webhooks: 0 }).get(userId)!;
+    for (const row of connections) if (row.connectedByUserId) entry(row.connectedByUserId).integrations = row._count._all;
+    for (const row of endpoints) if (row.createdByUserId) entry(row.createdByUserId).webhooks = row._count._all;
+  }
+
   const openInviteWhere = {
     organisationId: organisation.id,
     usedAt: null,
@@ -150,6 +164,7 @@ export default async function OrgMembersPage({ params, searchParams }: Props) {
       name: m.user.name,
       ...(adminView ? { email: m.user.email ?? null } : {}),
       ...(canRemove ? { coOrganiserRoles: coOrganiserRoles.get(m.userId) ?? 0 } : {}),
+      ...((canRemove || mayChangeRoles) && setUp.has(m.userId) ? { setUp: setUp.get(m.userId) } : {}),
       role: m.role,
       customRole: activeCustomRole,
       canRemove,

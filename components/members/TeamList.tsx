@@ -96,6 +96,7 @@ export function TeamList({
                         customRoles={customRoles}
                         memberName={row.name ?? row.email ?? undefined}
                         coOrganiserRoles={row.coOrganiserRoles ?? 0}
+                        setUp={row.setUp}
                       />
                     </div>
                   </li>

@@ -9,6 +9,7 @@ import { recordAuditEvent } from "@/lib/audit";
 import { consumeMfaCode, consumeRecoveryCode, decryptMfaSecret } from "@/lib/mfa";
 import { attemptSecondFactor, mfaLockedMessage } from "@/lib/mfaLockout";
 import { revokeUserBoundCredentials } from "@/lib/core/accountSecurity";
+import { endMembershipAccess, nonZeroAccessLossMetadata } from "@/lib/core/memberAccessCleanup";
 import { enqueueAccountDeletionScheduled, enqueueCrewRemovedNotices, type CrewRemovedNoticePayload } from "@/lib/accountLifecycleMail";
 import { purgeOrganisationUploads, releaseUploads } from "@/lib/uploadCleanup";
 import { anonymiseBookings, anonymiseRegistrations, deleteForUser } from "@/lib/personalData/run";
@@ -423,6 +424,17 @@ export async function deleteAccountNow(userId: string, now: Date = new Date()): 
 
     const bookingCounts = await anonymiseBookings(tx, bookings.map((booking) => booking.id), now);
     const registrationCounts = await anonymiseRegistrations(tx, registrations.map((row) => row.id), now);
+    // The memberships go with the account, so what the person set up in each
+    // organisation stops as it does when they leave (lib/core/memberAccessCleanup.ts).
+    // Before the account row goes: its foreign keys would clear who connected what.
+    const memberships = await tx.membership.findMany({ where: { userId }, select: { id: true, organisationId: true }, orderBy: { organisationId: "asc" } });
+    for (const membership of memberships) {
+      const ended = await endMembershipAccess(tx, { organisationId: membership.organisationId, user: { id: userId, email: user.email }, reason: "account_deleted", actorUserId: null });
+      const stopped = nonZeroAccessLossMetadata(ended);
+      if (Object.keys(stopped).length > 0) {
+        await recordAuditEvent({ action: "MEMBER_ACCESS_ENDED", organisationId: membership.organisationId, targetType: "membership", targetId: membership.id, metadata: { reason: "account_deleted", ...stopped }, client: tx });
+      }
+    }
     await deleteForUser(tx, { userId, email });
     // The account's own audit rows keep their place with the actor cleared ("Removed account").
     await recordAuditEvent({

@@ -21,8 +21,8 @@ import { flattenZodErrors } from "./utils";
 import { recordAuditEvent } from "@/lib/audit";
 import { hasRecentAuthentication } from "@/lib/reauth";
 import { purgeOrganisationUploads } from "@/lib/uploadCleanup";
-import { lockUserRow, removeCoOrganiserAccess, revokeInvitesCreatedBy } from "@/lib/memberInviteCleanup";
-import { revokeMcpGrantsForMembership } from "@/lib/core/mcpConnections";
+import { lockUserRow } from "@/lib/memberInviteCleanup";
+import { accessLossAuditMetadata, endMembershipAccess, MEMBERSHIP_CHANGE_TRANSACTION } from "@/lib/core/memberAccessCleanup";
 import { memberRemovalRefusal } from "@/lib/memberRemoval";
 import { CUSTOM_ROLE_GRANT_SELECT } from "@/lib/permissionCatalogue";
 
@@ -63,7 +63,7 @@ export async function updateMemberRole(
     return { ok: false, error: "For security, sign in again before changing member roles." };
   }
 
-  // Invites the person can no longer create stop working (revokeInvitesForLostPermissions).
+  // What the person set up with a permission they lose stops with it (lib/core/memberAccessCleanup.ts).
   const result = await setMemberRole(
     { organisationId: org.id, actorUserId: session.user.id },
     { targetUserId, role, customRoleId: role === "MEMBER" ? (customRoleId ?? null) : null },
@@ -130,13 +130,11 @@ export async function removeMember(input: unknown): Promise<ActionResult> {
     const lockedRefusal = memberRemovalRefusal(lockedActor, lockedTarget);
     if (lockedRefusal) return { ok: false as const, error: lockedRefusal };
     await tx.membership.delete({ where: { id: lockedTarget.id } });
-    // Invite links and co-organiser invites the removed person created stop working with them.
-    const revoked = await revokeInvitesCreatedBy(tx, org.id, target.userId);
-    // Removing someone ends all their access here, co-organiser grants included (docs/PERMISSIONS.md).
+    // Removing someone ends all their access here: invites they created, their co-organiser
+    // grants and AI assistants, and the integrations and webhooks they set up
+    // (docs/PERMISSIONS.md, "When a member loses access").
     const user = await tx.user.findUnique({ where: { id: target.userId }, select: { email: true } });
-    const access = await removeCoOrganiserAccess(tx, org.id, { id: target.userId, email: user?.email ?? null });
-    // Their AI assistants here stop too, and do not come back if they rejoin (docs/MCP.md).
-    const assistants = await revokeMcpGrantsForMembership(tx, org.id, target.userId);
+    const ended = await endMembershipAccess(tx, { organisationId: org.id, user: { id: target.userId, email: user?.email ?? null }, reason: "removed", actorUserId });
     await recordAuditEvent({
       action: "MEMBER_REMOVED",
       actorUserId: actorUserId,
@@ -144,14 +142,14 @@ export async function removeMember(input: unknown): Promise<ActionResult> {
       targetType: "membership",
       targetId: target.id,
       metadata: {
-        invitesRevoked: revoked.organisationInvites + revoked.collaboratorInvites + access.invitesRevoked,
-        coOrganiserGrantsRemoved: access.grantsRemoved,
-        assistantConnectionsRevoked: assistants,
+        ...accessLossAuditMetadata(ended),
+        coOrganiserGrantsRemoved: ended.coOrganiserGrantsRemoved,
+        assistantConnectionsRevoked: ended.assistantConnectionsRevoked,
       },
       client: tx,
     });
     return { ok: true as const };
-  });
+  }, MEMBERSHIP_CHANGE_TRANSACTION);
   if (!outcome.ok) return outcome;
 
   revalidatePath(`/dashboard/${org.slug}/members`);

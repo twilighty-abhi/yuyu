@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { toEventClientDto } from "@/lib/eventDto";
 import type { EventDashboardContext } from "@/lib/eventDashboard/context";
+import { loadCollaboratorGrantsForReview } from "@/lib/core/memberAccessCleanup";
 import { CollaboratorInvitePanel } from "@/components/event/CollaboratorInvitePanel";
 import { EventManageMore } from "@/components/dashboard/EventManageMore";
 import { loadJudgingSettingsCard } from "@/lib/eventDashboard/judging";
@@ -27,13 +28,16 @@ export async function SettingsPanel({ ctx, judgingInUse = false }: { ctx: EventD
   const anySetting = settings.changeAddress || settings.clone || settings.embed || settings.delete;
   // An event's shorter retention period (docs/RETENTION.md): events.manage (owners, admins, or a custom role with it); grouped events follow their group.
   const retention = permissions.canEditEventDetails && !event.eventGroupId ? await loadRetentionSettings(organisation.id) : null;
-  const [collaborators, pending, presets] = permissions.canManageCollaborators
+  const [collaborators, pending, presets, needReview] = permissions.canManageCollaborators
     ? await Promise.all([
         prisma.eventCollaborator.findMany({ where: { eventId: event.id }, include: { user: { select: { name: true, email: true } } }, orderBy: { createdAt: "asc" } }),
         prisma.eventCollaboratorInvite.findMany({ where: { eventId: event.id, usedAt: null, expiresAt: { gt: ctx.now } }, select: { id: true, email: true, expiresAt: true, permissions: true }, orderBy: { createdAt: "desc" } }),
         prisma.collaboratorPreset.findMany({ where: { organisationId: organisation.id }, orderBy: { name: "asc" }, select: { id: true, name: true, permissions: true } }),
+        // Given by someone who no longer manages co-organisers here (docs/PERMISSIONS.md, "When a member loses access").
+        loadCollaboratorGrantsForReview(prisma, organisation.id, { eventId: event.id }),
       ])
-    : [[], [], []];
+    : [[], [], [], []];
+  const reviewIds = new Set(needReview.map((grant) => grant.id));
   return (
     <div className="flex flex-col gap-5">
       {permissions.canManageCollaborators ? (
@@ -42,7 +46,7 @@ export async function SettingsPanel({ ctx, judgingInUse = false }: { ctx: EventD
           organisationName={organisation.name}
           eventId={event.id}
           now={ctx.now.toISOString()}
-          collaborators={collaborators.map((c) => ({ id: c.id, name: c.user.name, email: c.user.email, permissions: c.permissions }))}
+          collaborators={collaborators.map((c) => ({ id: c.id, name: c.user.name, email: c.user.email, permissions: c.permissions, needsReview: reviewIds.has(c.id) }))}
           pendingInvites={pending.map((invite) => ({ id: invite.id, email: invite.email, expiresAt: invite.expiresAt.toISOString(), permissions: invite.permissions }))}
           presets={presets}
         />

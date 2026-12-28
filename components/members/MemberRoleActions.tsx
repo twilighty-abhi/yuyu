@@ -22,6 +22,19 @@ export function removeMessage(coOrganiserRoles: number) {
   return `${base} This also ends ${roles} in this organisation.`;
 }
 
+/**
+ * What stops with the change (docs/PERMISSIONS.md, "When a member loses
+ * access"): integration accounts the person connected and webhooks they set
+ * up. Empty when nothing would stop. The server decides what really does.
+ */
+export function stopsMessage(setUp: { integrations: number; webhooks: number }) {
+  const parts: string[] = [];
+  if (setUp.integrations > 0) parts.push(setUp.integrations === 1 ? "disconnects 1 integration account they connected, stopping its syncs" : `disconnects ${setUp.integrations} integration accounts they connected, stopping their syncs`);
+  if (setUp.webhooks > 0) parts.push(setUp.webhooks === 1 ? "pauses 1 webhook they set up" : `pauses ${setUp.webhooks} webhooks they set up`);
+  if (parts.length === 0) return "";
+  return `This also ${parts.join(" and ")}, until an owner or admin sets ${setUp.integrations + setUp.webhooks === 1 ? "it" : "them"} up again.`;
+}
+
 const ROLE_TONES = { OWNER: "ink", ADMIN: "warning", MEMBER: "neutral" } as const satisfies Record<MembershipRole, string>;
 
 /** A custom role the owner may assign (Settings → Roles). */
@@ -67,8 +80,10 @@ export function MemberRoleActions(props: {
   memberName?: string;
   /** Co-organiser grants on this organisation's events and series; removal ends them. */
   coOrganiserRoles?: number;
+  /** Integration accounts they connected and webhooks they set up that are on; they stop with the permission. */
+  setUp?: { integrations: number; webhooks: number };
 }) {
-  const { organisationSlug, targetUserId, role, customRole = null, customRoles = [], memberName, coOrganiserRoles = 0 } = props;
+  const { organisationSlug, targetUserId, role, customRole = null, customRoles = [], memberName, coOrganiserRoles = 0, setUp = { integrations: 0, webhooks: 0 } } = props;
   const router = useRouter();
   const { showToast } = useToast();
   const [pending, startTransition] = useTransition();
@@ -98,6 +113,11 @@ export function MemberRoleActions(props: {
         ? (customRoles.find((candidate) => candidate.id === proposed.customRoleId)?.name ?? "a member")
         : "a member";
   const who = memberName ?? "This person";
+  // Only what needs a permission the new role takes away.
+  const roleChangeStops = diff
+    ? stopsMessage({ integrations: diff.lost.includes("integrations.manage") ? setUp.integrations : 0, webhooks: diff.lost.includes("webhooks.manage") ? setUp.webhooks : 0 })
+    : "";
+  const removeStops = stopsMessage(setUp);
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -132,7 +152,7 @@ export function MemberRoleActions(props: {
       <ConfirmDialog
         open={Boolean(proposed)}
         title={`Make ${memberName ?? "this person"} ${proposedName}?`}
-        message="The change applies straight away, on every event."
+        message={`The change applies straight away, on every event.${roleChangeStops ? ` ${roleChangeStops}` : ""}`}
         confirmLabel="Change role"
         destructive={false}
         loading={pending}
@@ -156,7 +176,7 @@ export function MemberRoleActions(props: {
       <ConfirmationDialog
         open={confirmRemove}
         title={memberName ? `Remove ${memberName}?` : "Remove organisation member?"}
-        message={removeMessage(coOrganiserRoles)}
+        message={`${removeMessage(coOrganiserRoles)}${removeStops ? ` ${removeStops}` : ""}`}
         confirmLabel="Remove member"
         loading={pending}
         onCancel={() => setConfirmRemove(false)}

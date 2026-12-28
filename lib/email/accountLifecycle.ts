@@ -8,7 +8,7 @@ import { cachedDateTimeFormat } from "@/lib/format/intlCache";
  * scheduled" email with its Keep my account link, the link that confirms a
  * new email address, the notice to the old address after a change, and the
  * notice to organisers that a crew member left because they deleted their
- * account, and the one-hour link a guest without an account asks for at
+ * account, the notice to owners that what a member set up was stopped, and the one-hour link a guest without an account asks for at
  * /my-data. All essential mail (lib/email/categories.ts): no unsubscribe link.
  *
  * Builders are pure so tests can read the wording; senders never log a link.
@@ -94,6 +94,64 @@ export function buildCrewRemovedNoticeEmail(params: { eventTitle: string; role: 
   return { subject, text, html: layout("A crew member left", lines, { label: "Open the crew list", url: params.crewUrl }) };
 }
 
+export type MemberAccessNoticeParams = {
+  organisationName: string;
+  reason: "removed" | "left" | "role_changed" | "account_deleted";
+  integrationsDisconnected: number;
+  webhooksPaused: number;
+  coOrganiserGrantsToReview: number;
+  apiClientsKept: number;
+  dashboardUrl: string;
+};
+
+const counted = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+/**
+ * To the owners, after a membership or role change stopped something or
+ * left something to check (docs/PERMISSIONS.md, "When a member loses
+ * access"). Counts only: nobody is named here; the Members page and the
+ * audit log say who. A role change leaves the people in the organisation,
+ * and an edit or archive of a custom role can cover several of them, so that
+ * wording names neither a "former" organiser nor one person.
+ */
+export function buildMemberAccessNoticeEmail(params: MemberAccessNoticeParams, accountName = peekInstanceBranding().name): BuiltEmail {
+  const subject = `Check what was stopped in ${params.organisationName}`;
+  const roleChange = params.reason === "role_changed";
+  const what = {
+    removed: `A member was removed from ${params.organisationName}.`,
+    left: `A member left ${params.organisationName}.`,
+    role_changed: `A role change in ${params.organisationName} took permissions away from one or more members. They are still members.`,
+    account_deleted: `A member of ${params.organisationName} deleted their ${accountName} account.`,
+  }[params.reason];
+  const lines = [`${what} To keep guests' details from going on being sent outside the organisation, ${accountName} stopped some of what had been set up there. This is what was stopped, and what is left for you to check:`];
+  if (params.integrationsDisconnected > 0) {
+    const one = params.integrationsDisconnected === 1;
+    lines.push(
+      `${counted(params.integrationsDisconnected, "connected integration account was", "connected integration accounts were")} disconnected, and the syncs using ${one ? "it" : "them"} stopped. What was already copied stays in the outside service. To keep syncing, connect an account again under Settings → Integrations.`,
+    );
+  }
+  if (params.webhooksPaused > 0) {
+    const one = params.webhooksPaused === 1;
+    lines.push(
+      `${counted(params.webhooksPaused, "webhook was", "webhooks were")} paused. Check where ${one ? "it sends" : "they send"} under Settings → Webhooks, then turn ${one ? "it" : "them"} back on or delete ${one ? "it" : "them"}.`,
+    );
+  }
+  if (params.coOrganiserGrantsToReview > 0) {
+    const one = params.coOrganiserGrantsToReview === 1;
+    lines.push(
+      `${counted(params.coOrganiserGrantsToReview, "co-organiser invited by", "co-organisers invited by")} ${roleChange ? "those members" : "that member"} still ${one ? "has" : "have"} access to your events. Nothing was removed: review ${one ? "it" : "them"} on the Members page and keep or remove each one.`,
+    );
+  }
+  if (params.apiClientsKept > 0) {
+    const one = params.apiClientsKept === 1;
+    lines.push(
+      `${counted(params.apiClientsKept, "API client created by", "API clients created by")} ${roleChange ? "those members" : "that member"} ${one ? "is" : "are"} still active. API clients belong to the organisation and keep working; if a copy of a credential may be held elsewhere, rotate it under Settings → API.`,
+    );
+  }
+  const text = `${subject}\n\n${lines.join("\n\n")}\n\nOpen ${params.organisationName}:\n${params.dashboardUrl}\n\n${emailSenderName()}`;
+  return { subject, text, html: layout("Check what was stopped", lines, { label: "Open the dashboard", url: params.dashboardUrl }) };
+}
+
 /**
  * The link a guest asked for at /my-data (docs/ACCOUNT_DELETION.md#guests-without-an-account).
  * Anyone can type any address on that form, so the email says what the link
@@ -135,6 +193,10 @@ export function sendEmailChangedNoticeEmail(params: { to: string; maskedNewEmail
 
 export function sendCrewRemovedNoticeEmail(params: { to: string; eventTitle: string; role: string; crewUrl: string; messageId?: string }) {
   return send(params.to, buildCrewRemovedNoticeEmail(params), params.messageId, "crew removal notice");
+}
+
+export function sendMemberAccessNoticeEmail(params: MemberAccessNoticeParams & { to: string; messageId?: string }) {
+  return send(params.to, buildMemberAccessNoticeEmail(params), params.messageId, "member access notice");
 }
 
 export function sendGuestDataLinkEmail(params: { to: string; linkUrl: string; expiresAt: Date; messageId?: string }) {

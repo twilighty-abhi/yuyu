@@ -35,5 +35,15 @@ export function isWebhookEventType(value: unknown): value is WebhookEventType {
   return typeof value === "string" && (WEBHOOK_EVENT_TYPES as readonly string[]).includes(value);
 }
 
-/** Endpoint state shown in the settings UI: on, switched off by a person, or switched off after repeated failures. */
-export type WebhookEndpointState = "enabled" | "disabled" | "auto_disabled";
+/**
+ * `WebhookEndpoint.disabledReason` of an endpoint paused because the member
+ * who created it lost `webhooks.manage` (lib/core/memberAccessCleanup.ts).
+ */
+export const WEBHOOK_CREATOR_LOST_ACCESS_REASON = "creator_lost_access";
+
+/**
+ * Endpoint state shown in the settings UI: on, switched off by a person,
+ * switched off after repeated failures, or paused because its creator no
+ * longer manages webhooks here.
+ */
+export type WebhookEndpointState = "enabled" | "disabled" | "auto_disabled" | "paused_creator";

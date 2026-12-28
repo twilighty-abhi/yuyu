@@ -39,9 +39,13 @@ const tx = {
   },
   organisationInvite: { deleteMany: mocks.orgInviteDeleteMany },
   eventCollaboratorInvite: { deleteMany: mocks.collaboratorInviteDeleteMany },
-  eventCollaborator: { deleteMany: mocks.collaboratorDeleteMany },
+  eventCollaborator: { deleteMany: mocks.collaboratorDeleteMany, count: async () => 0 },
   user: { findUnique: mocks.userFindUnique },
   mcpOAuthGrant: { updateMany: async () => ({ count: 0 }) },
+  // What the leaver set up (lib/core/memberAccessCleanup.ts): nothing, in these tests.
+  integrationConnection: { findMany: async () => [] },
+  webhookEndpoint: { findMany: async () => [] },
+  auditEvent: { findMany: async () => [] },
 };
 
 beforeEach(() => {
@@ -101,8 +105,11 @@ describe("leaveOrganisation", () => {
     mocks.membershipCount.mockResolvedValue(0);
     const result = await leaveOrganisation({ organisationSlug: "acme" });
     expect(result).toMatchObject({ ok: false, error: expect.stringContaining("delete it in its settings") });
-    expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
-    expect(mocks.queryRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.membershipCount.mock.invocationCallOrder[0]!);
+    // The member's row lock, then the organisation's, both before the owner count.
+    expect(mocks.queryRaw).toHaveBeenCalledTimes(2);
+    expect(String(mocks.queryRaw.mock.calls[0]![0])).toContain('"User"');
+    expect(String(mocks.queryRaw.mock.calls[1]![0])).toContain('"Organisation"');
+    expect(mocks.queryRaw.mock.invocationCallOrder[1]).toBeLessThan(mocks.membershipCount.mock.invocationCallOrder[0]!);
     // Other owners only, and not those whose account deletion is pending (they are leaving too).
     expect(mocks.membershipCount).toHaveBeenCalledWith({ where: { organisationId: "org_1", role: "OWNER", userId: { not: "user_1" }, user: { deleteScheduledAt: null } } });
     expect(mocks.membershipDeleteMany).not.toHaveBeenCalled();
@@ -137,7 +144,7 @@ describe("leaveOrganisation", () => {
       organisationId: "org_1",
       targetType: "membership",
       targetId: "membership_1",
-      metadata: { role: "MEMBER", invitesRevoked: 0, coOrganiserGrantsRemoved: 0, assistantConnectionsRevoked: 0 },
+      metadata: { role: "MEMBER", invitesRevoked: 0, integrationsDisconnected: 0, integrationSyncsStopped: 0, webhooksPaused: 0, coOrganiserGrantsToReview: 0, apiClientsKept: 0, coOrganiserGrantsRemoved: 0, assistantConnectionsRevoked: 0 },
       client: tx,
     });
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/account/organisations");

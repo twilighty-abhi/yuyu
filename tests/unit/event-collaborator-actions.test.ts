@@ -25,6 +25,9 @@ vi.mock("@/lib/db", () => {
     organisation: { findUnique: mocks.orgFind },
     eventCollaborator: { deleteMany: mocks.deleteMany, updateMany: mocks.updateMany, findFirst: mocks.findFirst },
     eventCollaboratorInvite: { deleteMany: mocks.inviteDeleteMany },
+    // The permission is read again inside the transaction (memberStillHolds).
+    membership: { findUnique: async () => ({ role: "ADMIN", organisationId: "org_a", customRoleId: null, customRole: null }) },
+    $queryRaw: async () => [],
   };
   prisma.$transaction = (fn: (tx: unknown) => unknown) => fn(prisma);
   return { prisma };
@@ -87,7 +90,7 @@ describe("event collaborator tenant binding", () => {
     }));
     expect(mocks.updateMany).toHaveBeenCalledWith({
       where: { id: "grant_found" },
-      data: { permissions: [EventPermission.EDIT_DETAILS], updatedAt: expect.any(Date) },
+      data: { permissions: [EventPermission.EDIT_DETAILS], grantedByUserId: "admin_1", updatedAt: expect.any(Date) },
     });
     expect(mocks.inviteDeleteMany).toHaveBeenCalledWith({ where: expect.objectContaining({ eventSeriesId: "series_b", usedAt: null }) });
   });
@@ -99,7 +102,7 @@ describe("event collaborator tenant binding", () => {
       collaboratorId: "grant_a",
       permissions: [EventPermission.JUDGE],
     })).resolves.toEqual({ ok: true });
-    expect(mocks.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { permissions: [EventPermission.JUDGE], updatedAt: expect.any(Date) } }));
+    expect(mocks.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { permissions: [EventPermission.JUDGE], grantedByUserId: "admin_1", updatedAt: expect.any(Date) } }));
 
     mocks.updateMany.mockClear();
     await expect(updateEventCollaboratorPermissions({

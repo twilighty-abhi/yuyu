@@ -77,6 +77,25 @@ Removing someone also ends any [co-organiser](/help/organisations/co-organisers)
 
 Invite links and co-organiser invites that the person created and nobody has used yet stop working when they're removed, when an admin is changed to a member, or when they leave. When someone's custom role stops including **Invite members**, the invite links they made stop working too.
 
+## What happens to things they set up
+
+Some things an organiser sets up keep sending your guests' details somewhere after they're gone, so Yuyu stops them when the person is removed, leaves, deletes their account, or has their role lowered so they could no longer set them up:
+
+- **Integrations they connected are disconnected.** A Google Sheets or Notion account someone connected is signed in as *their* account, so Yuyu deletes that sign-in and the syncs using it stop. Copies already made stay in the spreadsheet or database. To keep syncing, an owner or admin connects an account again in **Settings** → **Integrations** and adds the syncs again. Owners and admins can read more under **Integrations** in this guide.
+- **Webhooks they set up are paused.** That means ones they created, pointed at a new address or rotated the secret of. The endpoint stays in **Settings** → **Webhooks**, marked **Paused: needs review**. Check that its address still belongs to your organisation, then turn it back on or delete it. Owners and admins can read more under **Webhooks** in this guide.
+- **Co-organisers they invited keep their access, and you're asked to check it.** Yuyu doesn't take away other people's access on its own. The Members page lists those co-organisers under a notice at the top, for owners and admins: choose **Keep access** or **Remove access** for each one. See [Co-organisers](/help/organisations/co-organisers).
+- **API clients keep working.** They belong to the organisation, not to the person who created them. If that person might have a copy of a credential, the owner should rotate it in **Settings** → **API**.
+
+When any of this would happen, the **Remove** and role-change confirmations say how many integration accounts will be disconnected and how many webhooks paused.
+
+Integrations connected by other people, and webhooks other people set up, aren't touched. The organisation's other owners get an email saying how many things were disconnected or paused and how many co-organisers to check. It never names the person.
+
+<Callout kind="warning">
+
+Before you remove an admin or change them to a member, check **Settings** → **Integrations**: any account they connected is disconnected at once, and its syncs stop until someone connects an account again.
+
+</Callout>
+
 ## Good to know
 
 - To leave an organisation yourself, use **Account** → **Organisations**. See [Your data and memberships](/help/account/your-data).

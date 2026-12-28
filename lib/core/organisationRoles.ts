@@ -6,6 +6,7 @@ import { recordAuditEvent } from "@/lib/audit";
 import { getMembership, hasOrgPermission } from "@/lib/permissions";
 import { diffOrgPermissions, grantableOrgPermissions, orgPermissionsFor, type OrgPermission } from "@/lib/permissionCatalogue";
 import { lockUserRow } from "@/lib/memberInviteCleanup";
+import { cleanUpLostPermissions, MEMBERSHIP_CHANGE_TRANSACTION, nonZeroAccessLossMetadata } from "@/lib/core/memberAccessCleanup";
 import { MAX_COLLABORATOR_PRESETS, MAX_CUSTOM_ROLES, orderedGrants } from "@/lib/organisationRoleRules";
 
 /*
@@ -87,34 +88,6 @@ async function assertRoomForRole(tx: Prisma.TransactionClient, ctx: RolesContext
   if (active >= MAX_CUSTOM_ROLES) throw new RolesRefusal(`An organisation can have up to ${MAX_CUSTOM_ROLES} active roles. Archive one first.`);
 }
 
-/**
- * Unused invites a person created stop working when they lose the
- * permission that let them create them: member invite links with
- * `members.invite`, co-organiser invites with `events.collaborators`.
- * Accepted invites and existing grants are left alone.
- */
-export async function revokeInvitesForLostPermissions(
-  tx: Prisma.TransactionClient,
-  organisationId: string,
-  userIds: readonly string[],
-  lost: ReadonlySet<OrgPermission> | readonly OrgPermission[],
-): Promise<number> {
-  const gone = new Set(lost);
-  if (userIds.length === 0 || gone.size === 0) return 0;
-  let revoked = 0;
-  if (gone.has("members.invite")) {
-    const result = await tx.organisationInvite.deleteMany({ where: { organisationId, createdByUserId: { in: [...userIds] }, usedAt: null } });
-    revoked += result.count;
-  }
-  if (gone.has("events.collaborators")) {
-    const result = await tx.eventCollaboratorInvite.deleteMany({
-      where: { createdByUserId: { in: [...userIds] }, usedAt: null, OR: [{ event: { organisationId } }, { series: { organisationId } }] },
-    });
-    revoked += result.count;
-  }
-  return revoked;
-}
-
 const joined = (permissions: readonly string[]) => (permissions.length ? permissions.join(",") : null);
 
 export async function createOrganisationRole(
@@ -165,18 +138,19 @@ export async function updateOrganisationRole(
       const { gained, lost } = diffOrgPermissions(grantableOrgPermissions(role.permissions), permissions);
       await tx.organisationRole.update({ where: { id: role.id }, data: { name: input.name, description: input.description, permissions } });
       const holders = await tx.membership.findMany({ where: { organisationId: ctx.organisationId, customRoleId: role.id }, select: { userId: true } });
-      const invitesRevoked = await revokeInvitesForLostPermissions(tx, ctx.organisationId, holders.map((holder) => holder.userId), lost);
+      // What the holders set up with a permission the role no longer gives stops with it.
+      const cleaned = await cleanUpLostPermissions(tx, { organisationId: ctx.organisationId, userIds: holders.map((holder) => holder.userId), lost, reason: "role_changed", actorUserId: ctx.actorUserId });
       await recordAuditEvent({
         action: "ORGANISATION_ROLE_UPDATED",
         actorUserId: ctx.actorUserId,
         organisationId: ctx.organisationId,
         targetType: "OrganisationRole",
         targetId: role.id,
-        metadata: { gained: joined(gained), lost: joined(lost), members: holders.length, invitesRevoked },
+        metadata: { gained: joined(gained), lost: joined(lost), members: holders.length, ...nonZeroAccessLossMetadata(cleaned), invitesRevoked: cleaned.invitesRevoked },
         client: tx,
       });
       return { gained, lost, members: holders.length };
-    });
+    }, MEMBERSHIP_CHANGE_TRANSACTION);
     return { ok: true, data: result };
   }, ROLE_NAME_TAKEN);
 }
@@ -197,18 +171,18 @@ export async function archiveOrganisationRole(ctx: RolesContext, input: { roleId
       await tx.membership.updateMany({ where: { organisationId: ctx.organisationId, customRoleId: role.id }, data: { customRoleId: null } });
       await tx.organisationInvite.updateMany({ where: { organisationId: ctx.organisationId, customRoleId: role.id, usedAt: null }, data: { customRoleId: null } });
       await tx.organisationRole.update({ where: { id: role.id }, data: { archivedAt: new Date() } });
-      const invitesRevoked = await revokeInvitesForLostPermissions(tx, ctx.organisationId, holders.map((holder) => holder.userId), grantableOrgPermissions(role.permissions));
+      const cleaned = await cleanUpLostPermissions(tx, { organisationId: ctx.organisationId, userIds: holders.map((holder) => holder.userId), lost: grantableOrgPermissions(role.permissions), reason: "role_changed", actorUserId: ctx.actorUserId });
       await recordAuditEvent({
         action: "ORGANISATION_ROLE_ARCHIVED",
         actorUserId: ctx.actorUserId,
         organisationId: ctx.organisationId,
         targetType: "OrganisationRole",
         targetId: role.id,
-        metadata: { members: holders.length, invitesRevoked },
+        metadata: { members: holders.length, ...nonZeroAccessLossMetadata(cleaned), invitesRevoked: cleaned.invitesRevoked },
         client: tx,
       });
       return holders.length;
-    });
+    }, MEMBERSHIP_CHANGE_TRANSACTION);
     return { ok: true, data: { members } };
   }, ROLE_NAME_TAKEN);
 }
@@ -240,8 +214,8 @@ export async function restoreOrganisationRole(ctx: RolesContext, input: { roleId
  * Change a member's role: Admin, or Member with or without a custom role.
  * Owner only (`members.roles`); the owner's own role never changes here.
  * A custom role is for the Member role only (a CHECK enforces it too), and
- * must be active and belong to this organisation. Invites the person can no
- * longer create stop working.
+ * must be active and belong to this organisation. What the person set up
+ * with a permission they lose stops with it (lib/core/memberAccessCleanup.ts).
  */
 export async function setMemberRole(
   ctx: RolesContext,
@@ -268,20 +242,21 @@ export async function setMemberRole(
       const before = orgPermissionsFor(target);
       const after = orgPermissionsFor({ role: input.role, organisationId: ctx.organisationId, customRole });
       const { gained, lost } = diffOrgPermissions(before, after);
-      if (target.role === input.role && target.customRoleId === input.customRoleId) return { gained, lost, changed: false };
+      if (target.role === input.role && target.customRoleId === input.customRoleId) return { gained, lost };
       await tx.membership.update({ where: { id: target.id }, data: { role: input.role, customRoleId: input.customRoleId } });
-      const invitesRevoked = await revokeInvitesForLostPermissions(tx, ctx.organisationId, [target.userId], lost);
+      // What the person set up with a permission they no longer hold stops with it.
+      const cleaned = await cleanUpLostPermissions(tx, { organisationId: ctx.organisationId, userIds: [target.userId], lost, reason: "role_changed", actorUserId: ctx.actorUserId });
       await recordAuditEvent({
         action: "MEMBERSHIP_ROLE_CHANGED",
         actorUserId: ctx.actorUserId,
         organisationId: ctx.organisationId,
         targetType: "membership",
         targetId: target.id,
-        metadata: { role: input.role, customRoleId: input.customRoleId, gained: joined(gained), lost: joined(lost), ...(invitesRevoked ? { invitesRevoked } : {}) },
+        metadata: { role: input.role, customRoleId: input.customRoleId, gained: joined(gained), lost: joined(lost), ...nonZeroAccessLossMetadata(cleaned) },
         client: tx,
       });
-      return { gained, lost, changed: true };
-    });
+      return { gained, lost };
+    }, MEMBERSHIP_CHANGE_TRANSACTION);
     return { ok: true, data: { gained: result.gained, lost: result.lost } };
   }, ROLE_NAME_TAKEN);
 }

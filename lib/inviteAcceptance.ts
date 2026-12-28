@@ -50,7 +50,7 @@ export async function acceptEventCollaboratorInviteToken(token: string, user: { 
     const invite = await tx.eventCollaboratorInvite.findUnique({
       where: { tokenHash },
       select: {
-        id: true, email: true, eventId: true, eventSeriesId: true, permissions: true, usedAt: true, expiresAt: true, createdAt: true,
+        id: true, email: true, eventId: true, eventSeriesId: true, permissions: true, usedAt: true, expiresAt: true, createdAt: true, createdByUserId: true,
         event: { select: { organisation: { select: { id: true, slug: true } } } },
         series: { select: { organisation: { select: { id: true, slug: true } } } },
       },
@@ -70,17 +70,19 @@ export async function acceptEventCollaboratorInviteToken(token: string, user: { 
     });
     if (claim.count !== 1) return { ok: false, reason: "unavailable" };
     const acceptedAt = new Date();
+    // The member who sent the invite gave this grant (docs/PERMISSIONS.md, "When a member loses access").
+    const grantedByUserId = invite.createdByUserId;
     if ("eventId" in target) {
       await tx.eventCollaborator.upsert({
         where: { eventId_userId: { eventId: target.eventId, userId: user.id } },
-        create: { eventId: target.eventId, userId: user.id, permissions: invite.permissions, updatedAt: acceptedAt },
-        update: { permissions: invite.permissions, updatedAt: acceptedAt },
+        create: { eventId: target.eventId, userId: user.id, permissions: invite.permissions, grantedByUserId, updatedAt: acceptedAt },
+        update: { permissions: invite.permissions, grantedByUserId, updatedAt: acceptedAt },
       });
     } else {
       await tx.eventCollaborator.upsert({
         where: { eventSeriesId_userId: { eventSeriesId: target.eventSeriesId, userId: user.id } },
-        create: { eventSeriesId: target.eventSeriesId, userId: user.id, permissions: invite.permissions, updatedAt: acceptedAt },
-        update: { permissions: invite.permissions, updatedAt: acceptedAt },
+        create: { eventSeriesId: target.eventSeriesId, userId: user.id, permissions: invite.permissions, grantedByUserId, updatedAt: acceptedAt },
+        update: { permissions: invite.permissions, grantedByUserId, updatedAt: acceptedAt },
       });
     }
     // Other unused invites for the same person and event are superseded by this one.

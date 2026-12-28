@@ -9,7 +9,8 @@ import { canManageWebhooks, getMembership } from "@/lib/permissions";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { hasRecentAuthentication } from "@/lib/reauth";
 import { recordAuditEvent } from "@/lib/audit";
-import { MAX_WEBHOOK_ENDPOINTS_PER_ORGANISATION, WEBHOOK_EVENT_TYPES } from "@/lib/webhooks/eventTypes";
+import { MAX_WEBHOOK_ENDPOINTS_PER_ORGANISATION, WEBHOOK_CREATOR_LOST_ACCESS_REASON, WEBHOOK_EVENT_TYPES } from "@/lib/webhooks/eventTypes";
+import { memberStillHolds } from "@/lib/memberInviteCleanup";
 import { generateWebhookSecret } from "@/lib/webhooks/signature";
 import { encryptWebhookSecret } from "@/lib/webhooks/secrets";
 import {
@@ -24,6 +25,7 @@ import { deliverWebhookNow } from "@/lib/webhooks/delivery";
 import type { ActionResult } from "./org";
 
 const NOT_FOUND = "Webhook endpoint not found.";
+const NO_PERMISSION = "You do not have permission to manage webhooks.";
 
 const organisationSlug = z.string().trim().min(1).max(120);
 const endpointId = z.string().trim().min(1).max(128);
@@ -47,7 +49,7 @@ async function requireWebhookAdmin(slug: string, bucket: "webhookManage" | "webh
   const organisation = await prisma.organisation.findUnique({ where: { slug }, select: { id: true, slug: true } });
   if (!organisation) return { error: "Organisation not found." };
   const membership = await getMembership(session.user.id, organisation.id);
-  if (!canManageWebhooks(membership)) return { error: "You do not have permission to manage webhooks." };
+  if (!canManageWebhooks(membership)) return { error: NO_PERMISSION };
   if (await isActionRateLimited(bucket, session.user.id)) {
     return { error: bucket === "webhookTest" ? "Too many test sends. Try again later." : "Too many webhook changes. Try again shortly." };
   }
@@ -100,6 +102,11 @@ export async function createWebhookEndpoint(input: unknown): Promise<ActionResul
 
   const secret = generateWebhookSecret();
   const created = await prisma.$transaction(async (tx) => {
+    // An endpoint is paused when its creator loses `webhooks.manage` (lib/core/memberAccessCleanup.ts),
+    // so the permission is read again under the member's row lock: one created while they are
+    // being removed or demoted must not slip past that. The member's lock comes before the
+    // organisation's, the order removal and role changes use.
+    if (!(await memberStillHolds(tx, access.userId, access.organisation.id, "webhooks.manage"))) return "forbidden" as const;
     // Serialise creations per organisation so the endpoint cap holds under races.
     await tx.$queryRaw`SELECT "id" FROM "Organisation" WHERE "id" = ${access.organisation.id} FOR UPDATE`;
     const count = await tx.webhookEndpoint.count({ where: { organisationId: access.organisation.id } });
@@ -126,6 +133,7 @@ export async function createWebhookEndpoint(input: unknown): Promise<ActionResul
     });
     return endpoint;
   });
+  if (created === "forbidden") return { ok: false, error: NO_PERMISSION };
   if (!created) return { ok: false, error: `An organisation can have up to ${MAX_WEBHOOK_ENDPOINTS_PER_ORGANISATION} webhook endpoints.` };
   revalidate(access.organisation.slug, created.id);
   return { ok: true, data: { endpointId: created.id, secret } };
@@ -145,14 +153,19 @@ export async function updateWebhookEndpoint(input: unknown): Promise<ActionResul
   if ("error" in target) return { ok: false, error: target.error };
   // A description-only edit needs no fresh sign-in; a new URL or event list does.
   const sameEvents = existing.eventTypes.length === parsed.data.eventTypes.length && parsed.data.eventTypes.every((type) => existing.eventTypes.includes(type));
-  if (existing.url !== target.url || !sameEvents) {
+  // Deciding where the endpoint sends, or what, is taking it over: the editor answers for it from
+  // now on, so it is paused when *they* lose access (lib/core/memberAccessCleanup.ts).
+  const takeOver = existing.url !== target.url || !sameEvents;
+  if (takeOver) {
     const reauth = await requireRecentSignIn();
     if (reauth) return reauth;
   }
-  await prisma.$transaction(async (tx) => {
+  const saved = await prisma.$transaction(async (tx) => {
+    // Read again under the member's row lock, so a takeover cannot land after their removal or demotion cleaned up.
+    if (takeOver && !(await memberStillHolds(tx, access.userId, access.organisation.id, "webhooks.manage"))) return false;
     await tx.webhookEndpoint.update({
       where: { id: existing.id },
-      data: { url: target.url, description: parsed.data.description, eventTypes: parsed.data.eventTypes },
+      data: { url: target.url, description: parsed.data.description, eventTypes: parsed.data.eventTypes, ...(takeOver ? { createdByUserId: access.userId } : {}) },
     });
     await recordAuditEvent({
       action: "WEBHOOK_ENDPOINT_UPDATED",
@@ -163,7 +176,9 @@ export async function updateWebhookEndpoint(input: unknown): Promise<ActionResul
       metadata: { host: webhookHostLabel(target.url), eventTypeCount: parsed.data.eventTypes.length, urlChanged: existing.url !== target.url },
       client: tx,
     });
+    return true;
   });
+  if (!saved) return { ok: false, error: NO_PERMISSION };
   revalidate(access.organisation.slug, existing.id);
   return { ok: true };
 }
@@ -207,8 +222,11 @@ export async function rotateWebhookSecret(input: unknown): Promise<ActionResult<
   const reauth = await requireRecentSignIn();
   if (reauth) return reauth;
   const secret = generateWebhookSecret();
-  await prisma.$transaction(async (tx) => {
-    await tx.webhookEndpoint.update({ where: { id: existing.id }, data: { secretEncrypted: encryptWebhookSecret(secret) } });
+  const rotated = await prisma.$transaction(async (tx) => {
+    // Whoever rotates holds the new secret, so they answer for the endpoint from now on; read the
+    // permission again under their row lock, as creating one does.
+    if (!(await memberStillHolds(tx, access.userId, access.organisation.id, "webhooks.manage"))) return false;
+    await tx.webhookEndpoint.update({ where: { id: existing.id }, data: { secretEncrypted: encryptWebhookSecret(secret), createdByUserId: access.userId } });
     await recordAuditEvent({
       action: "WEBHOOK_SECRET_ROTATED",
       actorUserId: access.userId,
@@ -218,7 +236,9 @@ export async function rotateWebhookSecret(input: unknown): Promise<ActionResult<
       metadata: { host: webhookHostLabel(existing.url) },
       client: tx,
     });
+    return true;
   });
+  if (!rotated) return { ok: false, error: NO_PERMISSION };
   revalidate(access.organisation.slug, existing.id);
   return { ok: true, data: { secret } };
 }
@@ -238,11 +258,23 @@ export async function setWebhookEndpointEnabled(input: unknown): Promise<ActionR
     const reauth = await requireRecentSignIn();
     if (reauth) return reauth;
   }
-  await prisma.$transaction(async (tx) => {
+  const outcome = await prisma.$transaction(async (tx) => {
+    let takeOver = false;
+    if (parsed.data.enabled) {
+      // Read the permission again under the member's row lock, so turning an endpoint on cannot
+      // land after their removal or demotion cleaned up; then the endpoint's row, so a pause that
+      // commits meanwhile is seen.
+      if (!(await memberStillHolds(tx, access.userId, access.organisation.id, "webhooks.manage"))) return "forbidden" as const;
+      const rows = await tx.$queryRaw<Array<{ disabledReason: string | null }>>`SELECT "disabledReason" FROM "WebhookEndpoint" WHERE "id" = ${existing.id} AND "organisationId" = ${access.organisation.id} FOR UPDATE`;
+      if (rows.length === 0) return "gone" as const;
+      // Turning on an endpoint that was paused because the member answering for it lost access is
+      // taking it over: the person who checked it answers for it from now on (docs/WEBHOOKS.md).
+      takeOver = rows[0]!.disabledReason === WEBHOOK_CREATOR_LOST_ACCESS_REASON;
+    }
     await tx.webhookEndpoint.update({
       where: { id: existing.id },
       data: parsed.data.enabled
-        ? { enabled: true, disabledReason: null, disabledAt: null, consecutiveFailures: 0 }
+        ? { enabled: true, disabledReason: null, disabledAt: null, consecutiveFailures: 0, ...(takeOver ? { createdByUserId: access.userId } : {}) }
         : { enabled: false, disabledReason: null, disabledAt: new Date() },
     });
     if (!parsed.data.enabled) {
@@ -258,10 +290,13 @@ export async function setWebhookEndpointEnabled(input: unknown): Promise<ActionR
       organisationId: access.organisation.id,
       targetType: "WebhookEndpoint",
       targetId: existing.id,
-      metadata: { host: webhookHostLabel(existing.url) },
+      metadata: { host: webhookHostLabel(existing.url), ...(takeOver ? { afterCreatorLostAccess: true } : {}) },
       client: tx,
     });
+    return "ok" as const;
   });
+  if (outcome === "forbidden") return { ok: false, error: NO_PERMISSION };
+  if (outcome === "gone") return { ok: false, error: NOT_FOUND };
   revalidate(access.organisation.slug, existing.id);
   return { ok: true };
 }

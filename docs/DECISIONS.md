@@ -369,17 +369,33 @@ the recommended option. Choices made where the plan left room:
   the grant it produced. Codes live five minutes.
 - **Open dynamic registration with strict redirect URIs.** Registration
   grants nothing by itself, as the MCP specification expects. Redirect URIs
-  must be https, loopback http, or a private-use app scheme minus a blocklist
-  (`javascript:`, `data:`, `file:` and others); they match exactly except a
-  loopback port (RFC 8252). A non-dotted private scheme such as `cursor://` is
-  accepted although RFC 8252 recommends reverse-domain names, because common
-  MCP clients use them; PKCE protects the code, and the consent screen shows
-  the destination. An unknown client or unregistered redirect URI is shown on
-  Yuyu's page and never redirected to. Other request errors are sent back
-  only to a signed-in member, and automatically only for a client that has
-  completed a consent before; otherwise the page shows the error with a
-  link. Open registration would otherwise make `/oauth/authorize` an open
-  redirector for anyone (RFC 9700 section 4.11.2). Logos, contacts and policy links are
+  must be https, loopback http, or a private-use app scheme; they match
+  exactly except a loopback port (RFC 8252). Private-use schemes are an
+  allow-list since 2026-12-29: the reverse-domain form RFC 8252 asks for,
+  minus operating system and browser handler prefixes, plus the exact
+  callback of named MCP clients that use a single-word scheme: only
+  Cursor's `cursor://anysphere.cursor-mcp/oauth/callback` (authority pinned,
+  path at or below `/oauth/callback`), as Cursor's forum and providers' MCP
+  client lists show it. `vscode` and `vscode-insiders` are not accepted:
+  VS Code's MCP client uses `vscode.dev` https callbacks and a loopback
+  port, and the schemes alone would reach any extension's URI handler. A
+  blocklist missed schemes nobody thought of. Grants of a client none of
+  whose URIs the rule allows stop refreshing. The rule is re-checked at authorization, so older registrations with a
+  refused URI stop rather than redirect. PKCE protects the code, and the
+  consent screen shows the destination. An unknown client or unregistered
+  redirect URI is shown on Yuyu's page and never redirected to. Other
+  request errors are sent back only to a signed-in member who has a working
+  grant of their own for that client; otherwise the page shows the error
+  with a link. (Until 2026-12-29 any earlier consent to the client counted,
+  which anyone could arrange with their own account.) Open registration
+  would otherwise make `/oauth/authorize` an open redirector for anyone
+  (RFC 9700 section 4.11.2). Registration is capped to what real clients
+  send (10 different redirect URIs, 512 characters each, 1,024 together)
+  and pauses
+  while 2,000 registrations are unused, which turns a flood of
+  registrations into a short registration outage with an operator alert
+  instead of an ever-growing table; unused registrations go after three
+  hours. Logos, contacts and policy links are
   ignored so the consent page never loads another site's image; the name is
   shown as the assistant's own claim.
 - **Confidential clients are supported** (`client_secret_post`,

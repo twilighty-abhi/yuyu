@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { EventGroupRole, EventPrivacyType, EventStatus, RsvpStatus } from "@prisma/client";
+import { EventGroupRole, EventPrivacyType, EventStatus, OutboxStatus, RsvpStatus } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -331,9 +331,15 @@ describe.sequential("removing details", () => {
     const upcoming = await register(future.id, address);
     const neighbour = await register(past.id, `neighbour-${suffix}@example.test`);
     const token = await linkFor(address);
+    // Mail about the ended registration (queued and already sent) goes with its details; the upcoming one's stays.
+    const queued = await prisma.outboxMessage.create({ data: { kind: "event-broadcast", payload: { to: address, broadcastId: `b-${suffix}`, rsvpId: ended.id } } });
+    const sent = await prisma.outboxMessage.create({ data: { kind: "rsvp-confirmation", status: OutboxStatus.SENT, sentAt: new Date(), payload: { to: address, eventTitle: "Event", status: "CONFIRMED", checkInToken: ended.checkInToken } } });
+    const kept = await prisma.outboxMessage.create({ data: { kind: "rsvp-confirmation", payload: { to: address, eventTitle: "Event", status: "CONFIRMED", checkInToken: upcoming.checkInToken } } });
 
     expect(await removeGuestDetails(token, { rsvpIds: [upcoming.id] })).toMatchObject({ ok: false, error: expect.stringContaining("Nothing was removed") });
     expect(await removeGuestDetails(token, { rsvpIds: [ended.id, upcoming.id, neighbour.id] })).toEqual({ ok: true, data: { registrations: 1, bookings: 0 } });
+    expect(await prisma.outboxMessage.findMany({ where: { id: { in: [queued.id, sent.id, kept.id] } }, select: { id: true } })).toEqual([{ id: kept.id }]);
+    await prisma.outboxMessage.delete({ where: { id: kept.id } });
 
     const after = await prisma.rSVP.findUniqueOrThrow({ where: { id: ended.id } });
     expect(after.guestName).toBe(ANONYMISED_NAME);

@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ findSetting: vi.fn(), decrypt: vi.fn() }));
+const mocks = vi.hoisted(() => ({ findSetting: vi.fn(), decrypt: vi.fn(), post: vi.fn() }));
 
 vi.mock("@/lib/db", () => ({ prisma: { instanceSetting: { findUnique: mocks.findSetting } } }));
 vi.mock("@/lib/instanceConfigSecrets", () => ({ decryptInstanceConfigSecret: mocks.decrypt }));
+// The pinned HTTP POST (tests/unit/ops-webhook-transport.test.ts covers it); here it forwards to a fetch mock.
+vi.mock("@/lib/opsWebhookTransport", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/opsWebhookTransport")>()),
+  postOpsWebhook: mocks.post,
+}));
 
 import {
   deliverOpsAlert,
@@ -16,6 +21,7 @@ import {
   redactAlertText,
   sanitizeAlertPath,
 } from "@/lib/opsAlerts";
+import { checkOpsWebhookUrl } from "@/lib/opsWebhookTransport";
 import { cpuMs } from "../helpers/cpuTime";
 
 const WEBHOOK = "https://chat.example.test/hooks/abc123";
@@ -36,7 +42,10 @@ beforeEach(() => {
   mocks.findSetting.mockResolvedValue({ opsWebhookUrlEncrypted: "enc", opsWebhookEnabled: true, opsWebhookIncludeWarnings: true });
   mocks.decrypt.mockReturnValue(WEBHOOK);
   fetchMock.mockResolvedValue(new Response(null, { status: 200 }));
-  vi.stubGlobal("fetch", fetchMock);
+  mocks.post.mockImplementation(async (url: string, body: string) => {
+    const response = (await fetchMock(url, { method: "POST", body })) as Response;
+    return response.ok ? { ok: true } : { ok: false, error: `The webhook responded with HTTP ${response.status}.` };
+  });
 });
 
 afterEach(() => {
@@ -56,6 +65,14 @@ describe("alert text redaction", () => {
     expect(text).not.toContain("xyz");
     expect(text).not.toContain("3f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a");
     expect(text).toContain("[redacted URL]");
+  });
+
+  it("never shows part of an address cut off by the length limit", () => {
+    // The address starts just before the 400-character scan limit (4 × max) and would be cut to "bob@exa".
+    const text = `${"word ".repeat(78)}abcd bob@example.org more`;
+    expect(text.indexOf("bob@")).toBeLessThan(400);
+    expect(redactAlertText(text, 100)).not.toMatch(/bob|@exa/);
+    expect(redactAlertText(`${"word ".repeat(3)}bob@example.org`, 100)).toContain("[redacted email]");
   });
 
   it("keeps file paths in stack frames readable and caps length", () => {
@@ -138,14 +155,23 @@ describe("alert text redaction", () => {
     const ms = cpuMs(() => {
       expect(redactAlertText(`${"a ".repeat(100_000)} password: hunter2-is-short`, 100)).toHaveLength(100);
       expect(redactAlertText(`${"password=".repeat(50_000)}x`).length).toBeLessThanOrEqual(600);
-      expect(redactAlertText(`${"aB3".repeat(100_000)}`)).toBe("[redacted token]");
-      expect(redactAlertText(`${"a".repeat(200_000)}`)).toBe("[redacted token]");
+      // One run longer than the scan, with no whitespace or quote to cut at: none of it is shown.
+      expect(redactAlertText(`${"aB3".repeat(100_000)}`)).toBe("…");
+      expect(redactAlertText(`${"a".repeat(200_000)}`)).toBe("…");
+      expect(redactAlertText(`${"aB3".repeat(500)}`)).toBe("[redacted token]");
     });
     expect(ms).toBeLessThan(1_000);
   });
 });
 
 describe("webhook URL validation", () => {
+  beforeEach(() => {
+    // The default rules, whatever the runner's environment allows.
+    vi.stubEnv("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS", "");
+    vi.stubEnv("WEBHOOKS_ALLOW_PRIVATE_TARGETS", "");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
   it("accepts https URLs and rejects other schemes and embedded credentials", () => {
     expect(parseOpsWebhookUrl(` ${WEBHOOK} `)).toBe(WEBHOOK);
     expect(parseOpsWebhookUrl("javascript:alert(1)")).toBeNull();
@@ -153,11 +179,35 @@ describe("webhook URL validation", () => {
     expect(parseOpsWebhookUrl("not a url")).toBeNull();
   });
 
-  it("requires https in production", () => {
+  it("refuses private, loopback, metadata and internal hosts and other ports, like organisation webhooks", () => {
+    for (const url of ["https://127.0.0.1/hooks/x", "https://10.0.0.5/hooks/x", "https://169.254.169.254/latest", "https://[::1]/x", "https://localhost/x", "https://mattermost.internal/hooks/x", "https://chat/hooks/x", "https://chat.example.test:8065/hooks/x"]) {
+      expect(parseOpsWebhookUrl(url), url).toBeNull();
+      const checked = checkOpsWebhookUrl(url);
+      expect(checked.ok).toBe(false);
+      if (!checked.ok) expect(checked.error).toContain("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS");
+    }
+    expect(parseOpsWebhookUrl("https://chat.example.test:8443/hooks/x")).toBe("https://chat.example.test:8443/hooks/x");
+  });
+
+  it("lets the operator allow a chat server on their own network, still over https in production", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS", "1");
+    expect(parseOpsWebhookUrl("https://10.0.0.5:8065/hooks/x")).toBe("https://10.0.0.5:8065/hooks/x");
+    expect(parseOpsWebhookUrl("http://10.0.0.5:8065/hooks/x")).toBeNull();
+    // The development-only organisation webhook switch does nothing in production
+    // (outside the CI-only insecure test mode, which CI itself may have set).
+    vi.stubEnv("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS", "");
+    vi.stubEnv("ALLOW_INSECURE_PRODUCTION_TESTS", "");
+    vi.stubEnv("WEBHOOKS_ALLOW_PRIVATE_TARGETS", "1");
+    expect(parseOpsWebhookUrl("https://10.0.0.5/hooks/x")).toBeNull();
+  });
+
+  it("requires https, except for a development receiver when private targets are allowed", () => {
+    expect(parseOpsWebhookUrl("http://chat.example.test/hooks/x")).toBeNull();
+    vi.stubEnv("WEBHOOKS_ALLOW_PRIVATE_TARGETS", "1");
+    expect(parseOpsWebhookUrl("http://127.0.0.1:9000/hooks/x")).toBe("http://127.0.0.1:9000/hooks/x");
     vi.stubEnv("NODE_ENV", "production");
     expect(parseOpsWebhookUrl("http://chat.example.test/hooks/x")).toBeNull();
-    vi.unstubAllEnvs();
-    expect(parseOpsWebhookUrl("http://chat.example.test/hooks/x")).toBe("http://chat.example.test/hooks/x");
   });
 });
 

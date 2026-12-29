@@ -2,6 +2,7 @@ import "server-only";
 
 import crypto from "crypto";
 import bcrypt from "bcryptjs";
+import { formatGcmValue, gcmDecrypt, gcmEncrypt, parseGcmValue } from "@/lib/aesGcm";
 
 import { readSignedStationProof, signStationProofPayload, stationRateLimitKey, type StationProofPayload } from "@/lib/stationProofSignature";
 
@@ -155,21 +156,25 @@ export async function verifyStationPin(pin: string, hash: string | null) {
   return Boolean(hash) && matches;
 }
 
-/** Encrypt separately from MFA values; only organisation admins may decrypt it. */
-export function encryptStationPin(pin: string) {
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv("aes-256-gcm", encryptionKey(), iv);
-  const encrypted = Buffer.concat([cipher.update(pin, "utf8"), cipher.final()]);
-  return ["v2", iv.toString("base64url"), cipher.getAuthTag().toString("base64url"), encrypted.toString("base64url")].join(".");
+function stationPinAssociatedData(eventId: string) {
+  return `yuyu-check-in-station-pin:v3:${eventId}`;
 }
 
-export function decryptStationPin(value: string) {
-  const [version, iv, tag, encrypted] = value.split(".");
-  if ((version !== "v1" && version !== "v2") || !iv || !tag || !encrypted) throw new Error("Invalid encrypted check-in station PIN.");
-  // v1 used the root key directly. Retain read compatibility so existing
-  // stations can be revealed and then naturally upgraded on their next rotation.
-  const key = version === "v2" ? encryptionKey() : rootEncryptionKey();
-  const decipher = crypto.createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64url"));
-  decipher.setAuthTag(Buffer.from(tag, "base64url"));
-  return Buffer.concat([decipher.update(Buffer.from(encrypted, "base64url")), decipher.final()]).toString("utf8");
+/**
+ * Encrypt separately from MFA values; only organisation admins may decrypt
+ * it. "v3" binds the ciphertext to its event (associated data), so a PIN
+ * ciphertext copied onto another event does not decrypt there.
+ */
+export function encryptStationPin(pin: string, eventId: string) {
+  return formatGcmValue("v3", gcmEncrypt(encryptionKey(), pin, stationPinAssociatedData(eventId)));
+}
+
+export function decryptStationPin(value: string, eventId: string) {
+  const parsed = parseGcmValue(value);
+  if (!parsed || !["v1", "v2", "v3"].includes(parsed.version)) throw new Error("Invalid encrypted check-in station PIN.");
+  // v1 used the root key directly and v2 the subkey without binding. Retain
+  // read compatibility so existing stations can be revealed and then
+  // naturally upgraded to v3 on their next rotation.
+  const key = parsed.version === "v1" ? rootEncryptionKey() : encryptionKey();
+  return gcmDecrypt(key, parsed.parts, parsed.version === "v3" ? stationPinAssociatedData(eventId) : undefined).toString("utf8");
 }

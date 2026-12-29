@@ -150,7 +150,7 @@ describe.sequential("Google Sheets sync", () => {
   beforeEach(async () => {
     google = createFakeGoogleSheets({ clientId: CLIENT_ID, clientSecret: CLIENT_SECRET });
     vi.stubGlobal("fetch", google.fetch);
-    await setInstance({ googleSheetsSyncEnabled: true, googleClientId: CLIENT_ID, googleClientSecretEncrypted: encryptInstanceConfigSecret(CLIENT_SECRET) });
+    await setInstance({ googleSheetsSyncEnabled: true, googleClientId: CLIENT_ID, googleClientSecretEncrypted: encryptInstanceConfigSecret(CLIENT_SECRET, "googleClientSecret") });
     await prisma.integrationConnection.deleteMany({ where: { organisationId: { in: [orgId, otherOrgId] } } });
     await prisma.integrationQuotaWindow.deleteMany({});
     await prisma.rSVP.deleteMany({ where: { eventId } });
@@ -186,7 +186,7 @@ describe.sequential("Google Sheets sync", () => {
     await setInstance({ googleClientSecretEncrypted: "v1.not.readable.value" });
     expect(await loadGoogleSheetsConfig()).toBeNull();
 
-    await setInstance({ googleClientSecretEncrypted: encryptInstanceConfigSecret(CLIENT_SECRET) });
+    await setInstance({ googleClientSecretEncrypted: encryptInstanceConfigSecret(CLIENT_SECRET, "googleClientSecret") });
     delete process.env.NEXT_PUBLIC_BASE_URL;
     const authUrl = process.env.AUTH_URL;
     delete process.env.AUTH_URL;

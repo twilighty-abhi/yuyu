@@ -123,7 +123,9 @@ describe("refreshMobileSession", () => {
     await expect(refreshMobileSession(REFRESH)).resolves.toEqual({ ok: false, reason: "invalid" });
     expect(mocks.historyFind).toHaveBeenCalledWith(expect.objectContaining({ where: { tokenHash: hashMobileToken(REFRESH) } }));
     expect(mocks.updateMany).not.toHaveBeenCalled();
-    expect(mocks.audit).not.toHaveBeenCalled();
+    // Not revoked, but recorded: no token value, only the session.
+    expect(mocks.audit).toHaveBeenCalledExactlyOnceWith({ action: "MOBILE_REFRESH_TOKEN_RETRY_REFUSED", actorUserId: "user_1", targetType: "MobileSession", targetId: "ms_1" });
+    expect(JSON.stringify(mocks.audit.mock.calls)).not.toContain(REFRESH);
   });
 
   it("revokes the whole session when an already-rotated refresh token is replayed", async () => {

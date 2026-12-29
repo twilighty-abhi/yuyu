@@ -143,7 +143,8 @@ describe("operational retention", () => {
       grants: { none: {} },
       authorizationCodes: { none: {} },
       OR: [
-        { lastUsedAt: null, createdAt: { lt: new Date("2030-02-28T00:00:00.000Z") } },
+        // Never used within three hours of registering.
+        { lastUsedAt: null, createdAt: { lt: new Date("2030-02-28T21:00:00.000Z") } },
         { lastUsedAt: { lt: new Date("2029-12-01T00:00:00.000Z") } },
       ],
     } });

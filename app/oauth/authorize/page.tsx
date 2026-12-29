@@ -9,7 +9,7 @@ import { YuyuWordmark } from "@/components/chrome/SiteHeader";
 import { McpConsentForm } from "@/components/mcp/McpConsentForm";
 import { MCP_AUTHORIZE_PATH, mcpOAuthOrigin } from "@/lib/mcp/oauth/metadata";
 import { authorizationErrorDisposition, redirectDestinationLabel } from "@/lib/mcp/oauth/redirectUris";
-import { authorizationParamsFrom, checkAuthorizationRequest, loadConnectableOrganisations } from "@/lib/core/mcpOAuth";
+import { authorizationParamsFrom, checkAuthorizationRequest, loadConnectableOrganisations, memberHasLiveMcpGrant } from "@/lib/core/mcpOAuth";
 import { MCP_TOOL_GROUP_DEFINITIONS, allowedMcpToolGroups } from "@/lib/mcp/tools";
 
 export const metadata: Metadata = { title: "Connect an AI assistant", robots: { index: false, follow: false }, referrer: "no-referrer" };
@@ -20,9 +20,10 @@ export const metadata: Metadata = { title: "Connect an AI assistant", robots: { 
  * Signed-out people sign in first and come back, before anything is sent
  * anywhere, so this page is never an open redirector for strangers (RFC 9700
  * section 4.11.2). Other request errors then go back to the assistant (RFC
- * 6749 section 4.1.2.1) when it has completed a consent before; for a client
- * that never has, the error is shown here with a link the member may follow
- * (authorizationErrorDisposition). The member then
+ * 6749 section 4.1.2.1) only when the signed-in member has a working grant
+ * for it (they connected it themselves); otherwise the error is shown here
+ * with a link the member may follow (authorizationErrorDisposition). The
+ * member then
  * picks one organisation where MCP is on and what the assistant may read;
  * the Server Action re-checks everything.
  */
@@ -43,7 +44,8 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
   // Signed-out visitors sign in before anything is sent to the client's address.
   if (!session?.user?.id) redirect(`/login?callbackUrl=${encodeURIComponent(here)}`);
   if (check.kind === "redirect") {
-    if (authorizationErrorDisposition({ signedIn: true, clientHasConsented: check.clientHasConsented }) === "redirect") redirect(check.redirectTo);
+    const memberHasGrant = await memberHasLiveMcpGrant(check.clientRecordId, session.user.id);
+    if (authorizationErrorDisposition({ signedIn: true, memberHasGrant }) === "redirect") redirect(check.redirectTo);
     return (
       <Shell>
         <Problem title="This link can't be used" message="The assistant sent a request Yuyu cannot accept. Nothing was shared. Start connecting again from your assistant.">

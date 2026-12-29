@@ -22,7 +22,7 @@ At the top are four counts:
 Below them:
 
 - **Sign-in methods:** how many users have a password, how many Google accounts are linked, and how many browser sessions are still valid.
-- **Sensitive actions (last 7 days):** counts of access changes, exports and credential activity, such as role changes, removed members, guest list and feedback exports, report downloads, personal data downloads, API credential changes, two-step verification turned on or off, "sign out everywhere", and super-admin checks.
+- **Sensitive actions (last 7 days):** counts of access changes, exports and credential activity, such as role changes, removed members, guest list and feedback exports, report downloads, personal data downloads, API credential changes, two-step verification turned on or off, "sign out everywhere", wrong passwords tried on an account (at most one entry per account every 15 minutes), and super-admin checks.
 - **Recent sensitive activity:** the latest 25 of those actions, with their details redacted.
 - **Machine API clients:** every client with its organisation, status, scopes, how many credentials are active, and when it was last used. Secrets are never shown.
 
@@ -62,7 +62,7 @@ Among other things, the log records:
 - Organisation changes: invitations created and accepted, role changes, members removed, organisations deleted, co-organisers invited and their permissions changed.
 - Data leaving Yuyu: guest list, team, feedback and judging exports, event reports and personal data downloads.
 - Machine API and webhook changes, without secrets or full URLs.
-- Account security: two-step verification turned on or off, and signing out everywhere.
+- Account security: two-step verification turned on or off, signing out everywhere, and wrong passwords tried on an account (`SIGN_IN_PASSWORD_FAILED`, at most one entry per account every 15 minutes, with no address or password).
 - Super-admin activity: each super-admin check, changes to instance settings and account creation, test emails, alert webhook changes, and every maintenance button on **Operations**, including recorded restore drills.
 
 Everyday reads, such as viewing a page or an API request, aren't recorded.

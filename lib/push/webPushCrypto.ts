@@ -73,7 +73,7 @@ export function encryptWebPushPayload(input: WebPushEncryptInput): Buffer {
   const contentKey = hkdf(salt, ikm, Buffer.from("Content-Encoding: aes128gcm\0", "utf8"), 16);
   const nonce = hkdf(salt, ikm, Buffer.from("Content-Encoding: nonce\0", "utf8"), 12);
 
-  const cipher = crypto.createCipheriv("aes-128-gcm", contentKey, nonce);
+  const cipher = crypto.createCipheriv("aes-128-gcm", contentKey, nonce, { authTagLength: 16 });
   // A single, last record: the plaintext followed by the 0x02 delimiter, no padding.
   const encrypted = Buffer.concat([cipher.update(Buffer.concat([input.plaintext, Buffer.from([2])])), cipher.final(), cipher.getAuthTag()]);
 

@@ -2,6 +2,7 @@ import { auth } from "@/lib/auth";
 import { recordAuditEvent } from "@/lib/audit";
 import { buildAccountDataExport, loadAccountExportSource } from "@/lib/accountDataExport";
 import { checkRateLimitById } from "@/lib/rateLimit";
+import { hasRecentAuthentication } from "@/lib/reauth";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -25,6 +26,11 @@ export async function GET() {
   const session = await auth();
   const userId = session?.user?.id;
   if (!userId) return empty(401);
+  // Everything the account holds in one file: like deleting the account or
+  // changing its email, it needs a sign-in within the last 10 minutes, so a
+  // copied or forgotten session can't take it. 403 tells the page to offer
+  // "Sign in again".
+  if (!(await hasRecentAuthentication())) return empty(403, { "X-Yuyu-Reauth-Required": "1" });
 
   // Keyed on the user, not the IP: deployments without a trusted proxy header
   // share one "unknown" IP and must not throttle every account together.

@@ -23,7 +23,7 @@ import { APNS_PRIVATE_KEY_PURPOSE, FCM_SERVICE_ACCOUNT_PURPOSE } from "@/lib/pus
 
 export async function generateWebPushKeyPair(): Promise<{ publicKey: string; removedDevices: number }> {
   const keys = generateVapidKeys();
-  const data = { webPushPublicKey: keys.publicKey, webPushPrivateKeyEncrypted: encryptInstanceConfigSecret(vapidPrivateKeyPlaintext(keys.privateKey)) };
+  const data = { webPushPublicKey: keys.publicKey, webPushPrivateKeyEncrypted: encryptInstanceConfigSecret(vapidPrivateKeyPlaintext(keys.privateKey), "webPushPrivateKey") };
   const [, removed] = await prisma.$transaction([
     prisma.instanceSetting.upsert({ where: { id: INSTANCE_SETTINGS_ID }, create: { id: INSTANCE_SETTINGS_ID, ...data }, update: data }),
     prisma.pushSubscription.deleteMany({ where: { platform: "web" } }),
@@ -78,7 +78,7 @@ export async function saveFcmSettings(input: { serviceAccountJson: string }): Pr
   const { projectId, clientEmail, privateKey } = parsed.value;
   const data = {
     fcmProjectId: projectId,
-    fcmServiceAccountEncrypted: encryptInstanceConfigSecret(`${FCM_SERVICE_ACCOUNT_PURPOSE}${JSON.stringify({ clientEmail, privateKey })}`),
+    fcmServiceAccountEncrypted: encryptInstanceConfigSecret(`${FCM_SERVICE_ACCOUNT_PURPOSE}${JSON.stringify({ clientEmail, privateKey })}`, "fcmServiceAccount"),
   };
   const removedDevices = await prisma.$transaction(async (tx) => {
     const current = await tx.instanceSetting.findUnique({ where: { id: INSTANCE_SETTINGS_ID }, select: { fcmProjectId: true } });
@@ -120,7 +120,7 @@ export async function saveApnsSettings(input: { teamId: string; keyId: string; b
   if (pem) {
     const key = parseApnsPrivateKey(pem);
     if (!key.ok) return key;
-    encryptedKey = encryptInstanceConfigSecret(`${APNS_PRIVATE_KEY_PURPOSE}${key.value}`);
+    encryptedKey = encryptInstanceConfigSecret(`${APNS_PRIVATE_KEY_PURPOSE}${key.value}`, "apnsPrivateKey");
   }
   const { teamId, keyId, bundleId } = identifiers.value;
   return prisma.$transaction(async (tx) => {

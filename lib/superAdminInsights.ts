@@ -122,6 +122,7 @@ export function outboxByKind(groups: OutboxGroup[]): OutboxKindRow[] {
 export const SECURITY_AUDIT_ACTIONS = [
   "SUPER_ADMIN_MFA_VERIFIED",
   "SIGN_IN_ACCOUNT_LIMIT_REACHED",
+  "SIGN_IN_PASSWORD_FAILED",
   "MFA_ENABLED",
   "MFA_DISABLED",
   "MFA_CHALLENGE_FAILED",
@@ -142,6 +143,8 @@ export const SECURITY_AUDIT_ACTIONS = [
   "API_CLIENT_SCOPES_CHANGED",
   "API_CREDENTIAL_CREATED",
   "API_CREDENTIAL_REVOKED",
+  // A wrong secret for an existing credential id, once an hour per credential (lib/api/v1/credentials.ts).
+  "API_CREDENTIAL_AUTH_FAILED",
   "MCP_SETTINGS_UPDATED",
   // AI assistants connected by members through OAuth (docs/MCP.md).
   "MCP_CONNECTOR_AUTHORIZED",

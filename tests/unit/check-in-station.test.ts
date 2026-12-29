@@ -67,11 +67,26 @@ describe("check-in station proof", () => {
     expect(hasValidCheckInStationProof(`${forged}.${signed}`, "event_1", 1, now + 1)).toBe(false);
   });
 
-  it("uses a domain-separated authenticated-encryption format for recoverable PINs", () => {
-    const encrypted = encryptStationPin("12345678");
-    expect(encrypted.startsWith("v2.")).toBe(true);
+  it("uses a domain-separated authenticated-encryption format for recoverable PINs, bound to the event", () => {
+    const encrypted = encryptStationPin("12345678", "event_1");
+    expect(encrypted.startsWith("v3.")).toBe(true);
     expect(encrypted).not.toContain("12345678");
-    expect(decryptStationPin(encrypted)).toBe("12345678");
+    expect(decryptStationPin(encrypted, "event_1")).toBe("12345678");
+    // Copied onto another event, it does not decrypt.
+    expect(() => decryptStationPin(encrypted, "event_2")).toThrow();
+    // A cut-short tag is refused, never checked against fewer bits.
+    const [version, iv, tag, body] = encrypted.split(".");
+    const shortTag = Buffer.from(tag!, "base64url").subarray(0, 12).toString("base64url");
+    expect(() => decryptStationPin([version, iv, shortTag, body].join("."), "event_1")).toThrow();
+  });
+
+  it("still reads PINs saved before the event binding (v2, the subkey without associated data)", () => {
+    const key = Buffer.from(crypto.hkdfSync("sha256", Buffer.from(process.env.MFA_ENCRYPTION_KEY!, "base64"), Buffer.alloc(0), "yuyu-check-in-station-pin-v2", 32));
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv("aes-256-gcm", key, iv, { authTagLength: 16 });
+    const body = Buffer.concat([cipher.update("87654321", "utf8"), cipher.final()]);
+    const legacy = ["v2", iv.toString("base64url"), cipher.getAuthTag().toString("base64url"), body.toString("base64url")].join(".");
+    expect(decryptStationPin(legacy, "any_event")).toBe("87654321");
   });
 });
 

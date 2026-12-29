@@ -315,7 +315,14 @@ rather than stacks. Payloads never carry a token.
 - **Ownership**: account actions act on the signed-in person's own devices;
   a browser another account had subscribed becomes the new account's (the
   old row is deleted), so a shared computer never shows one person's
-  notices to the next. Ticket actions take the ticket link as their only
+  notices to the next. A phone's app token is handed over the same way, and
+  for the same reason: the token belongs to the app install, not the person,
+  so after someone else signs in to the app (the earlier account's sign-out
+  may never have reached the server: offline, or the app's data cleared) the
+  phone must stop showing the earlier account's notices. Refusing the new
+  account instead would keep sending them there. Taking a token over needs
+  the token itself, which only the phone and its push service hold, and a
+  live app session of the new account. Ticket actions take the ticket link as their only
   credential and reach that registration's devices only; an unknown,
   declined, account-owned or past ticket is "Registration not found." for
   all.

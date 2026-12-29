@@ -1040,7 +1040,9 @@ Undoing the check-in of a walk-in registration (`isWalkIn`) also deletes the
 registration once no check-in is left (on per-day events, no day), which
 frees the place. This happens inside the undo transaction
 (`commitUndoCheckInProjectionTx`), so the desk, station and mobile undo all
-behave the same; it is audited as `EVENT_WALK_IN_REMOVED` and raises
+behave the same, except that the PIN door station undoes only check-ins a
+station made in the last 10 minutes and deletes only walk-ins a station
+added in that time (an older walk-in keeps its registration); it is audited as `EVENT_WALK_IN_REMOVED` and raises
 `registration.status_changed` (`CANCELLED`) after commit. Undoing a
 registration made online, or confirmed from the waitlist at the door, keeps
 the registration. In events that take online registration (`BOTH`, or a

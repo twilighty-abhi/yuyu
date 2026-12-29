@@ -157,7 +157,9 @@ a day with no check-in says "This attendee is not checked in on {day}."
 The PIN station never accepts a day from the browser: a request that sends
 one is refused with 400, and the server always uses today's operating day
 (clamped to the event's days), so a public device can't back-date or
-pre-date entry. Its results and stats are for today.
+pre-date entry. Its results and stats are for today. It undoes only today's
+check-in, and only one a station made in the last 10 minutes (the day row's
+`source` and `checkedInAt`).
 
 ### Offline
 
@@ -167,7 +169,15 @@ so an older app only blocks same-day repeats. A queued check-in keeps the
 day the desk was on when it was scanned; an older queued item without one
 gets its day from its scan time when it syncs. Duplicates are removed per
 person and day. A roster saved before the event's check-in changed asks for
-the roster to be downloaded again before going offline.
+the roster to be downloaded again before going offline. A queued check-in
+scanned before a later undo of the same person and day (in `CheckInEvent`)
+is not applied: it comes back in `failed` with "This check-in was undone
+after it was scanned offline…" and is also in `completedMutationIds`, so
+the web desk drops it from its queue and shows the reason (the mobile route
+leaves it out of `completedMutationIds`, so the apps keep it with the
+reason). The scan time is the device's clock: one a few minutes fast can let
+a replay through that was scanned just before an undo, and a slow one can
+refuse a real scan made just after an undo.
 
 ### Check-in lists
 

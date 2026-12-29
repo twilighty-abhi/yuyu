@@ -676,7 +676,12 @@ with a member's `rsvpId` for contact details).
   with "Too many check-ins to sync at once…" and nothing is written for them,
   so keep them queued and send them again a minute later. Items already
   checked in (for their day) are answered from one read, without a write and
-  without counting.
+  without counting. An item scanned before a later undo of the same person
+  (and day) is not applied and comes back in `failed` with "This check-in was
+  undone after it was scanned offline, so it wasn't applied…": show it like
+  any other failed item. It is not in `completedMutationIds`. The comparison
+  uses the item's `checkedInAt`, so it is only as accurate as the device's
+  clock.
 
 #### Roster hashes (contracts 1.4.0 and 1.12.0)
 

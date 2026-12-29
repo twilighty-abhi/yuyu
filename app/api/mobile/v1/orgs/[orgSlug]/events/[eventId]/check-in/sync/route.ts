@@ -31,7 +31,11 @@ export const POST = eventRoute("POST /api/mobile/v1/orgs/:orgSlug/events/:eventI
   // Responses for events without per-day check-in keep the 1.0.0 shape.
   const daily = await loadDailyEvent(event.event.id);
   const { completedMutationIds, failed, ...rest } = result.data;
+  // The apps keep a failed item queued with its reason (contract 1.1.0), so
+  // an item that is also in `failed` (one undone after its scan) is not
+  // reported as completed here; the web desk drops it.
+  const failedIds = new Set(failed.map((item) => item.clientMutationId).filter(Boolean));
   return mobileOk(syncDtoSchema.parse(daily
-    ? { ...rest, failed, completedMutationIds }
+    ? { ...rest, failed, completedMutationIds: completedMutationIds.filter((id) => !failedIds.has(id)) }
     : { ...rest, failed: failed.map(({ rsvpId, error }) => ({ rsvpId, error })) }));
 });

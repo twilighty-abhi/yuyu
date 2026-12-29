@@ -6,7 +6,7 @@ import { prisma } from "@/lib/db";
 import { readBoundedJson } from "@/lib/boundedBody";
 import { refuseCrossSiteJsonMutation } from "@/lib/sameOriginGuard";
 import { checkRateLimitById } from "@/lib/rateLimit";
-import { CHECK_IN_STATION_COOKIE, hasValidCheckInStationProof, isStationExpired } from "@/lib/checkInStation";
+import { CHECK_IN_STATION_COOKIE, hasValidCheckInStationProof, isStationExpired, STATION_UNDO_REFUSED, stationUndoSince } from "@/lib/checkInStation";
 import { readSignedStationProof, stationRateLimitKey } from "@/lib/stationProofSignature";
 import { commitUndoListCheckIn } from "@/lib/checkInListMutations";
 import { stationListCheckIn, stationMayUseList } from "@/lib/core/sessionCheckIn";
@@ -21,7 +21,8 @@ import { stationListCheckIn, stationMayUseList } from "@/lib/core/sessionCheckIn
  * own lists with "Allow at the door station", and, with "Door station can
  * check in to sessions", the session running in a room. It checks in only a
  * ticket or pass code it scanned or typed, never an RSVP id, and undoes only
- * on a list it may use.
+ * on a list it may use, and only a check-in a station made in the last 10
+ * minutes.
  */
 
 const id = z.string().trim().min(1).max(128);
@@ -84,8 +85,10 @@ export async function POST(request: Request) {
     if (!(await stationMayUseList(event, input.listId!))) return failure("This list isn't open at the door station.", 409);
     const rsvp = await prisma.rSVP.findFirst({ where: { id: input.rsvpId, eventId: event.id }, select: { id: true } });
     if (!rsvp) return failure("RSVP not found.", 404);
-    const result = await commitUndoListCheckIn({ listId: input.listId!, rsvpId: rsvp.id, actorUserId: null, source: "venue-station" });
+    // Like the entry undo: only a list or room check-in a station made in the last 10 minutes.
+    const result = await commitUndoListCheckIn({ listId: input.listId!, rsvpId: rsvp.id, actorUserId: null, source: "venue-station", stationSince: stationUndoSince() });
     if (result === "missing") return failure("List not found.", 404);
+    if (result === "station-refused") return failure(STATION_UNDO_REFUSED, 409);
     if (result === "archived") return failure("This list is archived and read-only.", 409);
     if (result === "not-checked-in") return failure("This guest is not checked in to this list.", 409);
     revalidatePath(stationPath);

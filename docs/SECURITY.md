@@ -379,4 +379,4 @@ The application port must be reachable only through the trusted proxy: the clien
 
 ## Reporting a vulnerability
 
-Report vulnerabilities privately to the maintainers, never in a public GitHub issue, discussion or pull request. Include the affected route or component, steps to reproduce and the impact, and allow time for a fix before disclosing. Never include real secrets, tokens or personal data in a report; rotate any credential that was exposed.
+Report vulnerabilities privately to the maintainers, never in a public GitHub issue, discussion or pull request. Every instance's `/.well-known/security.txt` (RFC 9116, `lib/securityTxt.ts`) names the repository's GitHub private vulnerability reporting form as its contact. Include the affected route or component, steps to reproduce and the impact, and allow time for a fix before disclosing. Never include real secrets, tokens or personal data in a report; rotate any credential that was exposed.

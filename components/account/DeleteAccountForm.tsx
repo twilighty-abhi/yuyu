@@ -19,6 +19,8 @@ export type DeleteAccountBlocker =
 type Props = {
   recentSignIn: boolean;
   mfaEnabled: boolean;
+  /** A password account without two-step verification confirms with its current password (lib/accountProof.ts). */
+  hasPassword: boolean;
   includesGuestRegistrations: boolean;
   graceDays: number;
   blockers: DeleteAccountBlocker[];
@@ -34,16 +36,18 @@ function blockerText(blocker: DeleteAccountBlocker) {
   return `You have ${blocker.reviews === 1 ? "a judging review" : `${blocker.reviews} judging reviews`} for ${blocker.title} that you haven't submitted. Submit ${blocker.reviews === 1 ? "it" : "them"}, or ask an organiser to remove you as a judge.`;
 }
 
-export function DeleteAccountForm({ recentSignIn, mfaEnabled, includesGuestRegistrations, graceDays, blockers, organisationsToDelete }: Props) {
+export function DeleteAccountForm({ recentSignIn, mfaEnabled, hasPassword, includesGuestRegistrations, graceDays, blockers, organisationsToDelete }: Props) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [needsSignIn, setNeedsSignIn] = useState(!recentSignIn);
   const [code, setCode] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const needsPassword = !mfaEnabled && hasPassword;
   const [names, setNames] = useState<Record<string, string>>({});
   const [acknowledged, setAcknowledged] = useState(false);
 
   const namesMatch = organisationsToDelete.every((org) => (names[org.id] ?? "").trim() === org.name.trim());
-  const canSubmit = blockers.length === 0 && !needsSignIn && acknowledged && namesMatch && (!mfaEnabled || code.trim().length >= 6);
+  const canSubmit = blockers.length === 0 && !needsSignIn && acknowledged && namesMatch && (!mfaEnabled || code.trim().length >= 6) && (!needsPassword || currentPassword.length > 0);
 
   return (
     <AccountCard
@@ -115,6 +119,10 @@ export function DeleteAccountForm({ recentSignIn, mfaEnabled, includesGuestRegis
           <Field label="Authenticator or recovery code" helperText="Two-step verification is on, so enter a code to confirm.">
             <Input value={code} onChange={(event) => setCode(event.target.value)} inputMode="text" autoComplete="one-time-code" maxLength={32} />
           </Field>
+        ) : needsPassword ? (
+          <Field label="Current password" helperText="Enter your password to confirm it's you.">
+            <Input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" maxLength={128} />
+          </Field>
         ) : null}
 
         <CheckboxField
@@ -137,6 +145,7 @@ export function DeleteAccountForm({ recentSignIn, mfaEnabled, includesGuestRegis
               try {
                 result = await requestAccountDeletionAction({
                   code: mfaEnabled ? code.trim() : undefined,
+                  currentPassword: needsPassword ? currentPassword : undefined,
                   deleteOrganisations: organisationsToDelete.map((org) => ({ organisationId: org.id, confirmName: names[org.id] ?? "" })),
                   acknowledge: true,
                 });

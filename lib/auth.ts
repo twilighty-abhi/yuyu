@@ -181,7 +181,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth(async () => {
         try {
           const jar = await cookies();
           const name = knownDeviceCookieName();
-          jar.set(name, knownDeviceCookieValue(jar.get(name)?.value, user.id, user.email), knownDeviceCookieOptions());
+          // Bound to the account's current sessionVersion, so a password
+          // change or "sign out everywhere" retires it.
+          const current = await prisma.user.findUnique({ where: { id: user.id }, select: { sessionVersion: true } });
+          if (current) jar.set(name, knownDeviceCookieValue(jar.get(name)?.value, user.id, user.email, current.sessionVersion), knownDeviceCookieOptions());
           // On HTTPS, drop a session cookie left from before the __Host- prefix.
           if (isHttpsAuthUrl()) {
             for (const { name: stale } of jar.getAll()) {

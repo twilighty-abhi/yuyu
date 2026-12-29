@@ -44,6 +44,22 @@ function confirmUrl(token: string) {
   return `${base}/confirm-email?token=${encodeURIComponent(token)}`;
 }
 
+const UNAVAILABLE: ActionResult<never> = { ok: false, error: "Your email address can't be changed right now." };
+const SAME_ADDRESS: ActionResult<never> = { ok: false, error: "That's already your email address.", fieldErrors: { email: ["That's already your email address"] } };
+
+/**
+ * The refusals requestEmailChange would give whatever the proof (a pending
+ * deletion, the same address), read without a lock so the caller can answer
+ * before an authenticator code is used up. requestEmailChange checks them
+ * again under the row lock. Null when the request can go ahead.
+ */
+export async function emailChangeRefusal(userId: string, email: string): Promise<ActionResult<never> | null> {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, deleteScheduledAt: true } });
+  if (!user || user.deleteScheduledAt) return UNAVAILABLE;
+  if (user.email?.toLowerCase() === email.trim().toLowerCase()) return SAME_ADDRESS;
+  return null;
+}
+
 export async function requestEmailChange(userId: string, input: unknown, now: Date = new Date()): Promise<ActionResult<{ pendingEmail: string }>> {
   const parsed = requestEmailChangeSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Enter a valid email address.", fieldErrors: { email: ["Enter a valid email address"] } };
@@ -65,8 +81,8 @@ export async function requestEmailChange(userId: string, input: unknown, now: Da
     await recordAuditEvent({ action: "ACCOUNT_EMAIL_CHANGE_REQUESTED", actorUserId: userId, targetType: "User", targetId: userId, client: tx });
     return "sent" as const;
   });
-  if (outcome === "unavailable") return { ok: false, error: "Your email address can't be changed right now." };
-  if (outcome === "same") return { ok: false, error: "That's already your email address.", fieldErrors: { email: ["That's already your email address"] } };
+  if (outcome === "unavailable") return UNAVAILABLE;
+  if (outcome === "same") return SAME_ADDRESS;
   return { ok: true, data: { pendingEmail: email } };
 }
 

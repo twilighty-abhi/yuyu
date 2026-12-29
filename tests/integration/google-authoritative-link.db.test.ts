@@ -14,7 +14,7 @@ const googleOnlyEmail = `g-link-google-${suffix}@example.test`;
 const newEmail = `g-link-new-${suffix}@example.test`;
 const PASSWORD_HASH = "$2b$12$synthetic.hash.for.the.integration.test.only.aaaaaaaaaa";
 
-const identity = (email: string, sub: string, emailAuthoritative: boolean): GoogleIdentity => ({ sub: `${sub}-${suffix}`, email, emailAuthoritative, name: "Link Test", picture: null });
+const identity = (email: string, sub: string, emailAuthoritative: boolean): GoogleIdentity => ({ sub: `${sub}-${suffix}`, email, emailAuthoritative, name: "Link Test", picture: null, tokenId: `token-${sub}-${suffix}` });
 const evaluate = (who: GoogleIdentity) => evaluateGoogleSignIn({ email: who.email, emailVerified: true, emailAuthoritative: who.emailAuthoritative, providerAccountId: who.sub });
 const googleAccounts = (email: string) => prisma.account.count({ where: { provider: "google", user: { email } } });
 

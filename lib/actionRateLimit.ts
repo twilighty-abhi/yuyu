@@ -6,6 +6,7 @@ import {
   checkRateLimitById,
   checkPassManageLinkRateLimit,
   getClientIpFromHeaders,
+  hasRateLimitRoom,
   registrationRateLimit,
   recordRateLimitHit,
   type Bucket,
@@ -57,6 +58,25 @@ export async function isRegistrationRateLimited(email?: string | null, places = 
 export async function isPassManageLinkRateLimited(email?: string | null) {
   const ip = getClientIpFromHeaders(await headers());
   return !(await checkPassManageLinkRateLimit(ip, email));
+}
+
+/**
+ * Account emails anyone can ask for by typing an address (password reset,
+ * verification resend). The client address is counted on every request; the
+ * mailbox is only checked here and counted with `recordMailboxEmail` once an
+ * email was actually queued, so requests that send nothing (an unknown
+ * address, links that are still live) never use up the owner's own budget.
+ * Returns true when limited.
+ */
+export async function isMailboxEmailRateLimited(bucket: Bucket, mailbox: string) {
+  const ip = getClientIpFromHeaders(await headers());
+  if (!(await checkRateLimitById(bucket, `ip:${ip}`))) return true;
+  return !(await hasRateLimitRoom(bucket, `subject:${fingerprint(mailbox.trim().toLowerCase())}`));
+}
+
+/** One email queued to `mailbox` under `bucket` (see isMailboxEmailRateLimited). Best effort. */
+export async function recordMailboxEmail(bucket: Bucket, mailbox: string) {
+  await recordRateLimitHit(bucket, `subject:${fingerprint(mailbox.trim().toLowerCase())}`).catch(() => null);
 }
 
 /**

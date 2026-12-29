@@ -125,9 +125,12 @@ export type AnonymiseCounts = Partial<Record<ModelName, number>>;
 
 async function runAnonymise(client: PersonalDataClient, target: AnonymiseTarget, ids: readonly string[], now: Date, counts: AnonymiseCounts) {
   if (ids.length === 0) return counts;
-  for (const [model, entry] of personalEntries()) {
+  const handlers = personalEntries().flatMap(([model, entry]) => {
     const rule = entry.anonymise;
-    if (!("target" in rule) || rule.target !== target) continue;
+    return "target" in rule && rule.target === target ? [{ model, rule }] : [];
+  });
+  // Handlers that find their rows by the person's address (`matchedBy`) first, before it is replaced.
+  for (const { model, rule } of [...handlers.filter(({ rule }) => rule.matchedBy), ...handlers.filter(({ rule }) => !rule.matchedBy)]) {
     counts[model] = (counts[model] ?? 0) + (await rule.run(client, ids, now));
   }
   return counts;

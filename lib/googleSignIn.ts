@@ -1,11 +1,13 @@
 import "server-only";
 
+import crypto from "crypto";
 import { cache } from "react";
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import { prisma } from "@/lib/db";
 import { isGoogleAuthoritativeEmail } from "@/lib/googleAuth";
 import { getGoogleSsoSettings, isNewUserRegistrationEnabled } from "@/lib/instanceSettings";
 import { logOpsError } from "@/lib/opsAlerts";
+import { recordRateLimitHit, releaseRateLimitHit } from "@/lib/rateLimit";
 
 /*
  * Google sign-in policy shared by the web Auth.js callback and the mobile
@@ -98,6 +100,8 @@ export type GoogleIdentity = {
   emailAuthoritative: boolean;
   name: string | null;
   picture: string | null;
+  /** Digest of the token's `jti` (or of the whole token when it has none), for claimGoogleIdToken. Not a secret, never logged. */
+  tokenId: string;
 };
 
 /** Comma-separated OAuth client ids of the Yuyu mobile apps (Android and iOS). */
@@ -155,8 +159,12 @@ export async function verifyGoogleIdToken(
     }
     const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
     if (!email || typeof payload.sub !== "string" || !payload.sub) return null;
+    const tokenId = typeof payload.jti === "string" && payload.jti
+      ? crypto.createHash("sha256").update(`jti:${payload.iss ?? ""}:${payload.jti}`).digest("hex")
+      : crypto.createHash("sha256").update(`token:${idToken}`).digest("hex");
     return {
       sub: payload.sub,
+      tokenId,
       email,
       emailAuthoritative: isGoogleAuthoritativeEmail({ email, email_verified: payload.email_verified, hd: payload.hd }),
       name: typeof payload.name === "string" ? payload.name.slice(0, 120) : null,
@@ -168,12 +176,40 @@ export async function verifyGoogleIdToken(
 }
 
 /**
+ * A verified ID token signs in once. Its id is recorded (lib/rateLimit.ts,
+ * `googleIdTokenUse`) for longer than a Google ID token lives, so a token
+ * copied from a device, a log or a proxy can't be exchanged for a second
+ * session. Fails closed: when nothing can be recorded (production without
+ * Redis) the sign-in is refused, like password sign-in. The apps don't send a
+ * nonce yet, so this is the replay binding available today. The claim is
+ * given back (releaseGoogleIdToken) when the attempt issues no session.
+ */
+export async function claimGoogleIdToken(identity: Pick<GoogleIdentity, "tokenId">): Promise<boolean> {
+  const hit = await recordRateLimitHit("googleIdTokenUse", `token:${identity.tokenId}`);
+  if (!hit) return false;
+  if (hit.count <= hit.max) return true;
+  // A refused replay takes its own count back, so the count only ever says
+  // "an attempt holds this token" and releaseGoogleIdToken can free it.
+  await releaseGoogleIdToken(identity);
+  return false;
+}
+
+/**
+ * Gives a claim back when the attempt issued no session (refused, failed or
+ * threw), so the same token can be presented again; a refused token is
+ * refused again, and a token still yields at most one session. Best effort.
+ */
+export async function releaseGoogleIdToken(identity: Pick<GoogleIdentity, "tokenId">): Promise<void> {
+  await releaseRateLimitHit("googleIdTokenUse", `token:${identity.tokenId}`).catch(() => undefined);
+}
+
+/**
  * Sign in, link or create the Yuyu user for a verified Google identity with
  * the same outcome as Auth.js (`allowDangerousEmailAccountLinking` scoped to
  * Google, identity-only account rows, email marked verified after sign-in).
  * Call only after `evaluateGoogleSignIn` returned "allow".
  */
-export async function completeGoogleSignIn(identity: GoogleIdentity): Promise<{ id: string; sessionVersion: number } | null> {
+export async function completeGoogleSignIn(identity: Omit<GoogleIdentity, "tokenId">): Promise<{ id: string; sessionVersion: number } | null> {
   return prisma.$transaction(async (tx) => {
     const account = await tx.account.findUnique({
       where: { provider_providerAccountId: { provider: "google", providerAccountId: identity.sub } },

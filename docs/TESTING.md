@@ -144,6 +144,11 @@ pass in any file order (`--sequence.shuffle.files`) and at any hour:
 - Tests of rules built on the rate limiter use its in-process store (clear
   `REDIS_URL`, as `proxy-page-limit` does): Redis keys outlive the run, and
   thousands of round trips are slow on a busy machine.
+- A file whose checks depend on the public address (`NEXT_PUBLIC_BASE_URL`,
+  `AUTH_URL`) or another setting CI provides sets it itself at the top, as
+  `process.env.NEXT_PUBLIC_BASE_URL ||= "https://events.example.test"`: CI sets
+  both, a local run may not, and an unset public address relaxes the
+  same-origin checks.
 - Build events around now on calendar days (see `daily-check-in-mobile`), or
   read the expected day from `currentCheckInDay`, never "now ± hours" with a
   fixed day number: the operating day starts at 04:00 in the event's time zone.

@@ -415,9 +415,14 @@ export async function proxy(request: NextRequest) {
     // analytics or third-party APIs), so scripts can't send data elsewhere.
     "connect-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDevelopment ? " 'unsafe-eval'" : ""}`,
-    // MUI/Emotion emits runtime style tags and attributes. A nonce combined
-    // with unsafe-inline causes browsers to ignore unsafe-inline entirely.
-    // Scripts remain protected by a per-request nonce and strict-dynamic.
+    // Inline styles stay allowed: React `style` attributes are everywhere;
+    // Radix dialogs lock scrolling with <style> tags that react-remove-scroll
+    // adds at run time without a nonce; organiser email designs are previewed
+    // in srcdoc frames, which inherit this policy, with their own <style>
+    // blocks; and printed ID cards write a <style> into the print window.
+    // A nonce here would make browsers ignore 'unsafe-inline' and block all
+    // of those. Scripts remain protected by a per-request nonce and
+    // strict-dynamic.
     "style-src 'self' 'unsafe-inline'",
     ...(process.env.NODE_ENV === "production" ? ["upgrade-insecure-requests"] : []),
   ].join("; ");

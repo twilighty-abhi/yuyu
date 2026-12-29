@@ -8,7 +8,7 @@ import { decryptInstanceConfigSecret } from "@/lib/instanceConfigSecrets";
 import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
 import { isNulCharacterDatabaseError } from "@/lib/nulCharacterDatabase";
 import { checkOpsWebhookUrl, OPS_WEBHOOK_REFUSED_ADDRESS_ERROR, postOpsWebhook } from "@/lib/opsWebhookTransport";
-import { describeOperationalError, redactSensitiveText } from "@/lib/redactSensitiveText";
+import { cutForRedaction, describeOperationalError, redactSensitiveText } from "@/lib/redactSensitiveText";
 
 /**
  * Operational alerts posted to a super-admin configured incoming webhook
@@ -119,7 +119,8 @@ export function parseOpsWebhookUrl(value: string): string | null {
 
 /** Redaction for any text that leaves the instance in an alert. */
 export function redactAlertText(value: string, max = MAX_TEXT): string {
-  const redacted = redactSensitiveText(value.slice(0, Math.min(MAX_REDACTION_INPUT, Math.max(max, 0) * 4)))
+  // Cut where no address, link or token is split, so none is left half-redacted.
+  const redacted = redactSensitiveText(cutForRedaction(value, Math.min(MAX_REDACTION_INPUT, Math.max(max, 0) * 4)))
     // Connection strings and other non-http URLs (postgres://, rediss://, smtp://).
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, "[redacted URL]")
     // Links without a scheme that chat clients still follow: protocol-relative

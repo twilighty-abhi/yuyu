@@ -67,6 +67,14 @@ describe("alert text redaction", () => {
     expect(text).toContain("[redacted URL]");
   });
 
+  it("never shows part of an address cut off by the length limit", () => {
+    // The address starts just before the 400-character scan limit (4 × max) and would be cut to "bob@exa".
+    const text = `${"word ".repeat(78)}abcd bob@example.org more`;
+    expect(text.indexOf("bob@")).toBeLessThan(400);
+    expect(redactAlertText(text, 100)).not.toMatch(/bob|@exa/);
+    expect(redactAlertText(`${"word ".repeat(3)}bob@example.org`, 100)).toContain("[redacted email]");
+  });
+
   it("keeps file paths in stack frames readable and caps length", () => {
     expect(redactAlertText("at deliver (./lib/email/transporter.ts:42:7)")).toContain("lib/email/transporter.ts:42:7");
     expect(redactAlertText("x".repeat(20) + " ".repeat(1000), 50)).toHaveLength(50);
@@ -147,8 +155,10 @@ describe("alert text redaction", () => {
     const ms = cpuMs(() => {
       expect(redactAlertText(`${"a ".repeat(100_000)} password: hunter2-is-short`, 100)).toHaveLength(100);
       expect(redactAlertText(`${"password=".repeat(50_000)}x`).length).toBeLessThanOrEqual(600);
-      expect(redactAlertText(`${"aB3".repeat(100_000)}`)).toBe("[redacted token]");
-      expect(redactAlertText(`${"a".repeat(200_000)}`)).toBe("[redacted token]");
+      // One run longer than the scan, with no whitespace or quote to cut at: none of it is shown.
+      expect(redactAlertText(`${"aB3".repeat(100_000)}`)).toBe("…");
+      expect(redactAlertText(`${"a".repeat(200_000)}`)).toBe("…");
+      expect(redactAlertText(`${"aB3".repeat(500)}`)).toBe("[redacted token]");
     });
     expect(ms).toBeLessThan(1_000);
   });

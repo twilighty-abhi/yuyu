@@ -269,8 +269,10 @@ ticket or other private link:
 row) anonymises through the personal data registry, as account deletion does:
 the row stays for the event's numbers, the name becomes "Deleted person", the
 address a placeholder that never receives mail, answers, agenda stars,
-attendance replies and wallet passes are deleted, and integration rows are
-marked for the next sync. Children registered with a registration and every
+attendance replies and wallet passes are deleted, queued and sent email about
+the registration or booking is deleted from the outbox (a pending one is
+never sent; one a worker is sending at that moment finishes and goes with the
+outbox clean-up), and integration rows are marked for the next sync. Children registered with a registration and every
 pass of a booking are included. One transaction locks the event groups, then
 the events, then the series dates involved (id order each), re-reads which
 rows still belong to the address and have ended, and skips the rest; pressing

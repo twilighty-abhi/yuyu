@@ -13,7 +13,7 @@ import { SCAN_CODE_PREFIX } from "@/lib/passPaths";
  *   stored as-is so the contact's emails can always link to it.
  * - The manage token opens /pass/manage/{token}, which adds and cancels events
  *   for everyone in the booking. 256 bits, emailed once and stored only as its
- *   SHA-256 digest; a lost one is replaced, never recovered.
+ *   SHA-256 digest; a lost one is reissued, never recovered.
  *
  * None of these may be logged, audited, sent to analytics or webhooks.
  */
@@ -32,6 +32,27 @@ export function generateViewToken(): string {
 export function hashPassManageToken(rawToken: string): string {
   return crypto.createHash("sha256").update(rawToken, "utf8").digest("hex");
 }
+
+/**
+ * A reissued manage link (a lost-pass request or a repeat registration) is
+ * kept pending beside the booking's current one, as a `VerificationToken`
+ * row with this identifier and the new link's digest, instead of replacing
+ * it: whoever asks for a new link (anyone who knows the address) never
+ * breaks the link the contact already has. The first use of a pending link
+ * makes it the booking's link and retires the old one and every other
+ * pending link (lib/core/groupPasses.ts).
+ */
+export const PENDING_PASS_MANAGE_PREFIX = "pass-manage:";
+
+export function pendingPassManageIdentifier(bookingId: string): string {
+  return `${PENDING_PASS_MANAGE_PREFIX}${bookingId}`;
+}
+
+/** How long a reissued link stays usable before its first use. */
+export const PENDING_PASS_MANAGE_TTL_MS = 30 * 24 * 60 * 60_000;
+
+/** At most this many reissued links wait per booking; older ones are dropped. */
+export const PENDING_PASS_MANAGE_KEPT = 5;
 
 /** A fresh manage token and the digest to persist. Never store `raw`. */
 export function generatePassManageToken(): { raw: string; hash: string } {

@@ -8,7 +8,7 @@ import { deliverFeedbackCertificateMail, FEEDBACK_CERTIFICATE_OUTBOX_KIND } from
 import { SPONSOR_PORTAL_INVITE_KIND, SPONSOR_PORTAL_OUTBOX_KINDS, deliverSponsorPortalMessage, isSponsorPortalOutboxKind } from "@/lib/sponsorPortalOutbox";
 import { SPEAKER_PORTAL_INVITE_KIND, SPEAKER_PORTAL_OUTBOX_KINDS, deliverSpeakerPortalMessage, isSpeakerPortalOutboxKind } from "@/lib/speakerPortalOutbox";
 import { hashTeamManageToken, isTeamTokenShape, teamJoinPath, teamManagePath } from "@/lib/teamToken";
-import { hashPassManageToken, isPassTokenShape, passManagePath, passPrintPath, passViewPath } from "@/lib/passTokens";
+import { hashPassManageToken, isPassTokenShape, passManagePath, passPrintPath, passViewPath, pendingPassManageIdentifier } from "@/lib/passTokens";
 import { formatDayTime } from "@/lib/format/datetime";
 import { attendancePath, hashAttendanceToken, isAttendanceTokenShape } from "@/lib/attendanceToken";
 import { attendanceCheckOpen } from "@/lib/attendanceCheck";
@@ -1379,9 +1379,14 @@ async function deliverBatch(limit: number, options: OutboxBatchOptions): Promise
             },
           },
         });
-        // The booking is gone, or a later lost-pass request replaced the
-        // manage link: never send a link that no longer works.
-        if (!booking || booking.manageTokenHash !== hashPassManageToken(payload.manageToken)) {
+        // The booking is gone, or the link was retired (another link was used
+        // since, or a reissued link expired or was dropped unused): never
+        // send a link that no longer works. A reissued link is live while it
+        // waits beside the current one (lib/core/groupPasses.ts).
+        const linkHash = hashPassManageToken(payload.manageToken);
+        const linkLive = booking !== null && (booking.manageTokenHash === linkHash
+          || (await prisma.verificationToken.count({ where: { identifier: pendingPassManageIdentifier(payload.bookingId), token: linkHash, expires: { gt: new Date() } } })) > 0);
+        if (!booking || !linkLive) {
           await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
           continue;
         }

@@ -164,7 +164,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `McpOAuthAuthorizationCode` | excluded (short-lived secrets) | cascade; sign out everywhere deletes unexchanged codes | – | a day after expiry |
 | `McpOAuthGrant` | `connectedApps` (assistant name, organisation, scopes, dates; never a digest) | cascade; revoked first by sign out everywhere, a password reset, leaving or removal | – | when it can no longer be refreshed, or 30 days after revocation |
 | `McpOAuthRefreshTokenHistory` | excluded (digests) | cascade (via `McpOAuthGrant`) | – | with its grant |
-| `VerificationToken` | excluded (secrets) | delete (`mfa:`, `email-verification:`, `email-change:`, `keep-account:`, `reset:`, `guest-data:` identifiers; the `mfa-replay` and `email-provider-token:` rows are keyed digests tied to no person) | – | expires |
+| `VerificationToken` | excluded (secrets) | delete (`mfa:`, `email-verification:`, `email-change:`, `keep-account:`, `reset:`, `guest-data:` identifiers; the `mfa-replay` and `email-provider-token:` rows are keyed digests tied to no person, and `pass-manage:` rows are reissued event-group manage links keyed by booking id, which expire) | – | expires |
 | `OrganisationInvite` | excluded | cascade (created); set null (used) | – | expires |
 | `Membership` | `memberships` (with the active custom role name) | cascade | – | while a member |
 | `PassBooking` | `passBookings` | anonymise | contact, account link, consent | group removal: consent; policy: anonymised |

@@ -17,7 +17,17 @@ import { parseFieldSettings, settingsForType, submittedAnswersSchema, type Field
 import { GUARDIAN_CONSENT_VERSION } from "@/lib/guardianConsent";
 import { asksChildren, parentPhoneQuestion, questionsForChildren } from "@/lib/childRegistration";
 import { isShortOfPlaces, shortOfPlacesMessage } from "@/lib/groupBookingPlaces";
-import { generatePassManageToken, generateScanCode, generateViewToken, hashPassManageToken, isPassTokenShape } from "@/lib/passTokens";
+import {
+  generatePassManageToken,
+  generateScanCode,
+  generateViewToken,
+  hashPassManageToken,
+  isPassTokenShape,
+  PENDING_PASS_MANAGE_KEPT,
+  PENDING_PASS_MANAGE_PREFIX,
+  PENDING_PASS_MANAGE_TTL_MS,
+  pendingPassManageIdentifier,
+} from "@/lib/passTokens";
 import { activityLeftWithoutMainEntry, groupDateOf, lockPassTx } from "@/lib/core/passMainEntry";
 import { CAPACITY_TRANSACTION_OPTIONS, isTransactionBusyError, REGISTRATION_BUSY_MESSAGE } from "@/lib/transactionBusy";
 
@@ -477,12 +487,12 @@ export type BookingOutcome =
    */
   | { kind: "created"; viewToken: string; passes: BookedPass[]; waitlisted: string[] }
   /**
-   * The email already has a booking in this group; nothing else is revealed.
-   * `linkSent` says whether a manage link was emailed now (false within an
-   * hour of the last one, or when the manage-link limit is used up), so the
-   * form never claims an email that was not sent.
+   * The email already has a booking in this group; nothing else is revealed,
+   * not even whether a manage link was emailed this time (none within an
+   * hour of the last one, or once the manage-link limit is used up): the
+   * form's reply covers both (`EXISTING_BOOKING_REPLY`).
    */
-  | { kind: "existing"; linkSent: boolean };
+  | { kind: "existing" };
 
 /**
  * Creates a booking from the public group page. `opts.preview` lets an
@@ -677,8 +687,8 @@ export async function bookGroupPasses(
     if (error instanceof PassRefusal) return fail(error.message);
     if (isTransactionBusyError(error)) return fail(REGISTRATION_BUSY_MESSAGE);
     if (error instanceof ExistingBooking || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" && String(error.meta?.target ?? "").includes("contactEmail"))) {
-      const linkSent = (!opts.allowManageLinkEmail || (await opts.allowManageLinkEmail(data.contactEmail))) && (await sendManageLink(group.id, data.contactEmail, "existing"));
-      return { ok: true, data: { kind: "existing", linkSent } };
+      if (!opts.allowManageLinkEmail || (await opts.allowManageLinkEmail(data.contactEmail))) await sendManageLink(group.id, data.contactEmail, "existing");
+      return { ok: true, data: { kind: "existing" } };
     }
     throw error;
   }
@@ -705,10 +715,13 @@ export function registrationsInBooking(people: ReadonlyArray<{ eventIds: readonl
 export const MANAGE_LINK_RESEND_MS = 60 * 60_000;
 
 /**
- * Replaces the booking's manage token and emails the new link. Used for
- * lost passes and for a second registration with the same email. Silently
- * does nothing when there is no booking, so replies never reveal one.
- * Returns whether an email was queued; the lost-pass reply ignores it.
+ * Emails a new manage link for lost passes and for a second registration
+ * with the same email. The new link waits beside the booking's current one
+ * (`pendingPassManageIdentifier`, lib/passTokens.ts) until it is first used,
+ * so a request by someone who only knows the address never breaks the link
+ * the contact already holds. Silently does nothing when there is no booking,
+ * so replies never reveal one. Returns whether an email was queued; the
+ * replies ignore it.
  */
 async function sendManageLink(groupId: string, contactEmail: string, reason: "existing" | "lost"): Promise<boolean> {
   const manage = generatePassManageToken();
@@ -717,10 +730,17 @@ async function sendManageLink(groupId: string, contactEmail: string, reason: "ex
     if (!booking) return false;
     // At most one manage-link email per booking an hour (plus per-email rate
     // limits in the actions), so repeated requests with someone else's
-    // address send them few emails and rotate their link rarely. The reply
-    // to the requester is the same either way.
-    if (Date.now() - booking.updatedAt.getTime() < MANAGE_LINK_RESEND_MS) return false;
-    await tx.passBooking.update({ where: { id: booking.id }, data: { manageTokenHash: manage.hash } });
+    // address send them few emails. The reply to the requester is the same
+    // either way.
+    const now = new Date();
+    if (now.getTime() - booking.updatedAt.getTime() < MANAGE_LINK_RESEND_MS) return false;
+    const identifier = pendingPassManageIdentifier(booking.id);
+    // Moves updatedAt on, which starts the hour above; the current link is untouched.
+    await tx.passBooking.update({ where: { id: booking.id }, data: { updatedAt: now } });
+    await tx.verificationToken.deleteMany({ where: { identifier, expires: { lte: now } } });
+    const waiting = await tx.verificationToken.findMany({ where: { identifier }, orderBy: { expires: "desc" }, skip: PENDING_PASS_MANAGE_KEPT - 1, select: { token: true } });
+    if (waiting.length > 0) await tx.verificationToken.deleteMany({ where: { identifier, token: { in: waiting.map((row) => row.token) } } });
+    await tx.verificationToken.create({ data: { identifier, token: manage.hash, expires: new Date(now.getTime() + PENDING_PASS_MANAGE_TTL_MS) } });
     await enqueueGroupBooking(tx, { to: contactEmail, bookingId: booking.id, manageToken: manage.raw, reason });
     return true;
   });
@@ -851,9 +871,31 @@ const manageBookingSelect = {
 
 type ManagedBooking = Prisma.PassBookingGetPayload<{ select: typeof manageBookingSelect }>;
 
-async function bookingByManageToken(rawToken: unknown) {
+async function bookingByManageToken(rawToken: unknown): Promise<ManagedBooking | null> {
   if (!isPassTokenShape(rawToken)) return null;
-  return prisma.passBooking.findUnique({ where: { manageTokenHash: hashPassManageToken(rawToken) }, select: manageBookingSelect });
+  const hash = hashPassManageToken(rawToken);
+  const current = await prisma.passBooking.findUnique({ where: { manageTokenHash: hash }, select: manageBookingSelect });
+  return current ?? usePendingManageLink(hash);
+}
+
+/**
+ * The first use of a reissued manage link (`sendManageLink`): it becomes the
+ * booking's link, and the old link and every other pending one stop working.
+ * Unknown, expired and already retired links are null. Two first uses at once
+ * both succeed: the second waits for the first and then finds the link current.
+ */
+async function usePendingManageLink(hash: string, now: Date = new Date()): Promise<ManagedBooking | null> {
+  const pending = await prisma.verificationToken.findUnique({ where: { token: hash }, select: { identifier: true, expires: true } });
+  if (!pending || !pending.identifier.startsWith(PENDING_PASS_MANAGE_PREFIX) || pending.expires <= now) return null;
+  const bookingId = pending.identifier.slice(PENDING_PASS_MANAGE_PREFIX.length);
+  return prisma.$transaction(async (tx) => {
+    const consumed = await tx.verificationToken.deleteMany({ where: { identifier: pending.identifier, token: hash, expires: { gt: now } } });
+    if (consumed.count === 0) return tx.passBooking.findUnique({ where: { manageTokenHash: hash }, select: manageBookingSelect });
+    await tx.verificationToken.deleteMany({ where: { identifier: pending.identifier } });
+    const booking = await tx.passBooking.findUnique({ where: { id: bookingId }, select: { id: true } });
+    if (!booking) return null;
+    return tx.passBooking.update({ where: { id: booking.id }, data: { manageTokenHash: hash }, select: manageBookingSelect });
+  });
 }
 
 /** The manage page for a booking. The token is the capability; it works whether or not the group is published. */

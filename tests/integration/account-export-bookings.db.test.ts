@@ -16,7 +16,7 @@ import { ANONYMISED_NAME } from "@/lib/personalData/placeholder";
  * children).
  */
 const suffix = randomUUID().replaceAll("-", "").slice(0, 16);
-const ids = { org: "", contact: "", booker: "", eventId: "", otherEventId: "" };
+const ids = { org: "", contact: "", booker: "", eventId: "", activityId: "", otherEventId: "" };
 const contactEmail = `contact-${suffix}@example.test`;
 let groupId = "";
 let otherGroupId = "";
@@ -26,6 +26,8 @@ async function booking(opts: { userId: string | null; contactEmail: string; name
   const created = await prisma.passBooking.create({ data: { eventGroupId, contactName: opts.name, contactEmail: opts.contactEmail, userId: opts.userId, manageTokenHash: `export-${randomUUID()}` } });
   const pass = await prisma.pass.create({ data: { bookingId: created.id, eventGroupId, name: opts.name, scanCode: generateScanCode(), viewToken: generateViewToken() } });
   await prisma.rSVP.create({ data: { eventId: opts.other ? ids.otherEventId : ids.eventId, passId: pass.id, attendeeKey: `pass:${pass.id}`, guestName: opts.name, guestEmail: opts.contactEmail, status: RsvpStatus.CONFIRMED, checkedInAt: new Date("2030-05-01T09:30:00.000Z") } });
+  // An upcoming place not checked in yet: account deletion would cancel it.
+  if (!opts.other) await prisma.rSVP.create({ data: { eventId: ids.activityId, passId: pass.id, attendeeKey: `pass:${pass.id}`, guestName: opts.name, guestEmail: opts.contactEmail, status: RsvpStatus.CONFIRMED } });
   return created;
 }
 
@@ -40,6 +42,9 @@ beforeAll(async () => {
   groupId = group.id;
   ids.eventId = (await prisma.event.create({
     data: { organisationId: org.id, title: "Main hall", slug: `main-hall-${suffix}`, startDateTime: new Date("2030-05-01T09:00:00Z"), endDateTime: new Date("2030-05-01T18:00:00Z"), timezone: "UTC", status: EventStatus.PUBLISHED, privacyType: EventPrivacyType.PUBLIC, eventGroupId: group.id, groupRole: EventGroupRole.MAIN_ENTRY },
+  })).id;
+  ids.activityId = (await prisma.event.create({
+    data: { organisationId: org.id, title: "Workshop", slug: `workshop-${suffix}`, startDateTime: new Date("2030-05-01T11:00:00Z"), endDateTime: new Date("2030-05-01T12:00:00Z"), timezone: "UTC", status: EventStatus.PUBLISHED, privacyType: EventPrivacyType.PUBLIC, eventGroupId: group.id, groupRole: EventGroupRole.ACTIVITY },
   })).id;
   const otherGroup = await prisma.eventGroup.create({ data: { organisationId: org.id, title: "Export fair", slug: `export-fair-${suffix}`, startDateTime: new Date("2030-05-01T00:00:00Z"), endDateTime: new Date("2030-05-02T00:00:00Z"), timezone: "UTC", isPublished: true } });
   otherGroupId = otherGroup.id;
@@ -86,5 +91,14 @@ describe("account export of event-group bookings", () => {
     const bookings = await prisma.passBooking.findMany({ where: { eventGroupId: { in: [groupId, otherGroupId] } }, include: { passes: { select: { name: true } } } });
     expect(bookings.find((row) => row.userId === ids.booker)).toMatchObject({ contactEmail, dataRemovedAt: null, passes: [{ name: "Booker Family" }] });
     expect(bookings.find((row) => row.userId === null)).toMatchObject({ contactName: ANONYMISED_NAME, passes: [{ name: ANONYMISED_NAME }] });
+    // The booker's registrations carry the contact's address too, and keep their name, address and status: the checked-in one and the upcoming one alike.
+    const bookerBooking = bookings.find((row) => row.userId === ids.booker)!;
+    const bookerRsvps = await prisma.rSVP.findMany({ where: { pass: { bookingId: bookerBooking.id } }, orderBy: { eventId: "asc" } });
+    expect(bookerRsvps).toHaveLength(2);
+    for (const rsvp of bookerRsvps) expect(rsvp).toMatchObject({ guestName: "Booker Family", guestEmail: contactEmail, status: RsvpStatus.CONFIRMED });
+    expect(bookerRsvps.some((rsvp) => rsvp.checkedInAt === null)).toBe(true);
+    // The contact's own signed-out booking is anonymised with its registration.
+    const contactRsvp = await prisma.rSVP.findFirstOrThrow({ where: { eventId: ids.otherEventId } });
+    expect(contactRsvp.guestName).toBe(ANONYMISED_NAME);
   });
 });

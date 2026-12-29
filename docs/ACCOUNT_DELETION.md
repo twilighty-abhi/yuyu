@@ -111,7 +111,10 @@ races a running deletion; super-admin cancellation is refused from then on too.
    parent go with the parent; an event-group main entry is retried after its
    activities. This covers the account's own registrations, the registrations
    of event-group bookings it made, and (when the account email is verified)
-   registrations made with the same address while signed out.
+   registrations made with the same address while signed out. A pass
+   registration carries its booking's contact address, so it is matched by
+   address only when its booking was made signed out: another account's
+   booking that names the address is left alone, places and all.
 3. **Crew places** on upcoming events are removed through `removeCrewMember`,
    audited `CREW_MEMBER_REMOVED` (`reason: account_deleted`), and each owner
    and admin of the organisation gets a `crew-removed-notice` email naming the

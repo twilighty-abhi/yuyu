@@ -92,7 +92,7 @@ export async function GuestsPanel({ ctx }: { ctx: EventDashboardContext }) {
               teamMode={teamMode}
               canUndoCheckIn={permissions.canCheckIn}
               canExport={permissions.canExportAttendees}
-              canShareAttendanceLink={permissions.canSendEmails && event.status !== "CANCELLED" && event.startDateTime > ctx.now && !event.eventGroupId}
+              canShareAttendanceLink={permissions.canSendEmails && permissions.canManageRegistrations && event.status !== "CANCELLED" && event.startDateTime > ctx.now && !event.eventGroupId}
               savedViews={savedViews.GUESTS_PEOPLE ?? []}
               groupChoiceQuestions={groupChoiceQuestions}
             />

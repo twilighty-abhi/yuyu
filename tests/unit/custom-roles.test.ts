@@ -67,8 +67,8 @@ describe("custom role permissions (orgPermissionsFor)", () => {
   });
 
   it("answers any-of checks", () => {
-    const holder = member(role(["webhooks.manage"]));
-    expect(hasAnyOrgPermission(holder, ["org.settings", "webhooks.manage"])).toBe(true);
+    const holder = member(role(["emailTemplates.manage"]));
+    expect(hasAnyOrgPermission(holder, ["org.settings", "emailTemplates.manage"])).toBe(true);
     expect(hasAnyOrgPermission(holder, ["org.settings", "api.manage"])).toBe(false);
     expect(hasAnyOrgPermission(null, ["org.view"])).toBe(false);
   });
@@ -78,6 +78,16 @@ describe("custom role rules", () => {
   it("keeps grantable ids once each, in catalogue order", () => {
     expect(grantableOrgPermissions(["guests.email", "org.settings", "guests.email", "api.manage"])).toEqual(["org.settings", "guests.email"]);
     expect(grantableOrgPermissions(null)).toEqual([]);
+  });
+
+  it("never grants webhooks or guest-data removal, even from a role saved before they stopped being grantable", () => {
+    // A webhook sends registration events wherever its holder points it; removal can't be undone.
+    const stored = orgPermissionsFor(member(role(["webhooks.manage", "guests.removeData", "guests.email"])));
+    expect(sorted(stored)).toEqual(["guests.email", "org.view"]);
+    expect(grantableOrgPermissions(["webhooks.manage", "guests.removeData"])).toEqual([]);
+    const refused = customRolePermissionsSchema.safeParse(["webhooks.manage"]);
+    expect(refused.success).toBe(false);
+    if (!refused.success) expect(refused.error.issues[0].message).toBe("Manage webhooks can't be given to a custom role.");
   });
 
   it("refuses non-grantable and unknown permissions by name", () => {

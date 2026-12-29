@@ -562,6 +562,13 @@ shows the same reason next to each event it offers. An event can join when it:
 Recurring series need no rule: their dates are `EventInstance` rows, not
 events, so they can never be added. At most 200 events per group.
 
+A published group's page lists every live event in it, whatever its
+privacy, so adding a live **Hidden link** event to a published group changes
+who can find it. `addEventToGroup` therefore also needs `events.publish` in
+that case (read under the group and event row locks); drafts, public events
+and unpublished groups need only `events.manage`, and publishing a group
+already needs `events.publish`.
+
 ## What is locked once an event is grouped
 
 While an event is in a group, the server refuses:
@@ -1109,8 +1116,10 @@ Rules:
 - **Only after the end.** It is refused until both the group's end and the
   end of its last event have passed ("You can remove personal details once
   the group and all its events have ended.").
-- **Owners and admins, one organisation.** The same gate as every group
-  action; a group of another organisation is "Event group not found."
+- **Owners and admins, one organisation.** The gate of every group action
+  plus `guests.removeData`, which no custom role holds, and a sign-in within
+  the last 10 minutes (`reauthRequired`); others don't see the button. A
+  group of another organisation is "Event group not found."
 - **One transaction under the group row lock** (`FOR UPDATE`), which also
   waits for any booking in flight.
 - **Idempotent.** Running it again removes nothing more, says so, and keeps

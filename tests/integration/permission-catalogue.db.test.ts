@@ -50,6 +50,7 @@ import { revokeApiCredential } from "@/app/actions/api-clients";
 import { updateMcpSettingsAction } from "@/app/actions/mcp-settings";
 import { requestIntegrationResyncAction } from "@/app/actions/integrations";
 import { updateOrganisationRetentionAction } from "@/app/actions/retention";
+import { removeGroupPersonalDataAction } from "@/app/actions/event-groups";
 import { GET as exportAttendees } from "@/app/api/exports/events/[eventId]/attendees/route";
 import { GET as exportAttendeeEmails } from "@/app/api/exports/events/[eventId]/attendee-emails/route";
 import { GET as exportOrgAnalytics } from "@/app/api/exports/orgs/[orgSlug]/analytics/route";
@@ -92,12 +93,12 @@ const PROBES: Record<Exclude<OrgPermission, "org.transferOwnership">, (userId: s
     decide(await updateOrganisation({ organisationSlug: orgSlug, name: "Permission catalogue", description: "", logoUrl: "" }), "You do not have permission to edit the organisation profile.", "ok"),
   "org.delete": async () =>
     decide(await deleteOrganisation({ organisationSlug: orgSlug }), "Only the organisation owner can delete it.", "For security, sign in again before deleting an organisation."),
-  // Saving the default (off) changes nothing for an allowed caller.
+  // With the stale sign-in mocked above, an allowed caller stops at the fresh sign-in check and nothing changes.
   "org.retention": async () =>
     decide(
       await updateOrganisationRetentionAction({ organisationSlug: orgSlug, guestMonths: null, answerMonths: null, feedbackTextMonths: null }),
       "Only the organisation's owner can change the retention policy.",
-      "ok",
+      "For security, sign in again before changing the retention policy.",
     ),
   // Allowed: the request reaches the cover check, which refuses another organisation's upload, so nothing is created.
   "events.create": async () =>
@@ -150,6 +151,16 @@ const PROBES: Record<Exclude<OrgPermission, "org.transferOwnership">, (userId: s
     await emails.body?.cancel();
     return full.status === 200;
   },
+  // Also needs events.manage (every group action does); with the stale sign-in an allowed call stops there.
+  "guests.removeData": async (userId) => {
+    const answer = await removeGroupPersonalDataAction({ organisationSlug: orgSlug, groupId: `missing-${suffix}` });
+    const holdsEventsManage = hasOrgPermission(await getMembership(userId, orgId), "events.manage");
+    if (!holdsEventsManage) {
+      expect(answer).toEqual({ ok: false, error: "You do not have permission to manage event groups." });
+      return false;
+    }
+    return decide(answer, "You do not have permission to manage event groups.", "For security, sign in again before removing personal details.");
+  },
   "analytics.view": async () => {
     const response = await exportOrgAnalytics(new Request(`https://events.example.test/api/exports/orgs/${orgSlug}/analytics?range=12m`), { params: Promise.resolve({ orgSlug }) });
     expect([200, 404]).toContain(response.status);
@@ -158,8 +169,9 @@ const PROBES: Record<Exclude<OrgPermission, "org.transferOwnership">, (userId: s
   },
   "members.invite": async () =>
     decide(await revokeOrgInvite({ organisationSlug: orgSlug, inviteId: `missing-${suffix}` }), "You do not have permission.", "Invite not found."),
+  // With the stale sign-in mocked above, an allowed removal stops at the fresh sign-in check.
   "members.remove": async () =>
-    decide(await removeMember({ organisationSlug: orgSlug, targetUserId: `missing-${suffix}` }), "You do not have permission to remove members.", "Member not found."),
+    decide(await removeMember({ organisationSlug: orgSlug, targetUserId: `missing-${suffix}` }), "You do not have permission to remove members.", "For security, sign in again before removing members."),
   "members.roles": async () =>
     decide(
       await updateMemberRole({ organisationSlug: orgSlug, targetUserId: `missing-${suffix}`, role: MembershipRole.MEMBER }),
@@ -243,7 +255,7 @@ beforeAll(async () => {
   }
   actors.set("custom role with every grantable permission", await user("custom all", MembershipRole.MEMBER, await customRole("Everything", [...GRANTABLE_ORG_PERMISSIONS])));
   actors.set("archived custom role", await user("custom archived", MembershipRole.MEMBER, await customRole("Archived", [...GRANTABLE_ORG_PERMISSIONS], true)));
-  actors.set("custom role with stored owner-only ids", await user("custom owner-only", MembershipRole.MEMBER, await customRole("Forged", ["members.roles", "api.manage", "org.delete", "events.collaborators"])));
+  actors.set("custom role with stored owner-only ids", await user("custom owner-only", MembershipRole.MEMBER, await customRole("Forged", ["members.roles", "api.manage", "org.delete", "events.collaborators", "webhooks.manage", "guests.removeData", "integrations.manage"])));
 });
 
 /**

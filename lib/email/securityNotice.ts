@@ -7,7 +7,7 @@ function escapeHtml(value: string) {
 }
 
 /** Where the wrong codes were entered; the same values as `MfaChallengeSurface` in lib/mfaLockout.ts. */
-const SURFACES = ["sign_in", "super_admin_step_up", "disable_mfa", "regenerate_recovery_codes", "delete_account", "connect_assistant"] as const;
+const SURFACES = ["sign_in", "super_admin_step_up", "disable_mfa", "regenerate_recovery_codes", "delete_account", "connect_assistant", "change_email", "enable_mfa"] as const;
 export type MfaLockoutSurface = (typeof SURFACES)[number];
 
 export function isMfaLockoutSurface(value: unknown): value is MfaLockoutSurface {
@@ -20,6 +20,8 @@ const SESSION_ACTIONS: Record<Exclude<MfaLockoutSurface, "sign_in">, string> = {
   regenerate_recovery_codes: "replacing your recovery codes",
   delete_account: "deleting your account",
   connect_assistant: "connecting an AI assistant",
+  change_email: "changing your email address",
+  enable_mfa: "turning on two-step verification",
 };
 
 /**

@@ -135,6 +135,9 @@ export async function setTeamStatusTx(
       to,
       eventTitle: params.eventTitle,
       approved: params.to === RsvpStatus.CONFIRMED,
+      // The registration and event, so anonymising it finds this email (lib/personalData/anonymise.ts).
+      rsvpId: member.id,
+      eventId: params.eventId,
       ...(params.to === RsvpStatus.CONFIRMED ? { checkInToken: member.checkInToken } : { recipientName: memberName(member) }),
       ...(team?.name ? { teamName: team.name } : {}),
     });

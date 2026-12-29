@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { prisma } from "@/lib/db";
-import { cancelEmailChange, confirmEmailChange, EMAIL_CHANGE_OTHER_ACCOUNT, EMAIL_CHANGE_SIGN_IN_REQUIRED, requestEmailChange } from "@/lib/core/accountEmail";
+import { cancelEmailChange, confirmEmailChange, EMAIL_CHANGE_OTHER_ACCOUNT, EMAIL_CHANGE_SIGN_IN_REQUIRED, emailChangeRefusal, requestEmailChange } from "@/lib/core/accountEmail";
 import { deliverAccountLifecycleMessage } from "@/lib/accountLifecycleMail";
 
 /*
@@ -47,6 +47,18 @@ afterAll(async () => {
 });
 
 describe.sequential("account email change", () => {
+  it("names the refusals that don't depend on the proof, the same way the change itself does", async () => {
+    const person = await makeUser("precheck");
+    const same = await emailChangeRefusal(person.id, ` ${person.email!.toUpperCase()} `);
+    expect(same).toEqual(await requestEmailChange(person.id, { email: person.email }));
+    expect(same?.ok).toBe(false);
+    expect(await emailChangeRefusal(person.id, address("precheck-new"))).toBeNull();
+    await prisma.user.update({ where: { id: person.id }, data: { deleteRequestedAt: new Date(), deleteScheduledAt: new Date(Date.now() + 86_400_000) } });
+    const pending = await emailChangeRefusal(person.id, address("precheck-new"));
+    expect(pending).toEqual(await requestEmailChange(person.id, { email: address("precheck-new") }));
+    expect(pending?.ok).toBe(false);
+  });
+
   it("sends a link to the new address, confirms once, signs out everywhere and tells the old address", async () => {
     const person = await makeUser("changer");
     await prisma.session.create({ data: { userId: person.id, sessionToken: `email-session-${suffix}`, expires: new Date(Date.now() + 86_400_000) } });

@@ -143,7 +143,17 @@ export async function refreshMobileSession(refreshToken: string): Promise<Refres
     const lostResponseRetry = replayed.previousRefreshTokenHash === presentedHash
       && replayed.rotatedAt !== null
       && now.getTime() - replayed.rotatedAt.getTime() <= REFRESH_REUSE_GRACE_MS;
-    if (lostResponseRetry) return { ok: false, reason: "invalid" };
+    if (lostResponseRetry) {
+      // Refused without revoking (a lost response is the usual cause), but
+      // recorded: the same answer also covers a copied token used quickly.
+      await recordAuditEvent({
+        action: "MOBILE_REFRESH_TOKEN_RETRY_REFUSED",
+        actorUserId: replayed.userId,
+        targetType: "MobileSession",
+        targetId: replayed.id,
+      });
+      return { ok: false, reason: "invalid" };
+    }
     await prisma.$transaction(async (tx) => {
       const revoked = await tx.mobileSession.updateMany({
         where: { id: replayed.id, revokedAt: null },

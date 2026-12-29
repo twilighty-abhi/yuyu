@@ -6,8 +6,7 @@ import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
 import type { ActionResult } from "@/app/actions/org";
 import { recordAuditEvent } from "@/lib/audit";
-import { consumeMfaCode, consumeRecoveryCode, decryptMfaSecret } from "@/lib/mfa";
-import { attemptSecondFactor, mfaLockedMessage } from "@/lib/mfaLockout";
+import { verifyAccountProof } from "@/lib/accountProof";
 import { revokeUserBoundCredentials } from "@/lib/core/accountSecurity";
 import { endMembershipAccess, nonZeroAccessLossMetadata } from "@/lib/core/memberAccessCleanup";
 import { enqueueAccountDeletionScheduled, enqueueCrewRemovedNotices, type CrewRemovedNoticePayload } from "@/lib/accountLifecycleMail";
@@ -21,7 +20,8 @@ import { logOpsError } from "@/lib/opsAlerts";
  * Self-service account deletion (roadmap 2.2, docs/ACCOUNT_DELETION.md).
  *
  * Asking: the person signs in again (the caller checks that), gives their
- * second-factor code when MFA is on, clears every blocker, and confirms.
+ * second-factor code when MFA is on (otherwise their current password, for a
+ * password account), clears every blocker, and confirms.
  * Sign-in stops at once (sessionVersion bump, web and app sessions revoked)
  * and an email with a "Keep my account" link says when the account goes.
  * After the grace period the scheduler cancels upcoming registrations through
@@ -160,6 +160,8 @@ export const requestDeletionSchema = z
   .object({
     /** Authenticator or recovery code; required when two-step verification is on. */
     code: z.string().trim().max(32).optional(),
+    /** The current password; required for a password account without two-step verification. */
+    currentPassword: z.string().max(128).optional(),
     /** Organisations the person owns alone and agreed to delete, each confirmed by typing its name. */
     deleteOrganisations: z.array(z.object({ organisationId: z.string().trim().min(1).max(64), confirmName: z.string().max(200) }).strict()).max(50).default([]),
     acknowledge: z.literal(true),
@@ -248,30 +250,19 @@ async function scheduleDeletion(userId: string, source: DeletionSource, confirme
 export async function requestAccountDeletion(userId: string, input: unknown, now: Date = new Date()): Promise<ActionResult<{ deleteAt: string }>> {
   const parsed = requestDeletionSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Confirm that you understand what deleting your account does." };
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, mfaSecretEncrypted: true, deleteScheduledAt: true } });
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { deleteScheduledAt: true } });
   if (!user) return { ok: false, error: "Account not found." };
   if (user.deleteScheduledAt) return { ok: false, error: ALREADY_PENDING };
   // Fail fast on blockers before a second-factor code is spent; re-checked under locks below.
   const preview = await checkAccountDeletion(userId);
   if (preview.blockers.length > 0) return blockerError(preview.blockers);
 
-  if (user.mfaSecretEncrypted) {
-    const code = parsed.data.code ?? "";
-    if (!code || !user.email) return { ok: false, error: "Enter the code from your authenticator app, or a recovery code." };
-    const email = user.email;
-    const seed = user.mfaSecretEncrypted;
-    // Counted with the account's other second-factor attempts (lib/mfaLockout.ts).
-    const attempt = await attemptSecondFactor(userId, "delete_account", async () => {
-      if (await consumeMfaCode(decryptMfaSecret(seed, { userId, purpose: "seed" }), email, code)) return true;
-      return prisma.$transaction(async (tx) => {
-        if (!(await consumeRecoveryCode(userId, code, tx))) return false;
-        await tx.auditEvent.create({ data: { action: "MFA_RECOVERY_CODE_USED", actorUserId: userId, targetType: "User", targetId: userId, metadata: { context: "delete_account" } } });
-        return true;
-      });
-    });
-    if (attempt.status === "locked") return { ok: false, error: mfaLockedMessage(attempt.retryAfterSeconds) };
-    if (attempt.status !== "ok") return { ok: false, error: "Invalid authenticator or recovery code." };
-  }
+  // Two-step verification on: an authenticator or recovery code, counted with
+  // the account's other second-factor attempts (lib/mfaLockout.ts). Otherwise
+  // a password account gives its current password; Google only, the recent
+  // sign-in the caller checked (lib/accountProof.ts).
+  const proven = await verifyAccountProof(userId, "delete_account", { code: parsed.data.code, currentPassword: parsed.data.currentPassword }, { allowRecoveryCode: true });
+  if (!proven.ok) return { ok: false, error: proven.error };
   return scheduleDeletion(userId, { kind: "self" }, parsed.data.deleteOrganisations, now);
 }
 

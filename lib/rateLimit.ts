@@ -12,6 +12,7 @@ export type Bucket =
   | "auth"
   | "signInAccountClient"
   | "signInAccount"
+  | "signInFailureAudit"
   | "signup"
   | "emailVerification"
   | "passwordReset"
@@ -67,6 +68,7 @@ export type Bucket =
   | "nowScreen"
   | "shortLink"
   | "mobileAuth"
+  | "googleIdTokenUse"
   | "mobileApi"
   | "clientError"
   | "webhookManage"
@@ -134,6 +136,8 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // most 10 per 10 minutes (60 an hour), so it takes at least ten addresses to
   // reach this within the hour and many more to hold an account closed.
   signInAccount: { max: 600, windowMs: 60 * 60_000 },
+  // One SIGN_IN_PASSWORD_FAILED audit row per account per window (lib/credentialsAuth.ts).
+  signInFailureAudit: { max: 1, windowMs: 15 * 60_000 },
   signup: { max: 5, windowMs: 60 * 60_000 },
   emailVerification: { max: 5, windowMs: 60 * 60_000 },
   passwordReset: { max: 5, windowMs: 60 * 60_000 },
@@ -296,6 +300,9 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // Mobile app token refreshes per IP (one per device every ~15 minutes;
   // generous because a venue's organisers often share one NAT address).
   mobileAuth: { max: 30, windowMs: 60_000 },
+  // A Google ID token is accepted once by mobile Google sign-in (lib/googleSignIn.ts):
+  // keyed by a digest of the token's id, kept longer than a token lives (one hour).
+  googleIdTokenUse: { max: 1, windowMs: 70 * 60_000 },
   // Authenticated mobile API requests per user, on top of the proxy IP limit.
   mobileApi: { max: 300, windowMs: 60_000 },
   // Browser crash reports forwarded to the operator alert webhook.

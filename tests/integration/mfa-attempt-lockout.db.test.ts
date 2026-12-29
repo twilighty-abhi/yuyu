@@ -242,13 +242,17 @@ describe.sequential("second-factor attempt lockout", () => {
     await expect(prisma.auditEvent.count({ where: { actorUserId: identity.id, action: "MFA_RECOVERY_CODES_REGENERATED" } })).resolves.toBe(0);
   });
 
-  it("clears the count when the owner resets the password through the inbox", async () => {
+  it("keeps the count when the password is reset through the inbox", async () => {
     await setState(7, 10);
+    const before = await state();
     const token = randomBytes(32).toString("hex");
     await prisma.verificationToken.create({ data: { identifier: `reset:${identity.email}`, token: createHash("sha256").update(token).digest("hex"), expires: new Date(Date.now() + 60_000) } });
     await expect(confirmPasswordReset({ email: identity.email, token, password: PASSWORD })).resolves.toMatchObject({ ok: true });
-    expect(await state()).toEqual({ mfaFailedAttempts: 0, mfaLastFailedAt: null });
-    // The authenticator stays on, and its code is accepted straight away.
+    // A mailbox is not a second factor: a reset gives nobody a fresh run of guesses.
+    expect(await state()).toEqual(before);
+    await expect(signIn(validCodes()[1]!)).resolves.toMatchObject({ ok: false, reason: "mfa_locked" });
+    // Once the wait is over the authenticator, still on, works as before.
+    await setState(0, null);
     await expect(signIn(validCodes()[1]!)).resolves.toMatchObject({ ok: true });
   });
 });

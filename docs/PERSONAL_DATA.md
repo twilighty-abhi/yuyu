@@ -110,8 +110,10 @@ when:
   cascade chain does not end at `User`;
 - an export section has no loader or two, or an `includedIn` names no section;
 - a `registration` handler is on a model not keyed by a registration, or a
-  `booking` handler on a model not keyed by a booking; a personal model that
-  hangs off a registration or booking says `not-applicable`;
+  `booking` handler on a model not keyed by a booking, unless it says how it
+  finds its rows instead (`matchedBy`, on a model with no such foreign key);
+  a personal model that hangs off a registration or booking says
+  `not-applicable`;
 - the event-group removal gains or loses a model;
 - a retention policy step gains or loses a model, a model marked `anonymised`
   has no registration or booking handler, or a model such a handler removes
@@ -149,6 +151,19 @@ crew flag), so event counts, analytics and history stay correct.
   response. Removing free text is the organisation retention policy's
   **Feedback free text** period ([Retention policies](RETENTION.md)).
 - A booking is marked `dataRemovedAt` (the first time is kept).
+- Email in the outbox about the registrations is deleted, whether it is
+  waiting to be sent, sent or failed, so nothing is sent afterwards and no
+  copy waits for the outbox clean-up (`deleteOutboxMessagesForRegistrations`).
+  No foreign key reaches a queued message, so the handler matches its
+  payload (`matchedBy`): the registration id, its ticket token (also in a
+  parent's `children` list), its crew card id, an anonymised booking's
+  booking email, and messages to the person's address that name the
+  registration's event, team, submission or booking. It runs before the
+  other registration handlers, while the registration still holds the
+  address. A message a worker is sending at that moment is left to finish,
+  as account deletion does, and goes with the outbox clean-up. Account mail
+  to the address (password reset, verification) is not about the
+  registration and stays.
 
 ## Classification
 
@@ -206,7 +221,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `RsvpDayCheckIn` | in `registrations` | set null (actor) | kept | event lifetime |
 | `CheckInListRecord` | excluded | set null (actor) | kept | event lifetime |
 | `CheckInListEvent` | excluded | set null (actor) | kept | event lifetime |
-| `OutboxMessage` | excluded (private links) | delete (by `payload.to`, not while sending) | – | expires |
+| `OutboxMessage` | excluded (private links) | delete (by `payload.to`, not while sending) | deleted, pending or not (matched by its payload, see below; not while sending) | expires; policy guests: deleted with the registration |
 | `Asset` | excluded (files) | none (unused-upload sweep) | – | expires |
 | `WebhookEndpoint` | excluded | set null (creator); an endpoint that was on is paused first | – | organisation lifetime |
 | `WebhookDelivery` | excluded | none (30-day clean-up) | – | expires |

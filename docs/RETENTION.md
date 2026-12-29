@@ -57,7 +57,7 @@ call and returns 0 once nothing is left.
 | --- | --- | --- | --- |
 | answers | `RsvpAnswer` deleted | `PassAnswer` deleted | – |
 | feedbackText | `EventFeedbackAnswer` of types TEXT, TEXTAREA, EMAIL, PHONE deleted; ratings and choices stay | – | – |
-| guests | every `RSVP` anonymised through `anonymiseRegistrations` (and so every model with a `registration` anonymise handler: answers, attendance replies, seeker profiles, team requests, submission links, crew cards, feedback detached and certificates stopped); `EventInvite` deleted; EMAIL and PHONE feedback answers deleted, including on responses no registration points at | every `PassBooking` anonymised through `anonymiseBookings` (passes, answers and pass registrations with it) | every `RSVP` of the date anonymised |
+| guests | every `RSVP` anonymised through `anonymiseRegistrations` (and so every model with a `registration` anonymise handler: answers, attendance replies, seeker profiles, team requests, submission links, crew cards, feedback detached and certificates stopped, and their queued and sent email deleted); `EventInvite` deleted; EMAIL and PHONE feedback answers deleted, including on responses no registration points at | every `PassBooking` anonymised through `anonymiseBookings` (passes, answers and pass registrations with it) | every `RSVP` of the date anonymised |
 
 Anonymised values are the registry's ([Personal data registry](PERSONAL_DATA.md#anonymised-values)).
 What stays: every row's status, check-ins (`CheckInEvent`, `RsvpDayCheckIn`,

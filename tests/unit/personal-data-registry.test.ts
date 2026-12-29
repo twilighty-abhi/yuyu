@@ -125,6 +125,12 @@ describe("personal data registry: anonymise", () => {
     for (const [name, entry] of personal) {
       const rule = entry.anonymise;
       if (!("target" in rule)) continue;
+      // A model no foreign key reaches says how its rows are found instead (OutboxMessage, by its payload).
+      if (rule.matchedBy !== undefined) {
+        expect(rule.matchedBy.trim(), name).not.toBe("");
+        expect(relationsTo(name, "RSVP").length + relationsTo(name, "PassBooking").length, `${name} has a foreign key: drop matchedBy`).toBe(0);
+        continue;
+      }
       if (rule.target === "registration") expect(name === "RSVP" || relationsTo(name, "RSVP").length > 0, `${name} is not keyed by a registration`).toBe(true);
       if (rule.target === "booking") expect(name === "PassBooking" || relationsTo(name, "PassBooking").length > 0, `${name} is not keyed by a booking`).toBe(true);
     }

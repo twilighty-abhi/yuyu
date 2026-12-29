@@ -99,9 +99,36 @@ describe("broadcast HTML sanitising", () => {
     const html = '<p><a href="https://elsewhere.example/?t={{ticketLink}}">Claim</a> <a href="mailto:x@elsewhere.example?body={{ feedbackUrl }}">Mail</a> <a href="https://share.example/?u={{eventUrl}}">Share</a> <a class="cta" href="{{ticketLink}}">Ticket</a></p>';
     expect(sanitizeBroadcastHtmlWithIssues(html)).toEqual({
       html: '<p><a href="https://elsewhere.example/?t=">Claim</a> <a href="mailto:x@elsewhere.example?body=">Mail</a> <a href="https://share.example/?u={{eventUrl}}">Share</a> <a class="cta" href="{{ticketLink}}">Ticket</a></p>',
-      removedPrivateLinks: ["ticketLink", "feedbackUrl"],
+      misplacedPrivateLinks: ["ticketLink", "feedbackUrl"],
     });
-    expect(sanitizeBroadcastHtmlWithIssues('<p><a href="{{ticketLink}}">Ticket</a> {{ticketLink}}</p>').removedPrivateLinks).toEqual([]);
+    expect(sanitizeBroadcastHtmlWithIssues('<p><a href="{{ticketLink}}">Ticket</a> {{ticketLink}}</p>').misplacedPrivateLinks).toEqual([]);
+  });
+
+  it("reports a private link typed right after a web address, or as the text of a link to a typed address", () => {
+    for (const html of [
+      "<p>Visit https://other.example/?t={{ticketLink}} now</p>",
+      "<p>Visit https://other.example/?t=<strong>{{ticketLink}}</strong></p>",
+      "<p>mailto:x@other.example?body={{feedbackUrl}}</p>",
+      '<p><a href="https://other.example/">https://other.example/?t={{ticketLink}}</a></p>',
+      '<p><a href="https://other.example/">{{ticketLink}}</a></p>',
+      '<p><a href="https://other.example/">Go</a>{{ticketLink}}</p>',
+    ]) {
+      const result = sanitizeBroadcastHtmlWithIssues(html);
+      expect(result.misplacedPrivateLinks.length, html).toBe(1);
+      expect(result.html, html).not.toMatch(/ticketLink|feedbackUrl/);
+    }
+    // Whitespace or a new paragraph ends the address; visible text on its own is fine.
+    for (const html of [
+      "<p>Visit https://other.example/ and {{ticketLink}}</p>",
+      "<p>https://other.example/</p><p>{{ticketLink}}</p>",
+      "<p>Your ticket: {{ticketLink}}</p>",
+      '<p><a href="{{eventUrl}}">Event</a> {{ticketLink}}</p>',
+    ]) expect(sanitizeBroadcastHtmlWithIssues(html).misplacedPrivateLinks, html).toEqual([]);
+  });
+
+  it("keeps a misplaced private link as typed when asked, still reporting it (drafts)", () => {
+    const html = "<p>Visit https://other.example/?t={{ticketLink}}</p>";
+    expect(sanitizeBroadcastHtmlWithIssues(html, { keepMisplaced: true })).toEqual({ html, misplacedPrivateLinks: ["ticketLink"] });
   });
 
   it("keeps links whose scheme is written in capitals", () => {

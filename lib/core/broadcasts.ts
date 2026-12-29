@@ -19,8 +19,8 @@ import type { ActionResult } from "@/app/actions/org";
 import { flattenZodErrors } from "@/app/actions/utils";
 import { recordAuditEvent } from "@/lib/audit";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
-import { broadcastBrandFor, broadcastBrandSelect, broadcastEventUrl, resolveBroadcastRecipients, sanitizeBroadcastHtml, sanitizeBroadcastHtmlWithIssues } from "@/lib/eventBroadcast";
-import { broadcastHtmlToText, renderBroadcastHtml, renderBroadcastTemplate, sampleBroadcastVariables } from "@/lib/broadcastTemplate";
+import { broadcastBrandFor, broadcastBrandSelect, broadcastEventUrl, resolveBroadcastRecipients, sanitizeBroadcastHtmlWithIssues } from "@/lib/eventBroadcast";
+import { broadcastHtmlToText, privateLinksInSubject, renderBroadcastHtml, renderBroadcastTemplate, sampleBroadcastVariables } from "@/lib/broadcastTemplate";
 import { buildBroadcastEmail } from "@/lib/email";
 import { enqueueEventBroadcastRecipients, enqueueEventBroadcastTest } from "@/lib/outbox";
 import { startOutboxWorker } from "@/lib/outboxWorker";
@@ -46,15 +46,21 @@ async function requireBroadcastContext(userId: string, organisationSlug: string,
 
 /**
  * Editor output is reduced to the supported subset; an empty result means the
- * organiser only entered formatting. A private link placed inside another
- * address is refused, so the organiser sees why rather than a changed link
- * ("Check the …" reads as an invalid request on the mobile API).
+ * organiser only entered formatting. A private link (`{{ticketLink}}`,
+ * `{{feedbackUrl}}`) in the subject, or placed where it would end up inside
+ * another address, is refused, so the organiser sees why rather than a
+ * changed message ("Check the …" reads as an invalid request on the mobile
+ * API). Drafts keep what was typed; this runs on preview, test and send.
  */
-function cleanBody(body: string): { ok: true; body: string } | { ok: false; error: string } {
-  const { html: sanitized, removedPrivateLinks } = sanitizeBroadcastHtmlWithIssues(body);
-  if (removedPrivateLinks.length > 0) {
-    const token = `{{${removedPrivateLinks[0]}}}`;
-    return { ok: false, error: `Check the links: ${token} is each guest's private link, so use it as a whole link (${token} on its own) or as text, not inside another address.` };
+function cleanMessage(subject: string, body: string): { ok: true; body: string } | { ok: false; error: string } {
+  const inSubject = privateLinksInSubject(subject);
+  if (inSubject.length > 0) {
+    return { ok: false, error: `Check the subject: {{${inSubject[0]}}} is each guest's private link and can't be used in the subject. Put it in the message instead.` };
+  }
+  const { html: sanitized, misplacedPrivateLinks } = sanitizeBroadcastHtmlWithIssues(body);
+  if (misplacedPrivateLinks.length > 0) {
+    const token = `{{${misplacedPrivateLinks[0]}}}`;
+    return { ok: false, error: `Check the links: ${token} is each guest's private link, so use it as a whole link (${token} on its own) or as text, not inside or right after another address.` };
   }
   if (!broadcastHtmlToText(sanitized).trim()) return { ok: false, error: "The message is empty." };
   return { ok: true, body: sanitized };
@@ -103,7 +109,7 @@ export async function previewEventBroadcastForUser(
   });
   if (!event) return { ok: false, error: "Event not found." };
 
-  const body = cleanBody(parsed.data.body);
+  const body = cleanMessage(parsed.data.subject, parsed.data.body);
   if (!body.ok) return { ok: false, error: body.error };
   const variables = sampleBroadcastVariables({
     title: event.title,
@@ -150,7 +156,7 @@ export async function sendEventBroadcastForUser(
 
   const context = await requireBroadcastContext(userId, parsed.data.organisationSlug, parsed.data.eventId);
   if (!context.ok) return { ok: false, error: context.error };
-  const body = cleanBody(parsed.data.body);
+  const body = cleanMessage(parsed.data.subject, parsed.data.body);
   if (!body.ok) return { ok: false, error: body.error };
 
   const audience = { statuses: parsed.data.statuses, attendance: parsed.data.attendance };
@@ -254,7 +260,7 @@ export async function sendEventBroadcastTestForUser(actorUserId: string | null, 
 
   const context = await requireBroadcastContext(userId, parsed.data.organisationSlug, parsed.data.eventId);
   if (!context.ok) return { ok: false, error: context.error };
-  const body = cleanBody(parsed.data.body);
+  const body = cleanMessage(parsed.data.subject, parsed.data.body);
   if (!body.ok) return { ok: false, error: body.error };
 
   // Test messages only ever go to the signed-in organiser's own verified inbox.
@@ -331,7 +337,7 @@ export async function loadEventBroadcastDraftForUser(actorUserId: string | null,
   };
 }
 
-/** Creates or replaces the organiser's draft. The body is sanitised exactly as on send. */
+/** Creates or replaces the organiser's draft. The body is sanitised as on send, except that a misplaced private link is kept for the send check to report. */
 export async function saveEventBroadcastDraftForUser(actorUserId: string | null, input: unknown): Promise<ActionResult<{ updatedAt: string }>> {
   const userId = actorUserId;
   if (!userId) return { ok: false, error: "You must be signed in." };
@@ -346,7 +352,8 @@ export async function saveEventBroadcastDraftForUser(actorUserId: string | null,
 
   const content = {
     subject: parsed.data.subject,
-    body: sanitizeBroadcastHtml(parsed.data.body),
+    // Misplaced private links stay as typed: the send check names them.
+    body: sanitizeBroadcastHtmlWithIssues(parsed.data.body, { keepMisplaced: true }).html,
     design: parsed.data.design,
     statuses: parsed.data.statuses,
     attendance: parsed.data.attendance,

@@ -97,48 +97,140 @@ export function escapeBroadcastHtml(value: string) {
   return value.replace(/[&<>'"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[char]!);
 }
 
-/** Replace `{{token}}` placeholders in plain text (subjects). Unknown tokens stay visible so typos are caught in the preview. */
+/**
+ * Replace `{{token}}` placeholders in plain text (subjects). Unknown tokens
+ * stay visible so typos are caught in the preview. A private link
+ * (BROADCAST_PRIVATE_PLACEHOLDERS) is never put in a subject, which inboxes,
+ * notifications and forwards show to anyone: it is removed (the composer
+ * refuses one, so only an older queued message can still have it).
+ */
 export function renderBroadcastTemplate(template: string, variables: BroadcastVariables): string {
   const values = resolveValues(variables);
   return template
     .replace(CONTROL_CHARACTERS, "")
-    .replace(PLACEHOLDER_PATTERN, (match, key: string) => values.get(key) ?? match);
+    .replace(PLACEHOLDER_PATTERN, (match, key: string) => (PRIVATE_PLACEHOLDER_NAMES.has(key) ? "" : values.get(key) ?? match));
+}
+
+/** The private link placeholders a subject uses, each once, in order. */
+export function privateLinksInSubject(subject: string): string[] {
+  const found = new Set<string>();
+  for (const match of subject.matchAll(PLACEHOLDER_PATTERN)) if (PRIVATE_PLACEHOLDER_NAMES.has(match[1]!)) found.add(match[1]!);
+  return [...found];
 }
 
 /** A whole attribute value that is one placeholder, such as `href="{{ticketLink}}"`. */
 const WHOLE_ATTRIBUTE_PLACEHOLDER = /^\{\{\s*([a-zA-Z]+)\s*\}\}$/;
+/** Tags that start a new line in the plain-text part (and a new block in HTML), so a link cannot run across them. */
+const BLOCK_TAG = /^<\/?(p|br|h2|h3|ul|ol|li|blockquote)\b/i;
+const PUBLIC_URL_PLACEHOLDERS: ReadonlySet<string> = new Set(["eventUrl", "scheduleUrl"]);
+
+export type BroadcastPrivateLinkCheck = {
+  /** The HTML with every misplaced private link placeholder removed. */
+  html: string;
+  /** The private link placeholders that were misplaced, each name once. */
+  removed: string[];
+};
+
+/**
+ * Finds private link placeholders (BROADCAST_PRIVATE_PLACEHOLDERS) that would
+ * end up inside another address, and removes them. One may be a whole
+ * attribute value (`href="{{ticketLink}}"`) or visible text. It is misplaced
+ * when it is any other part of a tag (`href="https://example.com/?t={{ticketLink}}"`),
+ * when it follows web-address characters with no whitespace in between
+ * (`https://example.com/?t={{ticketLink}}` typed as text, which the
+ * plain-text part and mail apps turn into one link to that site, also across
+ * bold or italic tags), or when it is the text of a link to a typed address
+ * (`<a href="https://example.com/">{{ticketLink}}</a>`). Works on sanitised
+ * HTML (lib/eventBroadcast.ts), where "<" and ">" are escaped outside tags.
+ */
+export function checkBroadcastPrivateLinks(html: string): BroadcastPrivateLinkCheck {
+  const removed = new Set<string>();
+  const drop = (key: string) => {
+    removed.add(key);
+    return "";
+  };
+  // The current run of non-whitespace text: whether it holds a web address, and its last few characters.
+  let urlInRun = false;
+  let recent = "";
+  let inTypedLink = false;
+  const feed = (text: string) => {
+    for (const char of text) {
+      if (/\s/.test(char)) {
+        urlInRun = false;
+        recent = "";
+        continue;
+      }
+      recent = (recent + char).slice(-8);
+      if (/(?:https?:\/\/|mailto:)$/i.test(recent)) urlInRun = true;
+    }
+  };
+  const result = html.replace(/<[^<>]*>|[^<]+|</g, (segment) => {
+    if (segment.length >= 2 && segment[0] === "<" && segment.endsWith(">")) {
+      if (BLOCK_TAG.test(segment)) {
+        urlInRun = false;
+        recent = "";
+      }
+      if (/^<a\b/i.test(segment)) {
+        const href = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(segment);
+        const value = href ? (href[1] ?? href[2] ?? "").trim() : "";
+        inTypedLink = value !== "" && !WHOLE_ATTRIBUTE_PLACEHOLDER.test(value);
+      } else if (/^<\/a\b/i.test(segment)) {
+        // The plain-text part writes a typed link as "text (address)", so what follows joins that address.
+        if (inTypedLink) urlInRun = true;
+        inTypedLink = false;
+      }
+      // Each quoted attribute value, then whatever is outside quotes.
+      return segment.replace(/"([^"]*)"|'([^']*)'|[^"']+|["']/g, (part, double: string | undefined, single: string | undefined) => {
+        const inner = double ?? single;
+        const strip = (value: string) => value.replace(PLACEHOLDER_PATTERN, (match, key: string) => (PRIVATE_PLACEHOLDER_NAMES.has(key) ? drop(key) : match));
+        if (inner === undefined) return strip(part);
+        const quote = double !== undefined ? '"' : "'";
+        return `${quote}${WHOLE_ATTRIBUTE_PLACEHOLDER.test(inner) ? inner : strip(inner)}${quote}`;
+      });
+    }
+    // Text: walk it placeholder by placeholder.
+    let out = "";
+    let last = 0;
+    for (const match of segment.matchAll(PLACEHOLDER_PATTERN)) {
+      const before = segment.slice(last, match.index);
+      feed(before);
+      out += before;
+      last = match.index! + match[0].length;
+      const key = match[1]!;
+      if (PRIVATE_PLACEHOLDER_NAMES.has(key)) {
+        if (urlInRun || inTypedLink) {
+          drop(key);
+          continue;
+        }
+        urlInRun = true;
+      } else if (PUBLIC_URL_PLACEHOLDERS.has(key)) {
+        urlInRun = true;
+      }
+      out += match[0];
+    }
+    const rest = segment.slice(last);
+    feed(rest);
+    return out + rest;
+  });
+  return { html: result, removed: [...removed] };
+}
 
 /**
  * Replace placeholders inside already-sanitised HTML. Every value is
  * HTML-escaped, which is correct both for text nodes and for `href` attribute
  * values, so one pass covers `<a href="{{ticketLink}}">` and `Hello {{name}}`.
  *
- * Inside a tag, a private link (BROADCAST_PRIVATE_PLACEHOLDERS) is filled in
- * only as a whole attribute value; anywhere else in a tag it is removed, so a
- * message saved before the editor refused it (`href="https://example.com/?t={{ticketLink}}"`)
- * still sends, with that link pointing where it says and no token in it.
+ * A private link placed where it would end up inside another address
+ * (checkBroadcastPrivateLinks) is removed first: the composer refuses one,
+ * so this only changes a message saved or queued before it did, which still
+ * sends, with that link and its text kept and no token in it.
  */
 export function renderBroadcastHtml(html: string, variables: BroadcastVariables): string {
   const values = resolveValues(variables);
-  const fill = (match: string, key: string) => {
+  return checkBroadcastPrivateLinks(html.replace(CONTROL_CHARACTERS, "")).html.replace(PLACEHOLDER_PATTERN, (match, key: string) => {
     const value = values.get(key);
     return value === undefined ? match : escapeBroadcastHtml(value);
-  };
-  const fillInTag = (match: string, key: string) => (PRIVATE_PLACEHOLDER_NAMES.has(key) ? "" : fill(match, key));
-  return html
-    .replace(CONTROL_CHARACTERS, "")
-    // A tag, or the text up to the next one (sanitised HTML escapes "<" and ">" everywhere else).
-    .replace(/<[^<>]*>|[^<]+|</g, (segment) => {
-      if (segment.length < 2 || segment[0] !== "<" || !segment.endsWith(">")) return segment.replace(PLACEHOLDER_PATTERN, fill);
-      // Inside a tag: each quoted attribute value, then whatever is outside quotes.
-      return segment.replace(/"([^"]*)"|'([^']*)'|[^"']+|["']/g, (part, double: string | undefined, single: string | undefined) => {
-        const inner = double ?? single;
-        if (inner === undefined) return part.replace(PLACEHOLDER_PATTERN, fillInTag);
-        const quote = double !== undefined ? '"' : "'";
-        const whole = WHOLE_ATTRIBUTE_PLACEHOLDER.exec(inner);
-        return `${quote}${whole ? fill(inner, whole[1]!) : inner.replace(PLACEHOLDER_PATTERN, fillInTag)}${quote}`;
-      });
-    });
+  });
 }
 
 const NAMED_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };

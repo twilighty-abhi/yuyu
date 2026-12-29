@@ -202,10 +202,19 @@ describe("event broadcast actions", () => {
 
   it("refuses a private link inside another address, in the send, the test and the preview", async () => {
     const body = '<p>Hi</p><p><a href="https://elsewhere.example/?t={{ticketLink}}">Claim</a></p>';
-    const error = "Check the links: {{ticketLink}} is each guest's private link, so use it as a whole link ({{ticketLink}} on its own) or as text, not inside another address.";
+    const error = "Check the links: {{ticketLink}} is each guest's private link, so use it as a whole link ({{ticketLink}} on its own) or as text, not inside or right after another address.";
     await expect(sendEventBroadcast({ ...baseInput, body })).resolves.toEqual({ ok: false, error });
     await expect(sendEventBroadcastTest({ ...baseInput, body })).resolves.toEqual({ ok: false, error });
     await expect(previewEventBroadcast({ ...baseInput, body })).resolves.toEqual({ ok: false, error });
+    expect(mocks.broadcastCreate).not.toHaveBeenCalled();
+  });
+
+  it("refuses a private link in the subject, in the send, the test and the preview", async () => {
+    const subject = "Your ticket {{ ticketLink }}";
+    const error = "Check the subject: {{ticketLink}} is each guest's private link and can't be used in the subject. Put it in the message instead.";
+    await expect(sendEventBroadcast({ ...baseInput, subject })).resolves.toEqual({ ok: false, error });
+    await expect(sendEventBroadcastTest({ ...baseInput, subject })).resolves.toEqual({ ok: false, error });
+    await expect(previewEventBroadcast({ ...baseInput, subject })).resolves.toEqual({ ok: false, error });
     expect(mocks.broadcastCreate).not.toHaveBeenCalled();
   });
 
@@ -266,6 +275,13 @@ describe("event broadcast drafts", () => {
     expect((await saveEventBroadcastDraft({ ...draftInput, design: "neon" })).ok).toBe(false);
     expect((await saveEventBroadcastDraft({ ...draftInput, recipientCount: 5 })).ok).toBe(false);
     expect(mocks.draftUpsert).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a misplaced private link in a draft as typed, for the send check to report", async () => {
+    const body = "<p>Visit https://elsewhere.example/?t={{ticketLink}}</p>";
+    const subject = "Ticket {{ticketLink}}";
+    expect((await saveEventBroadcastDraft({ ...draftInput, subject, body })).ok).toBe(true);
+    expect(mocks.draftUpsert).toHaveBeenCalledWith(expect.objectContaining({ update: expect.objectContaining({ subject, body }) }));
   });
 
   it("drops unknown template ids and duplicate statuses", async () => {

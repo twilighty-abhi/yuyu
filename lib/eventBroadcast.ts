@@ -4,7 +4,7 @@ import type { BroadcastAttendanceFilter, Prisma, RsvpStatus } from "@prisma/clie
 import sanitizeHtml from "sanitize-html";
 import { prisma } from "@/lib/db";
 import type { BroadcastBrand } from "@/lib/email/broadcastDesigns";
-import { BROADCAST_PRIVATE_PLACEHOLDERS, formatBroadcastEventDate } from "@/lib/broadcastTemplate";
+import { checkBroadcastPrivateLinks, formatBroadcastEventDate } from "@/lib/broadcastTemplate";
 import { withBroadcastUtm } from "@/lib/broadcastLinks";
 import { isAnonymisedEmail } from "@/lib/personalData/placeholder";
 
@@ -116,27 +116,26 @@ export function broadcastTrackedScheduleUrl(orgSlug: string, eventSlug: string, 
 
 const HREF_PLACEHOLDER = /href="\{\{\s*(ticketLink|eventUrl|feedbackUrl|scheduleUrl)\s*\}\}"/g;
 const HREF_SENTINEL = /href="https:\/\/placeholder\.invalid\/(ticketLink|eventUrl|feedbackUrl|scheduleUrl)"/g;
-/** A private link placeholder (BROADCAST_PRIVATE_PLACEHOLDERS) anywhere in a value. */
-const PRIVATE_PLACEHOLDER = new RegExp(`\\{\\{\\s*(${BROADCAST_PRIVATE_PLACEHOLDERS.join("|")})\\s*\\}\\}`, "g");
-
 export type SanitizedBroadcastHtml = {
   html: string;
   /**
-   * Private link placeholders that were part of a longer link destination
-   * and were taken out of it (a private link may only be a whole destination
-   * or visible text, docs/EMAIL_TEMPLATES.md). Each name once.
+   * Private link placeholders placed where they would end up inside another
+   * address (checkBroadcastPrivateLinks in lib/broadcastTemplate.ts; a
+   * private link may only be a whole destination or visible text,
+   * docs/EMAIL_TEMPLATES.md). Each name once.
    */
-  removedPrivateLinks: string[];
+  misplacedPrivateLinks: string[];
 };
 
 /**
  * Reduce editor output to the small HTML subset the email template supports.
  * Link placeholders are swapped for a sentinel URL while sanitising so the
  * allowed-scheme check keeps them, then restored for delivery-time rendering.
- * A private link placeholder inside a longer destination
- * (`https://example.com/?t={{ticketLink}}`) is removed from it and reported.
+ * Misplaced private link placeholders are reported, and removed unless
+ * `keepMisplaced` is set (drafts keep what the organiser typed, so the send
+ * check can point at it).
  */
-export function sanitizeBroadcastHtmlWithIssues(html: string): SanitizedBroadcastHtml {
+export function sanitizeBroadcastHtmlWithIssues(html: string, options: { keepMisplaced?: boolean } = {}): SanitizedBroadcastHtml {
   const protectedHtml = html.replace(HREF_PLACEHOLDER, (_match, key: string) => `href="https://placeholder.invalid/${key}"`);
   const clean = sanitizeHtml(protectedHtml, {
     allowedTags: ["p", "br", "strong", "em", "s", "u", "h2", "h3", "ul", "ol", "li", "blockquote", "a"],
@@ -144,24 +143,14 @@ export function sanitizeBroadcastHtmlWithIssues(html: string): SanitizedBroadcas
     allowedClasses: { a: ["cta"] },
     allowedSchemes: ["http", "https", "mailto"],
   }).trim();
-  const removed = new Set<string>();
   const result = clean
     .replace(HREF_SENTINEL, (_match, key: string) => `href="{{${key}}}"`)
     // sanitize-html keeps relative targets; a typo like {{nope}} would become a broken relative link.
-    .replace(/<a\b([^>]*?)\s*href="([^"]*)"([^>]*)>/g, (match, before: string, href: string, after: string) => {
-      // Placeholder names are case-sensitive.
-      if (/^\{\{(ticketLink|eventUrl|feedbackUrl|scheduleUrl)\}\}$/.test(href)) return match;
-      // URL schemes are case-insensitive (the editor accepts HTTPS://…).
-      if (!/^(https?:\/\/|mailto:)/i.test(href)) return `<a${before}${after}>`;
-      let changed = false;
-      const kept = href.replace(PRIVATE_PLACEHOLDER, (_token, key: string) => {
-        changed = true;
-        removed.add(key);
-        return "";
-      });
-      return changed ? `<a${before} href="${kept}"${after}>` : match;
-    });
-  return { html: result, removedPrivateLinks: [...removed] };
+    .replace(/<a\b([^>]*?)\s*href="([^"]*)"([^>]*)>/g, (match, before: string, href: string, after: string) =>
+      // URL schemes are case-insensitive (the editor accepts HTTPS://…); placeholder names are not.
+      /^(https?:\/\/|mailto:)/i.test(href) || /^\{\{(ticketLink|eventUrl|feedbackUrl|scheduleUrl)\}\}$/.test(href) ? match : `<a${before}${after}>`);
+  const check = checkBroadcastPrivateLinks(result);
+  return { html: options.keepMisplaced ? result : check.html, misplacedPrivateLinks: check.removed };
 }
 
 export function sanitizeBroadcastHtml(html: string): string {

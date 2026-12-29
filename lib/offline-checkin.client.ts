@@ -259,7 +259,31 @@ export function offlineSyncEntries(items: readonly PendingOfflineCheckIn[]) {
 }
 
 /**
- * The queued items a sync finished (synced or already checked in). Servers
+ * What the desk tells the operator about failed sync items, with each
+ * reason (and the guest's name from the saved list when there is one), or
+ * null when nothing needs attention. Items over the sync allowance
+ * (`waitingError`) are left out: they sync again a minute later.
+ */
+export function offlineSyncAttentionMessage(
+  failed: readonly { rsvpId: string; error: string }[],
+  names: ReadonlyMap<string, string>,
+  waitingError: string,
+): string | null {
+  const attention = failed.filter((item) => item.error !== waitingError);
+  if (attention.length === 0) return null;
+  if (attention.length === 1) {
+    const [item] = attention;
+    const name = names.get(item!.rsvpId);
+    return `${name ? `${name}: ` : "1 check-in needs attention. "}${item!.error}`;
+  }
+  const byReason = new Map<string, number>();
+  for (const item of attention) byReason.set(item.error, (byReason.get(item.error) ?? 0) + 1);
+  return `${attention.length} check-ins need attention. ${[...byReason].map(([reason, count]) => (count > 1 ? `${reason} (${count})` : reason)).join(" ")}`;
+}
+
+/**
+ * The queued items a sync finished (synced or already checked in, or
+ * refused for good because the check-in was undone after the scan). Servers
  * that report `completedMutationIds` are matched per item, so a person queued
  * for two days is cleared day by day; otherwise by person, as before.
  */

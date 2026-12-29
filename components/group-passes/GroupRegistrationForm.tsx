@@ -20,7 +20,7 @@ import { GUARDIAN_IS_PARENT_TEXT, parentPhoneQuestion, questionsForChildren } fr
 import { passPrintPath, passViewPath } from "@/lib/passPaths";
 import { eventsShortOfPlaces, shortOfPlacesMessage } from "@/lib/groupBookingPlaces";
 import { OverlapWarning } from "@/components/group-passes/OverlapWarning";
-import { existingBookingMessage } from "./existingBookingMessage";
+import { EXISTING_BOOKING_REPLY } from "./existingBookingMessage";
 import { groupVisitKey, readVisitSource } from "@/components/analytics/visitSource";
 import { useFormFunnel } from "@/components/analytics/useFormFunnel";
 import { childWrapperKey } from "@/components/analytics/formFunnel";
@@ -311,7 +311,7 @@ export function GroupRegistrationForm(props: {
   const [childProblems, setChildProblems] = useState<Record<number, PersonProblems>>({});
   const [error, setError] = useState<string | null>(null);
   /** A repeat registration: whether a manage link was emailed this time (null: not a repeat). */
-  const [existing, setExisting] = useState<{ linkSent: boolean } | null>(null);
+  const [existing, setExisting] = useState(false);
   const [booked, setBooked] = useState<Booked | null>(null);
 
   const eventsOf = (child: Child): ReadonlySet<string> => (child.sameAsMe ? chosen : child.chosen);
@@ -461,7 +461,7 @@ export function GroupRegistrationForm(props: {
       // Done with the form, a new booking or "already registered" alike: the server counts which.
       funnel.registered();
       if (res.data.kind === "existing") {
-        setExisting({ linkSent: res.data.linkSent });
+        setExisting(true);
         return;
       }
       if (res.data.passes.length > 1) {
@@ -477,7 +477,7 @@ export function GroupRegistrationForm(props: {
       <div role="status" className="flex flex-col items-start gap-3 rounded-lg bg-success-bg p-5 text-success-fg">
         <CheckCircle2 aria-hidden className="size-8" />
         <p className="text-body font-semibold">
-          {existingBookingMessage(existing.linkSent)}
+          {EXISTING_BOOKING_REPLY}
         </p>
       </div>
     );

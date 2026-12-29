@@ -85,17 +85,28 @@ export async function commitListCheckIn(params: {
   }
 }
 
-export type ListUndoCommitResult = "undone" | "not-checked-in" | "archived" | "missing";
+export type ListUndoCommitResult = "undone" | "not-checked-in" | "archived" | "missing" | "station-refused";
 
-/** Removes one list check-in and records the undo. Archived lists are read-only. */
-export function commitUndoListCheckIn(params: { listId: string; rsvpId: string; actorUserId: string | null; source: CheckInListSource }): Promise<ListUndoCommitResult> {
+/**
+ * Removes one list check-in and records the undo. Archived lists are
+ * read-only. `stationSince` is the PIN door station's rule (docs/SECURITY.md):
+ * remove only a record a station made at or after that time; any other
+ * record is left alone and answered "station-refused".
+ */
+export function commitUndoListCheckIn(params: { listId: string; rsvpId: string; actorUserId: string | null; source: CheckInListSource; stationSince?: Date }): Promise<ListUndoCommitResult> {
   return prisma.$transaction(async (tx): Promise<ListUndoCommitResult> => {
     await tx.$queryRaw`SELECT "id" FROM "CheckInList" WHERE "id" = ${params.listId} FOR SHARE`;
     const list = await tx.checkInList.findUnique({ where: { id: params.listId }, select: { archived: true } });
     if (!list) return "missing";
     if (list.archived) return "archived";
-    const removed = await tx.checkInListRecord.deleteMany({ where: { listId: params.listId, rsvpId: params.rsvpId } });
-    if (removed.count !== 1) return "not-checked-in";
+    const stationOnly = params.stationSince ? { source: "venue-station", checkedInAt: { gte: params.stationSince } } : {};
+    // One conditional delete, so the rule and the removal can't be separated by a parallel write.
+    const removed = await tx.checkInListRecord.deleteMany({ where: { listId: params.listId, rsvpId: params.rsvpId, ...stationOnly } });
+    if (removed.count !== 1) {
+      if (!params.stationSince) return "not-checked-in";
+      const other = await tx.checkInListRecord.findUnique({ where: { listId_rsvpId: { listId: params.listId, rsvpId: params.rsvpId } }, select: { listId: true } });
+      return other ? "station-refused" : "not-checked-in";
+    }
     await tx.checkInListEvent.create({
       data: { listId: params.listId, rsvpId: params.rsvpId, actorUserId: params.actorUserId, action: "CHECK_IN_UNDONE", source: params.source },
     });

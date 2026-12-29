@@ -152,8 +152,18 @@ change anything. Each pass therefore has three independent random secrets
 
 None of them is ever logged, written to audit metadata, sent to webhooks or
 analytics, or shown in an error. Every value is shape-checked before any
-database lookup. A lost manage link is replaced, never recovered: asking for
-a new one stores a new digest, so the old link stops working.
+database lookup. A lost manage link is reissued, never recovered: asking for
+a new one stores the new link's digest beside the current one (a
+`VerificationToken` row, `pass-manage:<bookingId>`, valid for 30 days, at most
+five waiting per booking), so a request from someone who only knows the
+address never breaks the link the contact holds. Opening a reissued link
+shows the booking and changes nothing, so a mail scanner that opens it on
+delivery retires nothing. The first change made through it (adding or
+cancelling an event, or cancelling a person or the booking) makes it the
+booking's link (`PassBooking.manageTokenHash`); the old link and every other
+waiting one then stop working. That step locks the booking row before the
+waiting links, as issuing a link does, so two waiting links used at once take
+turns: the first becomes the link and the second is no longer valid.
 
 ## Registering through a group
 
@@ -205,9 +215,11 @@ group's questions, and the events the person picks:
 
 If the email already has a booking in this group, nothing is created and
 nothing about the booking is shown. The person sees that the email is
-already registered, and the booking's manage link is emailed to it (with a
-fresh manage token). A second request racing the first is caught by the
-unique constraint and handled the same way.
+already registered, and a new manage link is emailed to it (reissued as in
+[Lost passes](#lost-passes), so the link the contact already holds keeps
+working). The reply is the same whether or not an email went out this time
+(`EXISTING_BOOKING_REPLY`). A second request racing the first is caught by
+the unique constraint and handled the same way.
 
 ### Overlapping activities
 
@@ -455,7 +467,11 @@ The group page has a "lost your pass?" form (`requestLostPass`). It takes an
 email and always gives the same reply (`LOST_PASS_REPLY`: "If that email
 has registered for this group, we've sent it a new link to its passes. We
 send at most one an hour, …"), whether or not a booking exists. When one
-does, a new manage token replaces the old one and the new link is emailed.
+does, a new manage link is emailed. It waits beside the old one until the
+first change is made through it, which retires the old link and any other
+waiting one (opening it changes nothing); unused, it
+stops working after 30 days (`PENDING_PASS_MANAGE_TTL_MS`), and only the five
+newest wait (`PENDING_PASS_MANAGE_KEPT`, `lib/passTokens.ts`).
 It answers only for published groups. A booking's manage link is reissued
 at most once an hour (`MANAGE_LINK_RESEND_MS`), whether asked for here or by
 registering again, and both draw on their own limits: `passManageLinkEmail`
@@ -463,12 +479,12 @@ registering again, and both draw on their own limits: `passManageLinkEmail`
 venue network full of families is not blocked). Neither is shared with
 account password resets. A request over the limit gets "Too many attempts",
 never the usual reply. Someone who knows an address can therefore send it
-only a few emails a day and rotate its manage link rarely; the reply here is
-the same either way. A new link replaces only the manage link: pass links
-and QR codes keep working. Registering again with an email that already has
-a booking says so on the form (see [Security](SECURITY.md)), and says
-whether a new manage link was emailed this time; the lost-pass form never
-reveals a booking.
+only a few emails a day, and never stop the link the contact holds; the reply
+here is the same either way. A new link concerns only the manage link: pass
+links and QR codes keep working. Registering again with an email that already
+has a booking says so on the form (see [Security](SECURITY.md)), with one
+reply whether or not a new manage link was emailed this time; the lost-pass
+form never reveals a booking.
 
 ## Emails
 
@@ -480,8 +496,9 @@ with this email) or `lost` (a lost-pass request). The email links every
 pass in the booking and the manage page, plus the print page when the
 booking has several passes (built from view tokens at send time; the
 payload is unchanged). At send time the worker re-reads
-the booking and drops the message if its manage token has been replaced
-since, so it never sends a dead link. The kind is a capability (deleted
+the booking and drops the message if its manage link no longer works (another
+link was used since, or a reissued link expired or was dropped unused), so it
+never sends a dead link. The kind is a capability (deleted
 after delivery) and is listed in `OUTBOX_KINDS_ADDED_AFTER_1_0`. It is
 transactional, not bulk: it is sent ahead of broadcasts.
 
@@ -1023,7 +1040,9 @@ Undoing the check-in of a walk-in registration (`isWalkIn`) also deletes the
 registration once no check-in is left (on per-day events, no day), which
 frees the place. This happens inside the undo transaction
 (`commitUndoCheckInProjectionTx`), so the desk, station and mobile undo all
-behave the same; it is audited as `EVENT_WALK_IN_REMOVED` and raises
+behave the same, except that the PIN door station undoes only check-ins a
+station made in the last 10 minutes and deletes only walk-ins a station
+added in that time (an older walk-in keeps its registration); it is audited as `EVENT_WALK_IN_REMOVED` and raises
 `registration.status_changed` (`CANCELLED`) after commit. Undoing a
 registration made online, or confirmed from the waitlist at the door, keeps
 the registration. In events that take online registration (`BOTH`, or a

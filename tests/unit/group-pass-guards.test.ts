@@ -25,6 +25,9 @@ import robots from "@/app/robots";
 import { RESERVED_EVENT_SLUGS, isReservedEventSlug } from "@/lib/slug";
 import { updateEventSlugSchema } from "@/lib/validators";
 
+/** A signed-out page without a token: never in a shared cache (it carries a CSP nonce), but kept for the back-forward cache (proxy.ts). */
+const PAGE_CACHE_CONTROL = "private, no-cache, no-transform";
+
 const PASS_REQUIRED = { ok: false as const, error: "This event is part of an event group. Register on the group page: /acme/g/science-weekend", code: "PASS_REQUIRED" as const };
 
 function post(body: unknown) {
@@ -90,7 +93,7 @@ describe("pass pages stay private", () => {
     }
     for (const path of ["/passport", "/acme/pass", "/acme/g/science-weekend"]) {
       const response = await proxy(new NextRequest(`https://events.example.test${path}`));
-      expect(response.headers.get("cache-control"), path).toBe("no-transform");
+      expect(response.headers.get("cache-control"), path).toBe(PAGE_CACHE_CONTROL);
     }
   });
 

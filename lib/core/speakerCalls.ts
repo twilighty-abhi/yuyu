@@ -560,11 +560,16 @@ export type PublicSpeakerCall = {
   ownProposals: ProposalView[];
 };
 
-/** Proposals a signed-in person may see and manage: their own, and ones sent to their verified address. */
+/**
+ * Proposals a signed-in person may see and manage: their own, and ones sent
+ * signed out to their verified address. A proposal sent from an account
+ * belongs to that account alone, so whoever later verifies the same address
+ * on another account never reaches it.
+ */
 async function ownProposalWhere(userId: string): Promise<Prisma.SpeakerProposalWhereInput> {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, emailVerified: true } });
   const verified = user?.emailVerified && user.email ? user.email.trim().toLowerCase() : null;
-  return verified ? { OR: [{ userId }, { submitterEmail: verified }] } : { userId };
+  return verified ? { OR: [{ userId }, { userId: null, submitterEmail: verified }] } : { userId };
 }
 
 /** The public call page, or null when the event or call isn't visible to this viewer. */

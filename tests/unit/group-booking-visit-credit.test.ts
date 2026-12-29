@@ -71,7 +71,7 @@ describe("crediting a group booking to its visit", () => {
     expect(malformed).toEqual(created);
     expect(mocks.book.mock.calls[1]![0]).not.toHaveProperty("visit");
 
-    mocks.book.mockResolvedValueOnce({ ok: true, data: { kind: "existing", linkSent: true } });
+    mocks.book.mockResolvedValueOnce({ ok: true, data: { kind: "existing" } });
     await bookGroupPassesAction(request({ visit: { s: "poster" } }));
 
     mocks.book.mockResolvedValueOnce({ ok: false, error: "Full." });

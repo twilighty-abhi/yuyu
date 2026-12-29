@@ -2599,6 +2599,29 @@ if they really are invalid. A cleared image simply disappears from its page.
   that added it):
   `ALTER TABLE "RSVP" DROP COLUMN "scanCode"; DROP FUNCTION ticket_scan_code();`.
 
+### Reissued event-group manage links (no migration)
+
+- **What it changes.** A lost-pass request or a repeat registration no
+  longer retires the booking's manage link: the new link waits beside it as
+  a `VerificationToken` row (`pass-manage:<bookingId>`, 30 days, at most five
+  per booking, purged hourly once expired), and the first change made through
+  it makes it the booking's link ([Event groups](EVENT_GROUPS.md#lost-passes)).
+  The built-in `group-booking` email now says the earlier link keeps working
+  until the new one is used, and that an unused new link stops after 30 days.
+- **Customised templates.** An organisation that saved its own
+  `group-booking` template ([Email templates](EMAIL_TEMPLATES.md)) keeps its
+  wording, which may still say "Earlier manage links no longer work". Owners
+  and admins can open Settings → Email templates → the group booking email
+  and either reset it to the Standard preset or replace that sentence with
+  the new one: "Your earlier manage link keeps working until you add or
+  cancel something with this one; after that, only this link works. This
+  link stops working if nothing is changed with it within 30 days."
+- **Rollback.** Image-only rollback is safe. The previous release ignores the
+  `pass-manage:` rows, so links that were still waiting stop working (the
+  booking's current link keeps working) and its worker drops a queued
+  booking email whose link was still waiting; guests ask again from the group
+  page.
+
 ### MCP OAuth redirect URI rule (no migration)
 
 The release that made private-use redirect schemes an allow-list

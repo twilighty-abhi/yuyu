@@ -11,13 +11,17 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/auth", () => ({ auth: async () => null }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, isUserRateLimited: async () => false, isRegistrationRateLimited: async () => false }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+const mail = vi.hoisted(() => ({ sendGroupBookingEmail: vi.fn() }));
+vi.mock("@/lib/email", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/email")>()), sendGroupBookingEmail: mail.sendGroupBookingEmail }));
 
 import { prisma } from "@/lib/db";
+import { deliverOutboxBatch } from "@/lib/outbox";
+import { clearOutboxQueue } from "../helpers/queues";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { submitRsvpCore } from "@/lib/rsvpCore";
 import { flushWebhookEmits } from "@/lib/webhooks/emit";
 import { deleteEventGroup, removeEventFromGroup, type OrganiserGroupContext } from "@/lib/core/eventGroups";
-import { hashPassManageToken, isPassTokenShape, isScanCodeShape } from "@/lib/passTokens";
+import { hashPassManageToken, isPassTokenShape, isScanCodeShape, passManagePath, PENDING_PASS_MANAGE_KEPT, PENDING_PASS_MANAGE_TTL_MS, pendingPassManageIdentifier } from "@/lib/passTokens";
 import {
   GUARDIAN_CONSENT_VERSION,
   LOST_PASS_REPLY,
@@ -401,23 +405,32 @@ describe.sequential("event-group passes", () => {
       await ageBooking(first.booking.id);
 
       const again = await bookGroupPasses(booking(group, [{ name: "Someone Else", eventIds: [event.id] }], { contactEmail: first.contactEmail.toUpperCase() }), { userId: null });
-      expect(again).toEqual({ ok: true, data: { kind: "existing", linkSent: true } });
+      expect(again).toEqual({ ok: true, data: { kind: "existing" } });
       await expect(prisma.passBooking.count({ where: { eventGroupId: group.id } })).resolves.toBe(1);
       await expect(prisma.pass.count({ where: { eventGroupId: group.id } })).resolves.toBe(before.passes);
       await expect(prisma.rSVP.count({ where: { eventId: event.id } })).resolves.toBe(before.rsvps);
 
       const emails = await outboxFor(first.booking.id);
       expect(emails.map((row) => row.reason)).toEqual(["booked", "existing"]);
+      // The contact's current link keeps working; the new one waits beside it.
       const stored = await prisma.passBooking.findUniqueOrThrow({ where: { id: first.booking.id } });
-      expect(stored.manageTokenHash).not.toBe(first.booking.manageTokenHash);
-      expect(stored.manageTokenHash).toBe(hashPassManageToken(emails[1]!.manageToken));
-      await expect(getManageView(first.manageToken)).resolves.toBeNull();
+      expect(stored.manageTokenHash).toBe(first.booking.manageTokenHash);
+      await expect(getManageView(first.manageToken)).resolves.not.toBeNull();
 
-      // Within the cooldown a third attempt sends nothing and says no link was sent.
+      // Within the cooldown a third attempt sends nothing, with the same answer.
       const third = await bookGroupPasses(booking(group, [{ eventIds: [event.id] }], { contactEmail: first.contactEmail }), { userId: null });
-      expect(third).toEqual({ ok: true, data: { kind: "existing", linkSent: false } });
+      expect(third).toEqual(again);
       expect((await outboxFor(first.booking.id)).map((row) => row.reason)).toEqual(["booked", "existing"]);
-      await expect(prisma.passBooking.findUniqueOrThrow({ where: { id: first.booking.id } })).resolves.toMatchObject({ manageTokenHash: stored.manageTokenHash });
+
+      // Opening the new link (a mail scanner, say) only reads: both links keep working.
+      await expect(getManageView(emails[1]!.manageToken)).resolves.not.toBeNull();
+      await expect(prisma.passBooking.findUniqueOrThrow({ where: { id: first.booking.id } })).resolves.toMatchObject({ manageTokenHash: first.booking.manageTokenHash });
+      await expect(getManageView(first.manageToken)).resolves.not.toBeNull();
+      // The first manage action through it makes it the booking's link and retires the old one.
+      await cancelEventWithManageToken(emails[1]!.manageToken, { passId: "not-a-pass", eventId: event.id });
+      await expect(prisma.passBooking.findUniqueOrThrow({ where: { id: first.booking.id } })).resolves.toMatchObject({ manageTokenHash: hashPassManageToken(emails[1]!.manageToken) });
+      await expect(getManageView(first.manageToken)).resolves.toBeNull();
+      await expect(getManageView(emails[1]!.manageToken)).resolves.not.toBeNull();
     });
   });
 
@@ -538,7 +551,7 @@ describe.sequential("event-group passes", () => {
   });
 
   describe("lost pass", () => {
-    it("gives the same reply for known and unknown emails and rotates only a known booking", async () => {
+    it("gives the same reply for known and unknown emails and never breaks the link the contact holds", async () => {
       const group = await makeGroup();
       const event = await makeEvent(group);
       const booked = await bookOk(group, [event.id]);
@@ -551,18 +564,74 @@ describe.sequential("event-group passes", () => {
 
       const emails = await outboxFor(booked.booking.id);
       expect(emails.map((row) => row.reason)).toEqual(["booked", "lost"]);
-      const stored = await prisma.passBooking.findUniqueOrThrow({ where: { id: booked.booking.id } });
-      expect(stored.manageTokenHash).toBe(hashPassManageToken(emails[1]!.manageToken));
-      await expect(getManageView(booked.manageToken)).resolves.toBeNull();
-      await expect(getManageView(emails[1]!.manageToken)).resolves.not.toBeNull();
+      // Asking (anyone who knows the address can) leaves the current link working.
+      await expect(prisma.passBooking.findUniqueOrThrow({ where: { id: booked.booking.id } })).resolves.toMatchObject({ manageTokenHash: booked.booking.manageTokenHash });
+      await expect(getManageView(booked.manageToken)).resolves.not.toBeNull();
 
-      // A second request inside the cooldown: same reply, no new email, link unchanged.
+      // A second request inside the cooldown: same reply, no new email.
       const repeat = await requestLostPass({ orgSlug, groupSlug: group.slug, email: booked.contactEmail });
       expect(repeat).toEqual(known);
       expect((await outboxFor(booked.booking.id)).map((row) => row.reason)).toEqual(["booked", "lost"]);
-      await expect(getManageView(emails[1]!.manageToken)).resolves.not.toBeNull();
+
+      // After the cooldown a further link also waits; both reissued links work until one is used.
+      await ageBooking(booked.booking.id);
+      await requestLostPass({ orgSlug, groupSlug: group.slug, email: booked.contactEmail });
+      const reissued = (await outboxFor(booked.booking.id)).slice(1).map((row) => row.manageToken);
+      expect(reissued).toHaveLength(2);
+      await expect(getManageView(booked.manageToken)).resolves.not.toBeNull();
+
+      // Opening either changes nothing.
+      await expect(getManageView(reissued[0])).resolves.not.toBeNull();
+      await expect(getManageView(reissued[1])).resolves.not.toBeNull();
+      await expect(prisma.passBooking.findUniqueOrThrow({ where: { id: booked.booking.id } })).resolves.toMatchObject({ manageTokenHash: booked.booking.manageTokenHash });
+
+      // Both used at once: one becomes the link, the other is then no longer valid, and neither fails.
+      const pass = booked.pass;
+      const attempts = await Promise.all(reissued.map((token) => cancelEventWithManageToken(token, { passId: pass.id, eventId: "not-an-event" })));
+      const stored = await prisma.passBooking.findUniqueOrThrow({ where: { id: booked.booking.id } });
+      const winner = reissued.find((token) => hashPassManageToken(token!) === stored.manageTokenHash);
+      expect(winner).toBeDefined();
+      expect(attempts.filter((result) => !result.ok && result.error.startsWith("This link is no longer valid"))).toHaveLength(1);
+      const loser = reissued.find((token) => token !== winner);
+      await expect(getManageView(booked.manageToken)).resolves.toBeNull();
+      await expect(getManageView(loser)).resolves.toBeNull();
+      await expect(getManageView(winner)).resolves.not.toBeNull();
 
       await expect(requestLostPass({ orgSlug, groupSlug: group.slug, email: "not an email" })).resolves.toMatchObject({ ok: false });
+    });
+
+    it("lets a reissued link expire unused, and keeps only the newest few waiting", async () => {
+      // This test drives the outbox worker: only its own messages may be waiting.
+      await clearOutboxQueue();
+      const group = await makeGroup();
+      const event = await makeEvent(group);
+      const booked = await bookOk(group, [event.id]);
+      for (let index = 0; index < PENDING_PASS_MANAGE_KEPT + 1; index += 1) {
+        await ageBooking(booked.booking.id);
+        await requestLostPass({ orgSlug, groupSlug: group.slug, email: booked.contactEmail });
+      }
+      const reissued = (await outboxFor(booked.booking.id)).slice(1).map((row) => row.manageToken);
+      expect(reissued).toHaveLength(PENDING_PASS_MANAGE_KEPT + 1);
+      await expect(prisma.verificationToken.count({ where: { identifier: pendingPassManageIdentifier(booked.booking.id) } })).resolves.toBe(PENDING_PASS_MANAGE_KEPT);
+      // The oldest was dropped; an expired one opens nothing and changes nothing.
+      await expect(getManageView(reissued[0])).resolves.toBeNull();
+      await prisma.verificationToken.updateMany({ where: { token: hashPassManageToken(reissued[1]!) }, data: { expires: new Date(Date.now() - 1000) } });
+      await expect(getManageView(reissued[1])).resolves.toBeNull();
+      await expect(prisma.passBooking.findUniqueOrThrow({ where: { id: booked.booking.id } })).resolves.toMatchObject({ manageTokenHash: booked.booking.manageTokenHash });
+      await expect(getManageView(booked.manageToken)).resolves.not.toBeNull();
+      expect(PENDING_PASS_MANAGE_TTL_MS).toBeGreaterThanOrEqual(7 * 24 * 60 * 60_000);
+
+      // The worker sends the booking email (its link is still the current
+      // one) and the waiting links that still work, and drops the dropped and
+      // expired ones.
+      mail.sendGroupBookingEmail.mockClear();
+      await deliverOutboxBatch(50);
+      const sentPaths = mail.sendGroupBookingEmail.mock.calls.map(([params]) => (params as { managePath: string }).managePath);
+      expect(sentPaths).toHaveLength(1 + PENDING_PASS_MANAGE_KEPT - 1);
+      expect(sentPaths).not.toContain(passManagePath(reissued[0]!));
+      expect(sentPaths).not.toContain(passManagePath(reissued[1]!));
+      for (const token of reissued.slice(2)) expect(sentPaths).toContain(passManagePath(token));
+      await expect(prisma.outboxMessage.count({ where: { status: "PENDING", payload: { path: ["bookingId"], equals: booked.booking.id } } })).resolves.toBe(0);
     });
 
     it("sends nothing for an unpublished group", async () => {

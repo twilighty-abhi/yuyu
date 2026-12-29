@@ -239,7 +239,7 @@ describe("the event group form body", () => {
 describe("counting event group booking requests", () => {
   it("counts a new booking and an existing one apart, and sorts refusals by reason", () => {
     expect(groupFormOutcome({ ok: true, data: { kind: "created", viewToken: "v", passes: [], waitlisted: [] } })).toBe("registered");
-    expect(groupFormOutcome({ ok: true, data: { kind: "existing", linkSent: false } })).toBe("existing");
+    expect(groupFormOutcome({ ok: true, data: { kind: "existing" } })).toBe("existing");
     expect(groupFormOutcome({ ok: false, error: "Registration for “Robot workshop” has closed." })).toBe("refusedClosed");
     expect(groupFormOutcome({ ok: false, error: "“Open stage” needs no registration: come along and show your pass at the door." })).toBe("refusedClosed");
     expect(groupFormOutcome({ ok: false, error: "One of the chosen events is no longer available. Refresh the page and try again." })).toBe("refusedClosed");

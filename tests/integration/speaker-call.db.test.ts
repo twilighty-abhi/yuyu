@@ -464,6 +464,34 @@ describe.sequential("call for speakers", () => {
     });
   });
 
+  describe("a proposal sent from an account", () => {
+    it("stays that account's when another account verifies the same address", async () => {
+      const { event, formats, callId } = await openCall();
+      identity.id = speakerId;
+      await submitProposalAction(proposalInput(event, {}, { formatId: formats[0]!.id }));
+      const own = await latestProposal(callId);
+      expect(own.userId).toBe(speakerId);
+      // The speaker's address later belongs to another, verified account (say, after the speaker changed theirs).
+      const other = await prisma.user.create({ data: { name: "Later owner", email: `later-owner-${suffix}@example.test`, emailVerified: new Date() } });
+      userIds.push(other.id);
+      await prisma.speakerProposal.update({ where: { id: own.id }, data: { submitterEmail: other.email! } });
+
+      expect(await loadOwnProposal(other.id, own.id)).toBeNull();
+      expect((await loadPublicSpeakerCall(orgASlug, event.slug, other.id))?.ownProposals.map((proposal) => proposal.id)).not.toContain(own.id);
+      identity.id = other.id;
+      expect(await updateProposalAction({ proposalId: own.id, proposal: { title: "Taken", abstract: "Taken.", formatId: formats[0]!.id } })).toMatchObject({ ok: false, error: "This proposal was not found." });
+      expect(await withdrawProposalAction({ proposalId: own.id })).toMatchObject({ ok: false });
+      const user = { name: other.name, email: other.email, emailVerified: other.emailVerified, createdAt: other.createdAt, mfaEnabledAt: null };
+      expect((await loadSpeakerProposals(prisma, { userId: other.id, user })).map((row) => row.title)).not.toContain(own.title);
+      expect(await deleteSpeakerProposalsOfAccount(prisma, { userId: other.id, email: other.email })).toBe(0);
+
+      // The account that sent it still has it.
+      expect(await loadOwnProposal(speakerId, own.id)).not.toBeNull();
+      await expect(prisma.speakerProposal.findUniqueOrThrow({ where: { id: own.id } })).resolves.toMatchObject({ status: own.status, title: own.title });
+      identity.id = "";
+    });
+  });
+
   describe("the receipt", () => {
     beforeEach(clearOutboxQueue);
 

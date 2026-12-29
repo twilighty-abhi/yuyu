@@ -97,7 +97,7 @@ in to sessions** is on. `POST /api/check-in/station/lists`:
 - `checkIn` with a `listId` or a `trackId` and a scanned or typed ticket or
   pass code only, never an RSVP id, so the station cannot add people it
   found by name;
-- `undo` with a `listId` and `rsvpId`, only on a list the station may use;
+- `undo` with a `listId` and `rsvpId`, only on a list the station may use, and only a check-in a station made in the last 10 minutes (`source = venue-station`); any other answers 409 with the station's undo refusal;
 - the waitlist Override only with the station's override switch;
 - answers with the list, the guest's name (the station scanned their own
   code), the time and the session title; no email, ticket token or answers.

@@ -44,7 +44,8 @@ Each check-in is saved on the device with the time it happened, and the box at t
 A few things wait for a connection:
 
 - **Undo** is turned off while offline. Undo mistakes once you're back online.
-- If someone undoes a guest's check-in after your device scanned them offline, your scan isn't applied when it syncs: the undo was the later decision. The device reports it as needing attention when it syncs. Check the guest in again if they really are there.
+- If someone undoes a guest's check-in after your device scanned them offline, your scan isn't applied when it syncs: the undo was the later decision. When it syncs, the desk shows why and removes it from the waiting check-ins; the Yuyu app keeps it in its list with the reason. Check the guest in again if they really are there.
+- That comparison uses the time on your device's clock. Keep the device's date and time set automatically: a clock that is a few minutes fast can let a scan through that was made just before someone's undo, and a slow clock can refuse a scan made just after one (check that guest in again).
 - Each device only knows about its own check-ins. If two devices are offline at once, a guest could be checked in on both. When they sync, whichever device syncs first records the check-in, and the other is treated as already checked in.
 - A ticket that isn't in the saved list (for example, someone who registered after you saved it) can't be checked in until you're online.
 - [Walk-ins](/help/check-in/walk-ins) need a connection. Offline, scanning a pass that isn't registered for the event says so, and nothing is saved to sync later.

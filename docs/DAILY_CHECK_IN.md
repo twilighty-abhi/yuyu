@@ -172,7 +172,12 @@ person and day. A roster saved before the event's check-in changed asks for
 the roster to be downloaded again before going offline. A queued check-in
 scanned before a later undo of the same person and day (in `CheckInEvent`)
 is not applied: it comes back in `failed` with "This check-in was undone
-after it was scanned offline…", like any other refused item.
+after it was scanned offline…" and is also in `completedMutationIds`, so
+the web desk drops it from its queue and shows the reason (the mobile route
+leaves it out of `completedMutationIds`, so the apps keep it with the
+reason). The scan time is the device's clock: one a few minutes fast can let
+a replay through that was scanned just before an undo, and a slow one can
+refuse a real scan made just after an undo.
 
 ### Check-in lists
 

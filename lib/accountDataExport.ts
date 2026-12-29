@@ -65,8 +65,8 @@ export type AccountExportSource = {
     answers: Array<AnswerValue & { fieldLabel: string }>;
   }>;
   /**
-   * Event-group bookings the user made while signed in, or whose contact
-   * email is the user's verified email (docs/EVENT_GROUPS.md). Optional so
+   * Event-group bookings the user made while signed in, or made signed out
+   * with the user's verified email as contact (docs/EVENT_GROUPS.md). Optional so
    * older callers keep working. Scan codes, view tokens and the manage token
    * hash are never read.
    */
@@ -413,7 +413,8 @@ export type AccountDataExport = ReturnType<typeof buildAccountDataExport>;
  * registry (lib/personalData/registry.ts): the owner model of each export
  * section loads it (lib/personalData/exportLoaders.ts). Every query is keyed
  * on `userId` (directly or through the user's own RSVP), except event-group
- * bookings, which also match the user's verified email as their contact.
+ * bookings, which also match the user's verified email as the contact of a
+ * booking made signed out.
  * Selects are explicit; no secret column is read.
  */
 export async function loadAccountExportSource(userId: string): Promise<AccountExportSource | null> {

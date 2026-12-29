@@ -167,7 +167,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `VerificationToken` | excluded (secrets) | delete (`mfa:`, `email-verification:`, `email-change:`, `keep-account:`, `reset:`, `guest-data:` identifiers; the `mfa-replay` and `email-provider-token:` rows are keyed digests tied to no person, and `pass-manage:` rows are reissued event-group manage links keyed by booking id, which expire) | – | expires |
 | `OrganisationInvite` | excluded | cascade (created); set null (used) | – | expires |
 | `Membership` | `memberships` (with the active custom role name) | cascade | – | while a member |
-| `PassBooking` | `passBookings` | anonymise | contact, account link, consent | group removal: consent; policy: anonymised |
+| `PassBooking` | `passBookings` (made by the account, or made signed out with its verified email as contact; never another account's booking) | anonymise | contact, account link, consent | group removal: consent; policy: anonymised |
 | `Pass` | in `passBookings` | anonymise | names, minor, age, guardian | group removal: minor, age, guardian; policy: with booking |
 | `PassAnswer` | in `passBookings` | anonymise | deleted | group removal and policy answers: deleted |
 | `EventBroadcast` | excluded | set null (sender) | – | event lifetime |

@@ -410,7 +410,8 @@ export async function deleteAccountNow(userId: string, now: Date = new Date()): 
     const [registrations, bookings] = await Promise.all([
       tx.rSVP.findMany({ where: { AND: [where, { guardianRsvpId: null }] }, select: { id: true, eventId: true, eventInstanceId: true } }),
       tx.passBooking.findMany({
-        where: { OR: [{ userId }, ...(user.emailVerified && email ? [{ contactEmail: { equals: email, mode: "insensitive" as const } }] : [])] },
+        // Another account's booking naming this address stays that account's (as in the export).
+        where: { OR: [{ userId }, ...(user.emailVerified && email ? [{ userId: null, contactEmail: { equals: email, mode: "insensitive" as const } }] : [])] },
         select: { id: true, eventGroupId: true },
       }),
     ]);

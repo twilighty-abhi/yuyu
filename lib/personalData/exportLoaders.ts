@@ -114,12 +114,18 @@ export async function loadCollaborations(client: PersonalDataClient, { userId }:
   });
 }
 
-/** Scan codes, view tokens and the manage token hash are never read. */
+/**
+ * Bookings the account made, and bookings made signed out whose contact is
+ * the account's verified email. A booking another account made belongs to
+ * that account (its passes may be someone else's children), even when it
+ * names this address as the contact. Scan codes, view tokens and the manage
+ * token hash are never read.
+ */
 export async function loadPassBookings(client: PersonalDataClient, { userId, user }: ExportContext): Promise<NonNullable<AccountExportSource["passBookings"]>> {
   // Booking contact emails are stored lower-cased (lib/core/groupPasses.ts).
   const contactEmail = user.emailVerified && user.email ? user.email.trim().toLowerCase() : null;
   return client.passBooking.findMany({
-    where: contactEmail ? { OR: [{ userId }, { contactEmail }] } : { userId },
+    where: contactEmail ? { OR: [{ userId }, { userId: null, contactEmail }] } : { userId },
     orderBy: { createdAt: "desc" },
     take,
     select: {

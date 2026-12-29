@@ -33,7 +33,7 @@ The list follows the same permissions as the built-in roles:
 
 Some permissions are greyed out and can never be in a custom role: deleting the organisation, setting the retention policy, handing over ownership, changing roles, managing API access, AI assistants, co-organisers, integrations and webhooks, and removing guests' personal details. They're kept for the owner (or for admins) because whoever holds them could give themselves more access, send guests' details somewhere outside Yuyu, or remove details for good. A custom role can never do more than an admin.
 
-Roles made before webhooks were kept for owners and admins may still list **Manage webhooks**, but it no longer gives anything. Webhooks set up by someone with such a role keep working: check them under **Settings** → **Webhooks**.
+Roles made before webhooks were kept for owners and admins may still list **Manage webhooks**, but it no longer gives anything. Webhooks set up by someone with such a role are paused before they send anything else, and show **Paused: needs review** under **Settings** → **Webhooks**: an owner or admin checks each one and turns it back on.
 
 A few combinations are worth knowing:
 

@@ -117,7 +117,8 @@ export function MemberRoleActions(props: {
   const who = memberName ?? "This person";
   // Only what needs a permission the new role takes away.
   const roleChangeStops = diff
-    ? stopsMessage({ integrations: diff.lost.includes("integrations.manage") ? setUp.integrations : 0, webhooks: diff.lost.includes("webhooks.manage") ? setUp.webhooks : 0 })
+    // Webhooks stop for anyone left with the Member role: no custom role gives webhooks.manage.
+    ? stopsMessage({ integrations: diff.lost.includes("integrations.manage") ? setUp.integrations : 0, webhooks: proposed?.role === "MEMBER" ? setUp.webhooks : 0 })
     : "";
   const removeStops = stopsMessage(setUp);
 

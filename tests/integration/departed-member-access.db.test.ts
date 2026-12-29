@@ -25,7 +25,8 @@ import { confirmEventCollaborator, createEventCollaboratorInvite, revokeEventCol
 import { createWebhookEndpoint, rotateWebhookSecret, setWebhookEndpointEnabled, updateWebhookEndpoint } from "@/app/actions/webhooks";
 import { createOrgInvite } from "@/app/actions/org-invites";
 import { memberStillHolds } from "@/lib/memberInviteCleanup";
-import { archiveOrganisationRole } from "@/lib/core/organisationRoles";
+import { archiveOrganisationRole, updateOrganisationRole } from "@/lib/core/organisationRoles";
+import { deliverWebhookNow } from "@/lib/webhooks/delivery";
 import { deleteAccountNow } from "@/lib/core/accountDeletion";
 import { loadCollaboratorGrantsForReview } from "@/lib/core/memberAccessCleanup";
 import { acceptEventCollaboratorInviteToken } from "@/lib/inviteAcceptance";
@@ -277,6 +278,58 @@ describe.sequential("what a member set up stops when they lose access", () => {
     expect(await endpointState(endpointId)).toBe("paused_creator");
     expect(await endpointState(colleagueEndpointId)).toBe("enabled");
     expect((await latestAudit("MEMBERSHIP_ROLE_CHANGED", { targetId: (await prisma.membership.findFirstOrThrow({ where: { organisationId: orgId, userId: admin.id } })).id }))?.metadata).toMatchObject({ webhooksPaused: 1 });
+  });
+
+  it("archiving a custom role pauses the webhooks its members created with it", async () => {
+    // A role saved while webhooks.manage was grantable, and an endpoint its holder made then.
+    const role = await prisma.organisationRole.create({ data: { organisationId: orgId, name: `Hooks archive ${suffix}`, description: "", permissions: ["webhooks.manage"] } });
+    const member = await makeMember("role-holder", "MEMBER", orgId, role.id);
+    const endpointId = await endpointBy(member.id);
+    const colleagueEndpointId = await endpointBy(stayingAdminId);
+    await expect(archiveOrganisationRole({ organisationId: orgId, actorUserId: ownerId }, { roleId: role.id })).resolves.toMatchObject({ ok: true, data: { members: 1 } });
+    expect(await endpointState(endpointId)).toBe("paused_creator");
+    expect(await endpointState(colleagueEndpointId)).toBe("enabled");
+    expect((await latestAudit("ORGANISATION_ROLE_ARCHIVED", { targetId: role.id }))?.metadata).toMatchObject({ webhooksPaused: 1 });
+  });
+
+  it("editing a custom role, or moving its holder to another one, pauses the webhooks the holder answers for", async () => {
+    const role = await prisma.organisationRole.create({ data: { organisationId: orgId, name: `Hooks edit ${suffix}`, description: "", permissions: ["webhooks.manage", "analytics.view"] } });
+    const edited = await makeMember("role-edited", "MEMBER", orgId, role.id);
+    const editedEndpoint = await endpointBy(edited.id);
+    const current = await prisma.organisationRole.findUniqueOrThrow({ where: { id: role.id } });
+    // The diff the owner sees shows nothing about webhooks (they were never effectively held), but the endpoint stops.
+    const updated = await updateOrganisationRole({ organisationId: orgId, actorUserId: ownerId }, { roleId: role.id, name: current.name, description: "", permissions: ["analytics.view", "members.invite"], expectedUpdatedAt: current.updatedAt });
+    expect(updated).toMatchObject({ ok: true, data: { lost: [], members: 1 } });
+    expect(await endpointState(editedEndpoint)).toBe("paused_creator");
+    expect((await latestAudit("ORGANISATION_ROLE_UPDATED", { targetId: role.id }))?.metadata).toMatchObject({ webhooksPaused: 1 });
+
+    const other = await prisma.organisationRole.create({ data: { organisationId: orgId, name: `Hooks other ${suffix}`, description: "", permissions: ["analytics.view"] } });
+    const moved = await makeMember("role-moved", "MEMBER", orgId, role.id);
+    const movedEndpoint = await endpointBy(moved.id);
+    identity.id = ownerId;
+    await expect(updateMemberRole({ organisationSlug: orgSlug, targetUserId: moved.id, role: "MEMBER", customRoleId: other.id })).resolves.toEqual({ ok: true });
+    expect(await endpointState(movedEndpoint)).toBe("paused_creator");
+  });
+
+  it("pauses at send time an endpoint whose creator no longer manages webhooks, instead of delivering", async () => {
+    const role = await prisma.organisationRole.create({ data: { organisationId: orgId, name: `Hooks send ${suffix}`, description: "", permissions: ["webhooks.manage"] } });
+    const holder = await makeMember("send-holder", "MEMBER", orgId, role.id);
+    const endpointId = await endpointBy(holder.id);
+    const delivery = await prisma.webhookDelivery.findFirstOrThrow({ where: { endpointId } });
+    const before = await prisma.outboxMessage.count({ where: { kind: "member-access-notice", organisationId: orgId } });
+    await expect(deliverWebhookNow(delivery.id)).resolves.toMatchObject({ ok: false, error: "Endpoint paused", statusCode: null });
+    expect(await endpointState(endpointId)).toBe("paused_creator");
+    expect(await prisma.webhookDelivery.findUniqueOrThrow({ where: { id: delivery.id } })).toMatchObject({ status: WebhookDeliveryStatus.FAILED, lastError: "Endpoint paused", lastStatusCode: null });
+    expect((await latestAudit("WEBHOOK_ENDPOINT_PAUSED", { targetId: endpointId }))?.metadata).toMatchObject({ automatic: true, reason: "creator_role_changed" });
+    // The other owners are told, as for any role change that paused something.
+    expect(await prisma.outboxMessage.count({ where: { kind: "member-access-notice", organisationId: orgId } })).toBeGreaterThan(before);
+
+    // An endpoint an admin answers for is checked and left alone (it goes on to the network step).
+    const adminEndpoint = await endpointBy(stayingAdminId);
+    const adminDelivery = await prisma.webhookDelivery.findFirstOrThrow({ where: { endpointId: adminEndpoint } });
+    const sent = await deliverWebhookNow(adminDelivery.id);
+    expect(sent?.error).not.toBe("Endpoint paused");
+    expect(await endpointState(adminEndpoint)).toBe("enabled");
   });
 
   it("deleting an account stops what the person set up in the organisations they were still in", async () => {

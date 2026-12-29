@@ -180,6 +180,11 @@ function isPublicFile(pathname: string): boolean {
     || /^\/(?:brand|landing|help)\/(?:[\w-][\w.-]*\/)*[\w-]+\.(?:png|svg|ttf|txt|webp|jpe?g)$/.test(pathname);
 }
 
+/** `/.well-known/` route handlers (app links, security.txt, OAuth metadata): not HTML, and each sets its own caching. */
+function isWellKnownFile(pathname: string): boolean {
+  return pathname.startsWith("/.well-known/");
+}
+
 /** Generated share images (`/{org}/{event}/opengraph-image`, `twitter-image`): rendered per request, cached by their route. */
 function isMetadataImage(pathname: string): boolean {
   return /\/(?:opengraph|twitter)-image(?:-[\w-]+)?$/.test(pathname);
@@ -427,18 +432,18 @@ export async function proxy(request: NextRequest) {
   // docs/HACKATHON.md), signed-in areas and any signed-in request must never
   // be stored by a browser or shared cache. This header replaces Next's own
   // `private, no-store` in production, so say it here.
-  // Other pages get `no-transform`: Cloudflare Email Address Obfuscation
-  // injects an unsigned decoder script after this CSP has been generated, and
-  // the per-request nonce policy blocks it, so intermediaries must not
-  // transform application HTML. Public files and generated share images
-  // keep the caching Next and their route give them, except the
-  // service worker, which must never be cached after a deployment.
-  if (isNoStorePage(pathname) || hasSessionCookie(request)) {
-    response.headers.set("Cache-Control", "private, no-cache, no-store, max-age=0, must-revalidate, no-transform");
-  } else if (pathname === "/sw.js") {
+  // Every other page carries this request's CSP nonce, so it is never stored
+  // either: a stored copy would hand one nonce to every visitor. Pages also
+  // get `no-transform`: Cloudflare Email Address Obfuscation injects an
+  // unsigned decoder script after this CSP has been generated, and the
+  // per-request nonce policy blocks it, so intermediaries must not transform
+  // application HTML. Public files, generated share images and the
+  // `/.well-known/` files keep the caching Next and their route give them,
+  // except the service worker, which must never be cached after a deployment.
+  if (pathname === "/sw.js") {
     response.headers.set("Cache-Control", "no-cache, no-store, must-revalidate, no-transform");
-  } else if (!isPublicFile(pathname) && !isMetadataImage(pathname)) {
-    response.headers.set("Cache-Control", "no-transform");
+  } else if (isNoStorePage(pathname) || hasSessionCookie(request) || (!isPublicFile(pathname) && !isMetadataImage(pathname) && !isWellKnownFile(pathname))) {
+    response.headers.set("Cache-Control", "private, no-cache, no-store, max-age=0, must-revalidate, no-transform");
   }
   if (!isEmbedPage) {
     response.headers.set("X-Frame-Options", "DENY");

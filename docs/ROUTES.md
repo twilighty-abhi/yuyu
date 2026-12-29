@@ -11,7 +11,7 @@ Dynamic segments are shown as `:name` for readability.
 | `/` | Landing page, or a 307 redirect to the super-admin's same-site home page path when one is set (Super admin → Settings → Branding and home page) |
 | `/about`, `/features` | Product story and feature overview |
 | `/privacy`, `/terms` | Privacy policy and terms of use |
-| `/help`, `/help/:section/:article` | In-app help centre built from `content/help` (see `content/help/README.md`); it replaces the PDF user manual. Public sections for everyone; "Connecting other tools" only for owners and admins of any organisation, "Instance administration" only for the super-admin, otherwise a real 404 (as is any unknown path). Shared-cacheable for signed-out visitors, `private, no-store` with a session cookie |
+| `/help`, `/help/:section/:article` | In-app help centre built from `content/help` (see `content/help/README.md`); it replaces the PDF user manual. Public sections for everyone; "Connecting other tools" only for owners and admins of any organisation, "Instance administration" only for the super-admin, otherwise a real 404 (as is any unknown path). `private, no-store`, like every page (each carries its request's CSP nonce) |
 | `/discover` | Paginated public event discovery |
 | `/search` | Public event search UI |
 | `/:orgSlug` | Public organisation page. A slug equal to a first-level route or public folder, a few other reserved words, or starting with `api` or `favicon` cannot be registered (`lib/reservedSlugs.ts`, checked in `createOrganisation` and the form's availability check; `tests/unit/reserved-slugs.test.ts` fails when a new top-level route is not reserved). Organisations created before a word was reserved keep their slug |

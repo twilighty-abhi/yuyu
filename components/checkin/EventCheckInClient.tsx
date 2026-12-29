@@ -52,6 +52,7 @@ import {
   removeQueuedOfflineCheckIns,
   saveOfflineRoster,
   completedOfflineQueueIds,
+  offlineSyncAttentionMessage,
   isQueuedOffline,
   markOfflineCheckIn,
   offlineCheckedInAt,
@@ -100,6 +101,8 @@ export type CheckInRecentRow = {
   displayName: string;
   email: string | null;
   checkedInAt: string;
+  /** Station mode: whether the door station may undo this check-in; Undo is hidden otherwise. */
+  stationMayUndo?: boolean;
 };
 type StationResponse =
   | { ok: true; data: CheckInPreviewData & CheckInResultData & Partial<WalkInResultData> & { rows: LookupRow[]; walkInRemoved?: boolean } }
@@ -388,16 +391,18 @@ export function EventCheckInClient(props: {
       await refreshOfflineState();
       router.refresh();
       const waiting = res.data!.failed.filter((item) => item.error === OFFLINE_SYNC_RATE_LIMITED).length;
-      const attention = res.data!.failed.length - waiting;
-      if (attention > 0) {
-        showToast(`${attention} check-in${attention === 1 ? "" : "s"} need attention.`, "warning");
+      // Each reason is shown (a check-in undone after the scan says so), with the guest's name from the saved list.
+      const names = new Map((offlineRoster?.rows ?? []).map((row) => [row.rsvpId, row.displayName] as const));
+      const attention = offlineSyncAttentionMessage(res.data!.failed, names, OFFLINE_SYNC_RATE_LIMITED);
+      if (attention) {
+        showToast(attention, "warning", null, 12_000);
       } else if (waiting > 0) {
         showToast(`${waiting} check-in${waiting === 1 ? "" : "s"} will sync in a minute.`, "info");
       } else {
         showToast("Offline check-ins synced.", "success");
       }
     });
-  }, [eventId, organisationSlug, refreshOfflineState, router, showToast]);
+  }, [eventId, offlineRoster, organisationSlug, refreshOfflineState, router, showToast]);
 
   const clearOfflineRoster = useCallback(() => {
     startTransition(async () => {
@@ -1080,6 +1085,13 @@ export function EventCheckInClient(props: {
     }
   };
 
+  /**
+   * The door station may undo only check-ins a station made in the last 10
+   * minutes; the server marks those rows (`stationMayUndo`), and Undo is
+   * hidden on the others. The signed-in desk can undo any check-in.
+   */
+  const canUndo = (row: { stationMayUndo?: boolean }) => !stationMode || row.stationMayUndo === true;
+
   const onUndo = (rsvpId: string, onDone?: () => void) => {
     startTransition(async () => {
       const res = stationMode ? await stationRequest("undo", { rsvpId }) : await undoCheckIn({ organisationSlug, eventId, rsvpId, ...dayInput });
@@ -1352,7 +1364,7 @@ export function EventCheckInClient(props: {
                       </div>
                     </div>
                     {row.checkedInAt ? (
-                      <Button size="sm" variant="quiet" onClick={() => onUndo(row.rsvpId)} disabled={pending || !isOnline} aria-label={`Undo check-in for ${row.displayName}`}>Undo</Button>
+                      canUndo(row) ? <Button size="sm" variant="quiet" onClick={() => onUndo(row.rsvpId)} disabled={pending || !isOnline} aria-label={`Undo check-in for ${row.displayName}`}>Undo</Button> : null
                     ) : (
                       <Button size="sm" variant="primary" onClick={() => checkInRow(row, override)} disabled={pending} aria-describedby={`lookup-name-${row.rsvpId}`}>Check in</Button>
                     )}
@@ -1563,7 +1575,7 @@ export function EventCheckInClient(props: {
                     {r.email ? <p className="truncate text-sm text-ink-muted" title={r.email}>{r.email}</p> : null}
                     <p className="text-caption text-ink-muted"><CheckInTimestamp value={r.checkedInAt} /></p>
                   </div>
-                  <Button size="sm" variant="quiet" onClick={() => onUndo(r.rsvpId)} disabled={pending || !isOnline}>Undo check-in</Button>
+                  {canUndo(r) ? <Button size="sm" variant="quiet" onClick={() => onUndo(r.rsvpId)} disabled={pending || !isOnline}>Undo check-in</Button> : null}
                 </li>
               ))}
             </ul>
@@ -1584,7 +1596,7 @@ export function EventCheckInClient(props: {
                       <TD className="text-ink-secondary">{r.email ?? "—"}</TD>
                       <TD className="text-ink-secondary"><CheckInTimestamp value={r.checkedInAt} /></TD>
                       <TD className="text-right">
-                        <Button size="sm" variant="quiet" onClick={() => onUndo(r.rsvpId)} disabled={pending || !isOnline} aria-label={`Undo check-in for ${r.displayName}`}>Undo</Button>
+                        {canUndo(r) ? <Button size="sm" variant="quiet" onClick={() => onUndo(r.rsvpId)} disabled={pending || !isOnline} aria-label={`Undo check-in for ${r.displayName}`}>Undo</Button> : null}
                       </TD>
                     </TR>
                   ))}

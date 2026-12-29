@@ -36,6 +36,7 @@ vi.mock("@/lib/checkInStation", () => ({
   earlierStationUnlockKey: () => null,
   STATION_UNDO_WINDOW_MS: 600_000,
   STATION_UNDO_REFUSED: "refused",
+  stationUndoSince: () => new Date(0),
   verifyStationPin: vi.fn().mockResolvedValue(true),
 }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ value: "proof" }) }) }));

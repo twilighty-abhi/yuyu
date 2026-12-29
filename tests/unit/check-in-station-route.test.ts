@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   updateMany: vi.fn(),
   checkInEventCreate: vi.fn(),
   checkInEventFindFirst: vi.fn(),
+  checkInEventFindMany: vi.fn(),
   transaction: vi.fn(),
   rateLimit: vi.fn(),
   createProof: vi.fn(),
@@ -24,7 +25,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/db", () => ({ prisma: {
   event: { findFirst: mocks.eventFind },
   rSVP: { findFirst: mocks.rsvpFindFirst, findUnique: mocks.rsvpFindUnique, findMany: mocks.rsvpFindMany },
-  checkInEvent: { create: mocks.checkInEventCreate },
+  checkInEvent: { create: mocks.checkInEventCreate, findMany: mocks.checkInEventFindMany },
   $transaction: mocks.transaction,
 } }));
 vi.mock("@/lib/rateLimit", () => ({
@@ -45,6 +46,7 @@ vi.mock("@/lib/checkInStation", async (importOriginal) => {
     isStationExpired: actual.isStationExpired,
     STATION_UNDO_WINDOW_MS: actual.STATION_UNDO_WINDOW_MS,
     STATION_UNDO_REFUSED: actual.STATION_UNDO_REFUSED,
+    stationUndoSince: actual.stationUndoSince,
     CHECK_IN_STATION_COOKIE: "station-proof",
     createCheckInStationProof: mocks.createProof,
     hasValidCheckInStationProof: () => true,
@@ -106,6 +108,7 @@ beforeEach(() => {
   mocks.releaseHit.mockResolvedValue(undefined);
   mocks.audit.mockResolvedValue({});
   mocks.earlierUnlock.mockReturnValue(null);
+  mocks.checkInEventFindMany.mockResolvedValue([]);
   mocks.auth.mockResolvedValue(null);
   mocks.canAccessEvent.mockResolvedValue(false);
   mocks.transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => callback({
@@ -207,7 +210,7 @@ describe("venue check-in station route", () => {
     const response = await POST(request("recent", { cursor: `${at.getTime() + 1000}.rsvp_9` }));
     expect(response.status).toBe(200);
     // Emails are masked at the station (lib/stationPrivacy.ts).
-    expect(await response.json()).toEqual({ ok: true, data: { rows: [{ rsvpId: "rsvp_2", displayName: "Grace", email: "g•••@example.test", checkedInAt: at.toISOString() }], nextCursor: null } });
+    expect(await response.json()).toEqual({ ok: true, data: { rows: [{ rsvpId: "rsvp_2", displayName: "Grace", email: "g•••@example.test", checkedInAt: at.toISOString(), stationMayUndo: false }], nextCursor: null } });
     expect(mocks.rsvpFindMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ eventId: "event_1", checkedInAt: { not: null } }),
       orderBy: [{ checkedInAt: "desc" }, { id: "desc" }],
@@ -366,7 +369,8 @@ describe("venue check-in station route", () => {
     // Its own allowance, keyed by the device and the PIN version; never the event's or the address's.
     expect(mocks.recordHit).toHaveBeenCalledWith("checkinStationPinIpFailures", "device:station:event_1:device_1:event:event_1:v2");
     expect(mocks.recordHit).not.toHaveBeenCalledWith("checkinStationPinFailures", expect.anything());
-    expect(mocks.rateLimit).not.toHaveBeenCalledWith("checkinStationUnlockIp", expect.anything());
+    // The per-address unlock limit still comes first, for every requester.
+    expect(mocks.rateLimit.mock.calls[0]).toEqual(["checkinStationUnlockIp", "ip:203.0.113.9"]);
 
     mocks.recordHit.mockClear();
     mocks.earlierUnlock.mockReturnValue(null);
@@ -421,5 +425,22 @@ describe("venue check-in station route", () => {
     const own = await POST(request("undo", { rsvpId: rsvp.id }));
     expect(own.status).toBe(200);
     expect(mocks.checkInEventCreate).toHaveBeenCalledWith({ data: expect.objectContaining({ action: "CHECK_IN_UNDONE", source: "venue-station" }) });
+  });
+  it("counts every unlock against its address first, and reads the session whether or not there is a station", async () => {
+    mocks.rateLimit.mockImplementation(async (bucket: string) => bucket !== "checkinStationUnlockIp");
+    expect((await POST(request("unlock", { pin: "12345678" }))).status).toBe(429);
+    expect(mocks.earlierUnlock).not.toHaveBeenCalled();
+    expect(mocks.auth).not.toHaveBeenCalled();
+    expect(mocks.eventFind).toHaveBeenCalledTimes(1);
+
+    mocks.rateLimit.mockResolvedValue(true);
+    mocks.verifyPin.mockResolvedValue(false);
+    mocks.auth.mockResolvedValue({ user: { id: "user_1" } });
+    mocks.eventFind.mockResolvedValueOnce({ ...event, checkInStationPinHash: null });
+    expect((await POST(request("unlock", { pin: "12345678" }))).status).toBe(401);
+    // The same session read and access check as at a live station; the answer is ignored.
+    expect(mocks.auth).toHaveBeenCalledTimes(1);
+    expect(mocks.canAccessEvent).toHaveBeenCalledTimes(1);
+    expect(mocks.recordHit).toHaveBeenCalledWith("checkinStationPinIpFailures", expect.stringMatching(/^ip:203\.0\.113\.9:event:s[0-9a-f]{24}:v0$/));
   });
 });

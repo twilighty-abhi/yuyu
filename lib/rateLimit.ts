@@ -235,11 +235,11 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // before, and signed-in check-in staff, neither count nor are refused
   // here: they have their own allowance below.
   checkinStationPinFailures: { max: 50, windowMs: 60 * 60_000 },
-  // The same, per client address: a tenth of the event ceiling, so it takes
+  // The same, per client address: a fifth of the event ceiling, so it takes
   // many addresses to lock a station for everyone. Also the own allowance
   // of a device that unlocked before (keyed by its signed device id) and of
   // a signed-in check-in staff member (keyed by account).
-  checkinStationPinIpFailures: { max: 5, windowMs: 60 * 60_000 },
+  checkinStationPinIpFailures: { max: 10, windowMs: 60 * 60_000 },
   // Station unlock attempts per client address across every event, existing
   // or not: bounds the bcrypt work one address can cause by inventing event
   // addresses, the same way whether or not a station exists.

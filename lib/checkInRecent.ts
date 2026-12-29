@@ -16,7 +16,14 @@ export const RECENT_CHECK_INS_PAGE_SIZE = 25;
 
 export const recentCheckInsCursorSchema = z.string().trim().max(160).nullable().optional();
 
-export type RecentCheckInRow = { rsvpId: string; displayName: string; email: string | null; checkedInAt: string };
+export type RecentCheckInRow = {
+  rsvpId: string;
+  displayName: string;
+  email: string | null;
+  checkedInAt: string;
+  /** The PIN door station only: whether it may undo this check-in (`stationUndoableIds`), so it shows **Undo** only then. */
+  stationMayUndo?: boolean;
+};
 export type RecentCheckInsPage = { rows: RecentCheckInRow[]; nextCursor: string | null };
 
 function label(r: { user: { name: string | null; email: string | null } | null; guestName: string | null; guestEmail: string | null }) {
@@ -67,4 +74,39 @@ export async function listRecentCheckIns(eventId: string, cursor?: string | null
     rows: page.map((r) => ({ rsvpId: r.id, displayName: label(r), email: r.user?.email ?? r.guestEmail, checkedInAt: r.checkedInAt!.toISOString() })),
     nextCursor: rsvps.length > RECENT_CHECK_INS_PAGE_SIZE && last?.checkedInAt ? encodeTimeCursor({ at: last.checkedInAt, id: last.id }) : null,
   };
+}
+
+/**
+ * Which of these check-ins the PIN door station may undo: those a door
+ * station made at or after `since` (the station's undo rule,
+ * `UndoParams.stationSince` in lib/checkInMutations.ts). Only tells the
+ * station where to show **Undo**; the undo itself checks again under the
+ * row lock. For a whole-event check-in, the station's history row of that
+ * check-in has the same time as `RSVP.checkedInAt`; a per-day one is read
+ * from its day row.
+ */
+export async function stationUndoableIds(eventId: string, rows: readonly { rsvpId: string; checkedInAt: string | null }[], day: string | null, since: Date): Promise<Set<string>> {
+  const recent = rows.filter((row) => row.checkedInAt && new Date(row.checkedInAt).getTime() >= since.getTime());
+  if (recent.length === 0) return new Set();
+  const ids = recent.map((row) => row.rsvpId);
+  if (day) {
+    if (!isCheckInDayDate(day)) return new Set();
+    const dayRows = await prisma.rsvpDayCheckIn.findMany({
+      where: { eventId, rsvpId: { in: ids }, day: checkInDayToDbDate(day), source: "venue-station", checkedInAt: { gte: since } },
+      select: { rsvpId: true },
+    });
+    return new Set(dayRows.map((row) => row.rsvpId));
+  }
+  const made = await prisma.checkInEvent.findMany({
+    where: { rsvpId: { in: ids }, rsvp: { eventId }, action: "CHECKED_IN", source: "venue-station", day: null, occurredAt: { gte: since } },
+    select: { rsvpId: true, occurredAt: true },
+  });
+  const current = new Map(recent.map((row) => [row.rsvpId, new Date(row.checkedInAt!).getTime()]));
+  return new Set(made.filter((row) => row.rsvpId && current.get(row.rsvpId) === row.occurredAt.getTime()).map((row) => row.rsvpId!));
+}
+
+/** Recent check-in or search rows with the station's `stationMayUndo` set. */
+export async function withStationUndo<R extends { rsvpId: string; checkedInAt: string | null }>(eventId: string, rows: R[], day: string | null, since: Date): Promise<Array<R & { stationMayUndo: boolean }>> {
+  const allowed = await stationUndoableIds(eventId, rows, day, since);
+  return rows.map((row) => ({ ...row, stationMayUndo: allowed.has(row.rsvpId) }));
 }

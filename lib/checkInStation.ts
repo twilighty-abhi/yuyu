@@ -45,6 +45,11 @@ export function isStationExpired(event: { endDateTime: Date }, now: Date | numbe
  */
 export const STATION_UNDO_WINDOW_MS = 10 * 60 * 1000;
 
+/** The start of that window: check-ins a station made at or after it can be undone there. */
+export function stationUndoSince(now = Date.now()): Date {
+  return new Date(now - STATION_UNDO_WINDOW_MS);
+}
+
 /** The station's answer to an undo outside that rule. */
 export const STATION_UNDO_REFUSED = "The door station can only undo check-ins it made in the last 10 minutes. Ask an organiser to undo this one at the check-in desk.";
 

@@ -657,6 +657,8 @@ export type LookupRow = {
   attendance?: AttendanceState | null;
   /** Per-day events only: the first entry on any day. `checkedInAt` is then the chosen day's. */
   firstCheckedInAt?: string | null;
+  /** The PIN door station only: whether it may undo this check-in (`stationUndoableIds`). */
+  stationMayUndo?: boolean;
 };
 
 export type OfflineCheckInRosterRow = LookupRow & {
@@ -851,7 +853,10 @@ export type OfflineSyncResult = {
   /**
    * The queued entries (by `clientMutationId`) that are done: synced or
    * already checked in. With per-day check-in one person can be queued for
-   * two days in one batch, so clients clear their queue by this list.
+   * two days in one batch, so clients clear their queue by this list. An
+   * entry refused for good because the check-in was undone after the scan
+   * (`OFFLINE_CHECK_IN_UNDONE_LATER`) is done too, and is also in `failed`
+   * with that reason.
    */
   completedMutationIds: string[];
 };
@@ -961,10 +966,13 @@ export async function syncOfflineCheckInsForUser(
   // is the later decision. Compared with the latest undo of the same person
   // (and day) in the door log, from one set-based read.
   const undoneAt = await latestUndoTimes(notYetDone.map((item) => item.rsvpId));
+  // The item is settled (listed in `completedMutationIds`, so the desk drops
+  // it from its queue) and also reported in `failed` with the reason.
   const toCommit = notYetDone.filter((item) => {
     const undone = undoneAt.get(`${item.rsvpId}:${item.day ?? ""}`);
     if (!undone || undone.getTime() < item.checkedInAt.getTime()) return true;
-    item.fail(OFFLINE_CHECK_IN_UNDONE_LATER);
+    failed.push({ rsvpId: item.rsvpId, error: OFFLINE_CHECK_IN_UNDONE_LATER, clientMutationId: item.checkIn.clientMutationId, ...(item.day ? { day: item.day } : {}) });
+    completedMutationIds.push(item.checkIn.clientMutationId);
     return false;
   });
 

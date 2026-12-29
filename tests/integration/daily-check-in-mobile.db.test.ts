@@ -17,7 +17,7 @@ vi.mock("@/lib/ticketCheckInEvents", () => ({ publishTicketCheckedIn: vi.fn() })
 
 import { prisma } from "@/lib/db";
 import { currentCheckInDay, eventCheckInDays } from "@/lib/checkInDays";
-import { downloadOfflineCheckInRosterForUser, syncOfflineCheckInsForUser } from "@/lib/core/checkin";
+import { downloadOfflineCheckInRosterForUser, OFFLINE_CHECK_IN_UNDONE_LATER, syncOfflineCheckInsForUser, undoCheckInForUser } from "@/lib/core/checkin";
 import { POST as login } from "@/app/api/mobile/v1/auth/login/route";
 import { GET as eventDetail } from "@/app/api/mobile/v1/orgs/[orgSlug]/events/[eventId]/route";
 import { GET as guestList } from "@/app/api/mobile/v1/orgs/[orgSlug]/events/[eventId]/guests/route";
@@ -216,5 +216,28 @@ describe("mobile API per-day fields", () => {
     });
     expect(result.ok && result.data!.failed).toEqual([{ rsvpId: ids.cy, clientMutationId: "m-cy-future", day: days[2]!.date, error: "You can't check in for a future day." }]);
     expect(await prisma.rsvpDayCheckIn.count({ where: { rsvpId: ids.cy, day: new Date(`${days[2]!.date}T00:00:00Z`) } })).toBe(0);
+  });
+  it("keeps an offline check-in undone after its scan queued in the app, with the reason, while the web desk settles it", async () => {
+    const eve = await guest(ids.daily, `Eve${suffix.slice(0, 4)}`);
+    const today = currentCheckInDay(dailyEvent).date;
+    const item = (id: string) => ({ rsvpId: eve, checkedInAt: recent(60_000).toISOString(), day: today, clientMutationId: id });
+    const first = await (await sync(post(`${base(ids.daily)}/check-in/sync`, { checkIns: [item("m-eve-0001")] }), at(ids.daily))).json();
+    expect(first).toMatchObject({ ok: true, data: { syncedIds: [eve] } });
+    expect(await undoCheckInForUser(ids.owner, { organisationSlug: orgSlug, eventId: ids.daily, rsvpId: eve, day: today })).toMatchObject({ ok: true });
+    // The app: in `failed` with the reason, not in `completedMutationIds`, so it stays queued (contract 1.1.0).
+    const again = await (await sync(post(`${base(ids.daily)}/check-in/sync`, { checkIns: [item("m-eve-0001")] }), at(ids.daily))).json();
+    expect(again.data).toEqual({ syncedIds: [], alreadyCheckedInIds: [], failed: [{ rsvpId: eve, clientMutationId: "m-eve-0001", day: today, error: OFFLINE_CHECK_IN_UNDONE_LATER }], completedMutationIds: [] });
+    // The web desk (the core): settled as well, so it leaves the browser's queue.
+    const web = await syncOfflineCheckInsForUser(ids.owner, { organisationSlug: orgSlug, eventId: ids.daily, checkIns: [item("m-eve-0001")] });
+    expect(web.ok && web.data!.completedMutationIds).toEqual(["m-eve-0001"]);
+    expect(await prisma.rsvpDayCheckIn.count({ where: { rsvpId: eve } })).toBe(0);
+
+    // An event without per-day check-in keeps the 1.0.0 shape.
+    const plainGuest = await guest(ids.plain, `Fay${suffix.slice(0, 4)}`);
+    const plainItem = { rsvpId: plainGuest, checkedInAt: recent(60_000).toISOString(), clientMutationId: "m-fay-0001" };
+    await sync(post(`${base(ids.plain)}/check-in/sync`, { checkIns: [plainItem] }), at(ids.plain));
+    expect(await undoCheckInForUser(ids.owner, { organisationSlug: orgSlug, eventId: ids.plain, rsvpId: plainGuest })).toMatchObject({ ok: true });
+    const plainAgain = await (await sync(post(`${base(ids.plain)}/check-in/sync`, { checkIns: [plainItem] }), at(ids.plain))).json();
+    expect(plainAgain.data).toEqual({ syncedIds: [], alreadyCheckedInIds: [], failed: [{ rsvpId: plainGuest, error: OFFLINE_CHECK_IN_UNDONE_LATER }] });
   });
 });

@@ -39,9 +39,11 @@ vi.mock("@/components/checkin/CheckInStationUnlock", () => ({ CheckInStationUnlo
 
 import { prisma } from "@/lib/db";
 import { POST as stationPost } from "@/app/api/check-in/station/route";
+import { POST as stationListsPost } from "@/app/api/check-in/station/lists/route";
 import VenueCheckInStationPage from "@/app/[orgSlug]/[eventSlug]/check-in/page";
 import { CHECK_IN_STATION_SESSION_MS, createCheckInStationProof, STATION_UNDO_REFUSED } from "@/lib/checkInStation";
 import { commitCheckInProjection } from "@/lib/checkInMutations";
+import { commitListCheckIn } from "@/lib/checkInListMutations";
 import { OFFLINE_CHECK_IN_UNDONE_LATER, syncOfflineCheckInsForUser, undoCheckInForUser } from "@/lib/core/checkin";
 import { addStandaloneWalkIn } from "@/lib/core/standaloneWalkIns";
 import { eventCheckInDays } from "@/lib/checkInDays";
@@ -160,6 +162,20 @@ describe("door station page", () => {
     stationCookie.value = createCheckInStationProof(live.id, live.checkInStationSecretVersion);
     expect(await unlockForm(live.slug)).toBeNull();
   });
+
+  it("never reads the database for a missing, forged or expired proof", async () => {
+    const live = await makeEvent();
+    const lookup = vi.spyOn(prisma.event, "findFirst");
+    try {
+      for (const cookie of ["", "garbage", `${createCheckInStationProof(live.id, live.checkInStationSecretVersion)}x`, createCheckInStationProof(live.id, live.checkInStationSecretVersion, Date.now() - CHECK_IN_STATION_SESSION_MS - 1)]) {
+        stationCookie.value = cookie;
+        expect(await unlockForm(live.slug)).toEqual({ organisationSlug: orgSlug, eventSlug: live.slug });
+      }
+      expect(lookup).not.toHaveBeenCalled();
+    } finally {
+      lookup.mockRestore();
+    }
+  });
 });
 
 describe("door station wrong-PIN lock", () => {
@@ -235,6 +251,47 @@ describe("door station undo", () => {
     expect(await asStation(event, { action: "undo", rsvpId: earlier.body.data.rsvpId })).toEqual({ status: 200, body: { ok: true, data: { walkInRemoved: false } } });
   });
 
+  it("marks Recent check-ins and search results the station may undo", async () => {
+    const event = await makeEvent();
+    const own = await guest(event.id, "Own Scan");
+    const desk = await guest(event.id, "Desk Scan");
+    const old = await guest(event.id, "Old Scan");
+    expect((await asStation(event, { action: "checkInRsvp", rsvpId: own.id })).status).toBe(200);
+    await commitCheckInProjection({ rsvpId: desk.id, actorUserId: users.owner, source: "online", checkedInAt: new Date(), force: false });
+    await commitCheckInProjection({ rsvpId: old.id, actorUserId: null, source: "venue-station", checkedInAt: new Date(Date.now() - 11 * 60_000), force: false });
+    const flags = (rows: Array<{ rsvpId: string; stationMayUndo: boolean }>) => Object.fromEntries(rows.map((row) => [row.rsvpId, row.stationMayUndo]));
+    const boot = await asStation(event, { action: "bootstrap" });
+    expect(flags(boot.body.data.recent)).toEqual({ [own.id]: true, [desk.id]: false, [old.id]: false });
+    const page = await asStation(event, { action: "recent" });
+    expect(flags(page.body.data.rows)).toEqual({ [own.id]: true, [desk.id]: false, [old.id]: false });
+    const found = await asStation(event, { action: "lookup", query: "Scan" });
+    expect(flags(found.body.data.rows)).toEqual({ [own.id]: true, [desk.id]: false, [old.id]: false });
+  });
+
+  it("undoes list and room check-ins only when a station made them in the last 10 minutes", async () => {
+    const event = await makeEvent();
+    const list = await prisma.checkInList.create({ data: { eventId: event.id, name: `Swag ${suffix}`, stationEnabled: true } });
+    const listCall = async (body: Record<string, unknown>) => {
+      stationCookie.value = createCheckInStationProof(event.id, event.checkInStationSecretVersion);
+      const response = await stationListsPost(new Request("https://lab.example.test/api/check-in/station/lists", { method: "POST", headers: { "content-type": "application/json", "x-real-ip": nextIp() }, body: JSON.stringify({ organisationSlug: orgSlug, eventSlug: event.slug, ...body }) }));
+      return { status: response.status, body: await response.json() };
+    };
+    const atDesk = await guest(event.id);
+    const own = await guest(event.id);
+    const old = await guest(event.id);
+    await commitListCheckIn({ listId: list.id, rsvpId: atDesk.id, actorUserId: users.owner, source: "online", checkedInAt: new Date(), force: false });
+    await commitListCheckIn({ listId: list.id, rsvpId: own.id, actorUserId: null, source: "venue-station", checkedInAt: new Date(), force: false });
+    await commitListCheckIn({ listId: list.id, rsvpId: old.id, actorUserId: null, source: "venue-station", checkedInAt: new Date(Date.now() - 11 * 60_000), force: false });
+    expect(await listCall({ action: "undo", listId: list.id, rsvpId: atDesk.id })).toEqual({ status: 409, body: { ok: false, error: STATION_UNDO_REFUSED } });
+    expect(await listCall({ action: "undo", listId: list.id, rsvpId: old.id })).toEqual({ status: 409, body: { ok: false, error: STATION_UNDO_REFUSED } });
+    expect(await prisma.checkInListRecord.count({ where: { listId: list.id } })).toBe(3);
+    expect((await listCall({ action: "undo", listId: list.id, rsvpId: own.id })).status).toBe(200);
+    expect(await prisma.checkInListRecord.findMany({ where: { listId: list.id }, select: { rsvpId: true } })).toEqual(expect.not.arrayContaining([{ rsvpId: own.id }]));
+    expect(await prisma.checkInListEvent.count({ where: { listId: list.id, action: "CHECK_IN_UNDONE", source: "venue-station" } })).toBe(1);
+    // Nothing to undo: the usual answer.
+    expect((await listCall({ action: "undo", listId: list.id, rsvpId: own.id })).body.error).toBe("This guest is not checked in to this list.");
+  });
+
   it("on a per-day event, undoes only today's check-in the station made", async () => {
     const event = await makeEvent({ dailyCheckIn: true });
     const person = await guest(event.id);
@@ -256,7 +313,8 @@ describe("offline sync after an undo", () => {
     expect(await syncOfflineCheckInsForUser(users.owner, queue)).toMatchObject({ ok: true, data: { syncedIds: [person.id] } });
     expect(await undoCheckInForUser(users.owner, { organisationSlug: orgSlug, eventId: event.id, rsvpId: person.id })).toMatchObject({ ok: true });
     // The same queue sent again (a lost reply), or synced late.
-    expect(await syncOfflineCheckInsForUser(users.owner, queue)).toEqual({ ok: true, data: { syncedIds: [], alreadyCheckedInIds: [], completedMutationIds: [], failed: [{ rsvpId: person.id, error: OFFLINE_CHECK_IN_UNDONE_LATER }] } });
+    // Settled (the web desk drops it from its queue) and reported with the reason.
+    expect(await syncOfflineCheckInsForUser(users.owner, queue)).toEqual({ ok: true, data: { syncedIds: [], alreadyCheckedInIds: [], completedMutationIds: [`m-${suffix}-1`], failed: [{ rsvpId: person.id, clientMutationId: `m-${suffix}-1`, error: OFFLINE_CHECK_IN_UNDONE_LATER }] } });
     expect((await prisma.rSVP.findUniqueOrThrow({ where: { id: person.id } })).checkedInAt).toBeNull();
     // A scan made after the undo still counts.
     const later = { ...queue, checkIns: [{ rsvpId: person.id, clientMutationId: `m-${suffix}-2`, checkedInAt: new Date().toISOString() }] };
@@ -274,6 +332,6 @@ describe("offline sync after an undo", () => {
     expect(await sync(item("1", firstDayScan, days[0]!.date))).toMatchObject({ ok: true, data: { syncedIds: [person.id] } });
     expect(await undoCheckInForUser(users.owner, { organisationSlug: orgSlug, eventId: event.id, rsvpId: person.id, day: days[0]!.date })).toMatchObject({ ok: true });
     const result = await sync(item("2", firstDayScan, days[0]!.date), item("3", secondDayScan, days[1]!.date));
-    expect(result).toMatchObject({ ok: true, data: { syncedIds: [person.id], completedMutationIds: [`d-3-${suffix}`], failed: [{ rsvpId: person.id, clientMutationId: `d-2-${suffix}`, day: days[0]!.date, error: OFFLINE_CHECK_IN_UNDONE_LATER }] } });
+    expect(result).toMatchObject({ ok: true, data: { syncedIds: [person.id], completedMutationIds: [`d-2-${suffix}`, `d-3-${suffix}`], failed: [{ rsvpId: person.id, clientMutationId: `d-2-${suffix}`, day: days[0]!.date, error: OFFLINE_CHECK_IN_UNDONE_LATER }] } });
   });
 });

@@ -98,9 +98,13 @@ Both ways are always available in `TEAM` mode:
    email. This creates a guest RSVP on the team (registration open checks
    apply; custom questions are skipped, as with organiser manual add), and the
    member is emailed their own ticket through the outbox. Duplicate attendees
-   are refused: the `attendeeKey` unique indexes, and under the event lock
+   are never added: the `attendeeKey` unique indexes, and under the event lock
    `findPersonRegistrationTx` (`lib/rsvpCore.ts`), so an address that already
-   holds an account registration (in another team or solo) is refused too.
+   holds an account registration (in another team or solo) is not added
+   either. Like the public guest form, the answer is the same success either
+   way, so it never tells the leader whether an address is registered for
+   the event (the leader still sees their own team's members); nothing is
+   added, emailed or audited for such an address.
    A team the organisers declined can't remove members or be disbanded from
    its team page: that would delete the declined registrations and let them
    register again. Organisers remove them from Guests if needed. On invite-only
@@ -220,6 +224,10 @@ to 30 characters).
   reject, promote from waitlist (all as one unit), rename, remove a member, move
   a member to another team (size rechecked, member takes the target team's
   status), and delete a team with the existing undo pattern where practical.
+  Once judging has started or results are published, deleting or renaming a
+  team whose project is in the competition, moving someone into it, and
+  removing or moving away its last member need `events.manage` as well
+  ([Hackathon judging](HACKATHON.md), [Permissions](PERMISSIONS.md)).
 - People view shows each RSVP's team. Filters gain "In a team" and "Solo".
   The People list is paged on the server (`ATTENDEES_PAGE_SIZE`, 50, newest
   first on a `createdAt, id` keyset, **Load more**) through

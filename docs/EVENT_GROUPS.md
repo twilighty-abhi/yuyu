@@ -1109,8 +1109,10 @@ Rules:
 - **Only after the end.** It is refused until both the group's end and the
   end of its last event have passed ("You can remove personal details once
   the group and all its events have ended.").
-- **Owners and admins, one organisation.** The same gate as every group
-  action; a group of another organisation is "Event group not found."
+- **Owners and admins, one organisation.** The gate of every group action
+  plus `guests.removeData`, which no custom role holds, and a sign-in within
+  the last 10 minutes (`reauthRequired`); others don't see the button. A
+  group of another organisation is "Event group not found."
 - **One transaction under the group row lock** (`FOR UPDATE`), which also
   waits for any booking in flight.
 - **Idempotent.** Running it again removes nothing more, says so, and keeps

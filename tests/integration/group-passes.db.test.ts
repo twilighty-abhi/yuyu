@@ -16,6 +16,7 @@ vi.mock("@/lib/email", async (importOriginal) => ({ ...(await importOriginal<typ
 
 import { prisma } from "@/lib/db";
 import { deliverOutboxBatch } from "@/lib/outbox";
+import { clearOutboxQueue } from "../helpers/queues";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { submitRsvpCore } from "@/lib/rsvpCore";
 import { flushWebhookEmits } from "@/lib/webhooks/emit";
@@ -586,6 +587,8 @@ describe.sequential("event-group passes", () => {
     });
 
     it("lets a reissued link expire unused, and keeps only the newest few waiting", async () => {
+      // This test drives the outbox worker: only its own messages may be waiting.
+      await clearOutboxQueue();
       const group = await makeGroup();
       const event = await makeEvent(group);
       const booked = await bookOk(group, [event.id]);
@@ -604,11 +607,9 @@ describe.sequential("event-group passes", () => {
       await expect(getManageView(booked.manageToken)).resolves.not.toBeNull();
       expect(PENDING_PASS_MANAGE_TTL_MS).toBeGreaterThanOrEqual(7 * 24 * 60 * 60_000);
 
-      // The worker sends the waiting links that still work and drops the
-      // dropped and expired ones, along with the booking email whose link was
-      // the current one (it still works, so it is sent too). Only this
-      // booking's messages are due for this pass.
-      await prisma.outboxMessage.updateMany({ where: { status: "PENDING", NOT: { payload: { path: ["bookingId"], equals: booked.booking.id } } }, data: { availableAt: new Date(Date.now() + 24 * 60 * 60_000) } });
+      // The worker sends the booking email (its link is still the current
+      // one) and the waiting links that still work, and drops the dropped and
+      // expired ones.
       mail.sendGroupBookingEmail.mockClear();
       await deliverOutboxBatch(50);
       const sentPaths = mail.sendGroupBookingEmail.mock.calls.map(([params]) => (params as { managePath: string }).managePath);

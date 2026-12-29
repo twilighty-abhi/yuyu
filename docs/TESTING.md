@@ -300,6 +300,23 @@ npm run test:e2e:production
 (`PLAYWRIGHT_PORT` changes the port). Production mode prepares and starts
 `.next/standalone/server.js`, including public and static assets.
 
+A production server insists on HTTPS origins, TLS to every backing service
+and a reachable Redis. The Quality gate relaxes that for its run with
+`CI=true` and `ALLOW_INSECURE_PRODUCTION_TESTS=1` (see the job's `env` in
+`.github/workflows/quality.yml`), which the server accepts only on a GitHub
+Actions runner. To run the production browser tests on your own machine with
+a local `http://127.0.0.1:3000` origin and plaintext services, set all three
+variables for that command only:
+
+```bash
+CI=true ALLOW_INSECURE_PRODUCTION_TESTS=1 ALLOW_INSECURE_PRODUCTION_TESTS_LOCALLY=1 \
+  npm run test:e2e:production
+```
+
+Without the third variable the server refuses to start and says so. Never put
+any of the three in an environment file that a server people can reach reads
+([Configuration](CONFIGURATION.md#test-only-bypass)).
+
 Every spec seeds and removes its own fixtures directly through Prisma, so all
 of them need a migrated, reachable PostgreSQL in `DATABASE_URL`: the same
 database the server under test uses. Locally that is your development
@@ -406,7 +423,7 @@ npm run production:check
 ```bash
 npm run build
 docker build \
-  --secret id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,env=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY --build-arg NEXT_PUBLIC_BASE_URL="$NEXT_PUBLIC_BASE_URL" \
+  --build-arg NEXT_PUBLIC_BASE_URL="$NEXT_PUBLIC_BASE_URL" \
   -t yuyu:local .
 ```
 

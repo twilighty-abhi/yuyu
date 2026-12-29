@@ -23,7 +23,7 @@ Yuyu must not be released until every item below is complete and recorded in the
 4. Run `node scripts/check-instance-secrets.mjs` with the production environment so `MFA_ENCRYPTION_KEY` is known to decrypt the settings saved in Super admin → Settings. The same run warns, without failing, when the `SUPER_ADMIN_EMAIL` account has no authenticator; enrol one in Account → Security before go-live.
 5. Run `npm ci`, `npm run production:check`, `npm run db:deploy`, `npm run db:verify`, `npm run storage:migrate`, `npm run lint`, `npx tsc --noEmit`, `npm run test:coverage`, and `npm run build` in staging.
 6. Exercise auth, organisation permissions, RSVP capacity, duplicate RSVP, upload rejection, email delivery, and offline-check-in sync in staging. Publish a draft event from the Overview checklist and confirm its public page, RSVP, and short link work at once, and that an open ticket tears on check-in through the production proxy without waiting for its 15-second status check.
-7. Build an immutable image with `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` supplied as a BuildKit secret, inject that same value at runtime, run the authenticated `/api/health/db` readiness probe, and verify the outbox scheduler.
+7. Build an immutable image (without `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, which the server reads at runtime only), inject the stable key at runtime, run the authenticated `/api/health/db` readiness probe, and verify the outbox scheduler.
 8. Use **Send test email** in Super admin → Settings, and **Send test message** for the alerts webhook if one is configured. If the mobile apps are released, set `GOOGLE_MOBILE_CLIENT_IDS` (Google sign-in in the apps stays off without it), `ANDROID_APP_SHA256_CERT_FINGERPRINTS`, and `APPLE_APP_IDS` and check `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association`.
 9. Confirm alert delivery and record the release, backup point, migration version, and rollback owner.
 
@@ -38,7 +38,7 @@ When replacing the current hostname, update the two canonical URL variables, OAu
 - Run periodic restore drills, access reviews, dependency scans, load tests, and security tests.
 - Require high-risk organisers to enable authenticator MFA from `/account/security`; Google-based users must also be covered by the organisation's Google MFA policy. Super-admin access additionally requires a fresh TOTP step-up and cannot be used until application MFA is enrolled. Session revocation is available from the same page.
 - Set `TRUSTED_PROXY_IP_HEADER` (and `TRUSTED_PROXY_HOPS` with `x-forwarded-for`) for the proxies in front of the application as described in [Client address behind proxies](CONFIGURATION.md#client-address-behind-proxies); do not expose the application directly to the internet. The edge must also set `Host`/`X-Forwarded-Host` itself and should refuse `TRACE`.
-- Preserve `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` across every container serving a release. Rotating it invalidates outstanding Server Action forms.
+- Preserve `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` across every container serving a release. It is a runtime secret only; the image does not contain it. Rotating it (change it and restart every container together) invalidates outstanding Server Action forms.
 
 ## Cover-image safety
 
@@ -110,13 +110,12 @@ build, the old build on the new schema, and a restore drill).
    (its trigger is commented out), so build the images from source. To turn
    it back on, uncomment the trigger; the workflow then needs the
    repository variables `DOCKERHUB_USERNAME` and `DOCKERHUB_NAMESPACE` and the
-   secret `DOCKERHUB_TOKEN`, plus the `NEXT_PUBLIC_BASE_URL` variable and the
-   `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` secret
+   secret `DOCKERHUB_TOKEN`, plus the `NEXT_PUBLIC_BASE_URL` variable
    ([Docker Hub Actions](DOCKERHUB_ACTIONS.md)). Without them the publish
-   fails.
+   fails. The Server Actions key is no longer a workflow secret.
 3. **Environment.** Remove `WEBHOOKS_ALLOW_PRIVATE_TARGETS`, `CI` and
    `ALLOW_INSECURE_PRODUCTION_TESTS` if any is set (`npm run production:check`
-   refuses the first). Keep `NEXT_PUBLIC_BASE_URL` on `https`: in production
+   refuses the first, and a server refuses to start with the last two). Keep `NEXT_PUBLIC_BASE_URL` on `https`: in production
    the outbox refuses and deletes capability emails (verification, password
    reset, attendance confirmation and similar) whose links would be `http`.
    Make sure `TRUSTED_PROXY_IP_HEADER` names the header your edge fills in
@@ -153,7 +152,8 @@ build, the old build on the new schema, and a restore drill).
      from the templates, a predictable value, or one value used for two
      secrets is refused. Rotating `AUTH_SECRET` signs everyone out and
      invalidates recovery codes; a new `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`
-     needs a rebuild of the image; when the Server Actions key and the MFA key
+     needs only a restart of every container (images built before 2026-12-30
+     also contain the old key: keep them private); when the Server Actions key and the MFA key
      are equal, change the Server Actions key and keep the MFA key, which
      decrypts stored seeds and panel secrets. See
      [Configuration](CONFIGURATION.md) for the full rules.
@@ -166,7 +166,10 @@ build, the old build on the new schema, and a restore drill).
 6. **Record the rollback point.** Note the running image tag. Then, on a
    trusted host with PostgreSQL client tools and the production
    `DATABASE_URL` (the production form, `sslmode=require&sslaccept=strict`), run `npm run db:backup`.
-   Copy the `.dump` and its `.dump.json` sidecar off the host and write down
+   It refuses to run without `BACKUP_AGE_RECIPIENT` (age encryption, see
+   [Production operations](production-operations.md#backup-and-incident-minimums));
+   add `--allow-unencrypted` only if a plaintext archive is intended.
+   Copy the `.dump` (or `.dump.age`) and its `.json` sidecar off the host and write down
    the file name. Keep the backup until the new release has run for a while:
    it is the full rollback path. With `sslaccept=strict` the backup tools run
    with `PGSSLMODE=verify-full`: add `sslcert=` to the URL for a provider CA, or

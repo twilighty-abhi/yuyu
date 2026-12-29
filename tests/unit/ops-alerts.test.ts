@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ findSetting: vi.fn(), decrypt: vi.fn() }));
+const mocks = vi.hoisted(() => ({ findSetting: vi.fn(), decrypt: vi.fn(), post: vi.fn() }));
 
 vi.mock("@/lib/db", () => ({ prisma: { instanceSetting: { findUnique: mocks.findSetting } } }));
 vi.mock("@/lib/instanceConfigSecrets", () => ({ decryptInstanceConfigSecret: mocks.decrypt }));
+// The pinned HTTP POST (tests/unit/ops-webhook-transport.test.ts covers it); here it forwards to a fetch mock.
+vi.mock("@/lib/opsWebhookTransport", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/opsWebhookTransport")>()),
+  postOpsWebhook: mocks.post,
+}));
 
 import {
   deliverOpsAlert,
@@ -16,6 +21,7 @@ import {
   redactAlertText,
   sanitizeAlertPath,
 } from "@/lib/opsAlerts";
+import { checkOpsWebhookUrl } from "@/lib/opsWebhookTransport";
 import { cpuMs } from "../helpers/cpuTime";
 
 const WEBHOOK = "https://chat.example.test/hooks/abc123";
@@ -36,7 +42,10 @@ beforeEach(() => {
   mocks.findSetting.mockResolvedValue({ opsWebhookUrlEncrypted: "enc", opsWebhookEnabled: true, opsWebhookIncludeWarnings: true });
   mocks.decrypt.mockReturnValue(WEBHOOK);
   fetchMock.mockResolvedValue(new Response(null, { status: 200 }));
-  vi.stubGlobal("fetch", fetchMock);
+  mocks.post.mockImplementation(async (url: string, body: string) => {
+    const response = (await fetchMock(url, { method: "POST", body })) as Response;
+    return response.ok ? { ok: true } : { ok: false, error: `The webhook responded with HTTP ${response.status}.` };
+  });
 });
 
 afterEach(() => {
@@ -146,6 +155,8 @@ describe("alert text redaction", () => {
 });
 
 describe("webhook URL validation", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   it("accepts https URLs and rejects other schemes and embedded credentials", () => {
     expect(parseOpsWebhookUrl(` ${WEBHOOK} `)).toBe(WEBHOOK);
     expect(parseOpsWebhookUrl("javascript:alert(1)")).toBeNull();
@@ -153,11 +164,33 @@ describe("webhook URL validation", () => {
     expect(parseOpsWebhookUrl("not a url")).toBeNull();
   });
 
-  it("requires https in production", () => {
+  it("refuses private, loopback, metadata and internal hosts and other ports, like organisation webhooks", () => {
+    for (const url of ["https://127.0.0.1/hooks/x", "https://10.0.0.5/hooks/x", "https://169.254.169.254/latest", "https://[::1]/x", "https://localhost/x", "https://mattermost.internal/hooks/x", "https://chat/hooks/x", "https://chat.example.test:8065/hooks/x"]) {
+      expect(parseOpsWebhookUrl(url), url).toBeNull();
+      const checked = checkOpsWebhookUrl(url);
+      expect(checked.ok).toBe(false);
+      if (!checked.ok) expect(checked.error).toContain("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS");
+    }
+    expect(parseOpsWebhookUrl("https://chat.example.test:8443/hooks/x")).toBe("https://chat.example.test:8443/hooks/x");
+  });
+
+  it("lets the operator allow a chat server on their own network, still over https in production", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS", "1");
+    expect(parseOpsWebhookUrl("https://10.0.0.5:8065/hooks/x")).toBe("https://10.0.0.5:8065/hooks/x");
+    expect(parseOpsWebhookUrl("http://10.0.0.5:8065/hooks/x")).toBeNull();
+    // The development-only organisation webhook switch does nothing in production.
+    vi.stubEnv("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS", "");
+    vi.stubEnv("WEBHOOKS_ALLOW_PRIVATE_TARGETS", "1");
+    expect(parseOpsWebhookUrl("https://10.0.0.5/hooks/x")).toBeNull();
+  });
+
+  it("requires https, except for a development receiver when private targets are allowed", () => {
+    expect(parseOpsWebhookUrl("http://chat.example.test/hooks/x")).toBeNull();
+    vi.stubEnv("WEBHOOKS_ALLOW_PRIVATE_TARGETS", "1");
+    expect(parseOpsWebhookUrl("http://127.0.0.1:9000/hooks/x")).toBe("http://127.0.0.1:9000/hooks/x");
     vi.stubEnv("NODE_ENV", "production");
     expect(parseOpsWebhookUrl("http://chat.example.test/hooks/x")).toBeNull();
-    vi.unstubAllEnvs();
-    expect(parseOpsWebhookUrl("http://chat.example.test/hooks/x")).toBe("http://chat.example.test/hooks/x");
   });
 });
 

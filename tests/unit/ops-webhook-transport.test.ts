@@ -1,0 +1,83 @@
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { postOpsWebhook } from "@/lib/opsWebhookTransport";
+import { setWebhookResolverForTests } from "@/lib/webhooks/urlSafety";
+
+/*
+ * The operational alerts webhook POST (lib/opsWebhookTransport.ts): the
+ * organisation-webhook target rules, the socket pinned to the vetted
+ * address, no redirects, and answers that name only what an operator can
+ * act on.
+ */
+
+type Received = { host: string | undefined; contentType: string | undefined; body: string };
+const received: Received[] = [];
+let status = 200;
+let port = 0;
+const server = http.createServer((req, res) => {
+  let body = "";
+  req.on("data", (chunk) => (body += chunk));
+  req.on("end", () => {
+    received.push({ host: req.headers.host, contentType: req.headers["content-type"], body });
+    if (status === 302) res.setHeader("location", "http://127.0.0.1:1/elsewhere");
+    res.statusCode = status;
+    res.end("response body that is never read");
+  });
+});
+
+beforeAll(async () => {
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  port = (server.address() as AddressInfo).port;
+});
+
+afterAll(() => server.close());
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  setWebhookResolverForTests(null);
+  received.length = 0;
+  status = 200;
+});
+
+describe("postOpsWebhook", () => {
+  it("refuses a private address before connecting, and says how an operator can allow it", async () => {
+    const result = await postOpsWebhook(`https://127.0.0.1:${port}/hooks/x`, "{}");
+    expect(result).toEqual({ ok: false, error: expect.stringContaining("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS") });
+    expect(received).toHaveLength(0);
+  });
+
+  it("refuses a public-looking host name that resolves to a private address", async () => {
+    setWebhookResolverForTests(async () => [{ address: "10.0.0.7", family: 4 }]);
+    const result = await postOpsWebhook("https://alerts.example.test/hooks/x", "{}");
+    expect(result).toEqual({ ok: false, error: expect.stringContaining("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS") });
+  });
+
+  it("with private targets allowed, posts JSON to the vetted address and reads nothing back", async () => {
+    vi.stubEnv("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS", "1");
+    // The name resolves only through the vetted lookup: the socket is pinned to it.
+    setWebhookResolverForTests(async () => [{ address: "127.0.0.1", family: 4 }]);
+    const result = await postOpsWebhook(`http://alerts.example.test:${port}/hooks/x`, JSON.stringify({ text: "hello" }));
+    expect(result).toEqual({ ok: true });
+    expect(received).toEqual([{ host: `alerts.example.test:${port}`, contentType: "application/json", body: '{"text":"hello"}' }]);
+  });
+
+  it("does not follow a redirect and reports the status", async () => {
+    vi.stubEnv("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS", "1");
+    status = 302;
+    const result = await postOpsWebhook(`http://127.0.0.1:${port}/hooks/x`, "{}");
+    expect(result).toEqual({ ok: false, error: "The webhook responded with HTTP 302." });
+    expect(received).toHaveLength(1);
+  });
+
+  it("answers every network failure the same way", async () => {
+    vi.stubEnv("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS", "1");
+    const closed = http.createServer();
+    await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
+    const closedPort = (closed.address() as AddressInfo).port;
+    await new Promise<void>((resolve) => closed.close(() => resolve()));
+    expect(await postOpsWebhook(`http://127.0.0.1:${closedPort}/x`, "{}")).toEqual({ ok: false, error: "Could not reach the webhook." });
+    setWebhookResolverForTests(async () => []);
+    expect(await postOpsWebhook("http://nowhere.example.test/x", "{}")).toEqual({ ok: false, error: "Could not reach the webhook." });
+  });
+});

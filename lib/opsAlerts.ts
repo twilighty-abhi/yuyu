@@ -7,6 +7,7 @@ import { prisma } from "@/lib/db";
 import { decryptInstanceConfigSecret } from "@/lib/instanceConfigSecrets";
 import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
 import { isNulCharacterDatabaseError } from "@/lib/nulCharacterDatabase";
+import { checkOpsWebhookUrl, postOpsWebhook } from "@/lib/opsWebhookTransport";
 import { describeOperationalError, redactSensitiveText } from "@/lib/redactSensitiveText";
 
 /**
@@ -45,6 +46,7 @@ type State = {
   browserDropped: number;
   consoleForwarding?: boolean;
   unreadableLogged?: boolean;
+  refusedTargetLogged?: boolean;
 };
 
 const SETTINGS_TTL_MS = 60_000;
@@ -56,7 +58,6 @@ const MAX_ALERTS_PER_MINUTE = 30;
  * server alerts (an SMTP outage, a failed scheduler pass) depend on.
  */
 const MAX_BROWSER_ALERTS_PER_MINUTE = 5;
-const REQUEST_TIMEOUT_MS = 5_000;
 const MAX_TEXT = 600;
 /**
  * Text beyond this is never shown, so it is not scanned either. Alerts show
@@ -106,17 +107,14 @@ function deliveryScope(): AsyncLocalStorage<true> {
   return g[SCOPE_KEY];
 }
 
-/** Validate a webhook URL: https in production, no embedded user info. */
+/**
+ * Validate a webhook URL: https, no embedded user info, and a public host
+ * on port 443 or 8443 unless the operator allowed private targets
+ * (lib/opsWebhookTransport.ts). `checkOpsWebhookUrl` gives the reason.
+ */
 export function parseOpsWebhookUrl(value: string): string | null {
-  try {
-    const url = new URL(value.trim());
-    const allowHttp = process.env.NODE_ENV !== "production";
-    if (url.protocol !== "https:" && !(allowHttp && url.protocol === "http:")) return null;
-    if (url.username || url.password) return null;
-    return url.href;
-  } catch {
-    return null;
-  }
+  const checked = checkOpsWebhookUrl(value);
+  return checked.ok ? checked.url : null;
 }
 
 /** Redaction for any text that leaves the instance in an alert. */
@@ -339,21 +337,25 @@ export type OpsWebhookResult = { ok: true } | { ok: false; error: string };
 async function post(url: string, text: string): Promise<OpsWebhookResult> {
   return deliveryScope().run(true, async () => {
     try {
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ username: "Yuyu", text }),
-        redirect: "error",
-        cache: "no-store",
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
-      await response.body?.cancel().catch(() => undefined);
-      return response.ok ? { ok: true } : { ok: false, error: `The webhook responded with HTTP ${response.status}.` };
-    } catch (error) {
-      const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
-      return { ok: false, error: timedOut ? "The webhook did not respond within 5 seconds." : "Could not reach the webhook." };
+      const result = await postOpsWebhook(url, JSON.stringify({ username: "Yuyu", text }));
+      if (!result.ok) noteRefusedTarget(result.error);
+      return result;
+    } catch {
+      return { ok: false, error: "Could not reach the webhook." };
     }
   });
+}
+
+/**
+ * A saved webhook that today's target rules refuse (saved before they
+ * existed, or its host now resolves to a private address) cannot report
+ * its own failure, so say it once per process in the server log.
+ */
+function noteRefusedTarget(error: string) {
+  const s = state();
+  if (s.refusedTargetLogged || !error.includes("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS")) return;
+  s.refusedTargetLogged = true;
+  console.error("[ops alerts] the saved alert webhook is on a private or reserved address, or a port other than 443 or 8443; alerts are not sent. Use a public https URL, or set OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS=1 for a chat server on your own network.");
 }
 
 /** Send an alert if alerting is configured. Never throws. */

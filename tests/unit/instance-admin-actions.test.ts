@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   reportOpsAlert: vi.fn(),
   bounceEnvelope: vi.fn(),
   clearRefusal: vi.fn(),
+  postWebhook: vi.fn(),
 }));
 
 vi.mock("@/lib/permissions", () => ({ requireSuperAdminMfa: mocks.requireSuperAdminMfa }));
@@ -39,6 +40,10 @@ vi.mock("@/lib/email/transporter", async (importOriginal) => ({
   getEmailTransport: mocks.getTransport,
   bounceTestEnvelope: mocks.bounceEnvelope,
   clearVerpSenderRefusal: mocks.clearRefusal,
+}));
+vi.mock("@/lib/opsWebhookTransport", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/opsWebhookTransport")>()),
+  postOpsWebhook: mocks.postWebhook,
 }));
 vi.mock("@/lib/opsAlerts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/opsAlerts")>()),
@@ -149,6 +154,7 @@ describe("super-admin alert webhook settings", () => {
     expect(mocks.requireSuperAdminMfa).toHaveBeenCalled();
     const upsert = mocks.upsertSetting.mock.calls[0]![0];
     expect(upsert.create).toMatchObject({ opsWebhookEnabled: true, opsWebhookIncludeWarnings: false, opsWebhookUrlEncrypted: `encrypted:${url}` });
+    expect(mocks.encrypt).toHaveBeenCalledWith(url, "opsWebhookUrl");
     expect(JSON.stringify(mocks.audit.mock.calls)).not.toContain("secret-hook-key");
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "OPS_WEBHOOK_SETTINGS_UPDATED", metadata: expect.objectContaining({ urlChanged: true }) }));
   });
@@ -169,18 +175,25 @@ describe("super-admin alert webhook settings", () => {
   });
 
   it("sends a test message to the saved URL and reports HTTP failures without echoing the URL", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 404 }));
-    vi.stubGlobal("fetch", fetchMock);
-    try {
-      mocks.findSetting.mockResolvedValue({ opsWebhookUrlEncrypted: "encrypted:saved" });
-      mocks.decrypt.mockReturnValue(url);
-      const result = await sendOpsWebhookTest({});
-      expect(fetchMock).toHaveBeenCalledWith(url, expect.objectContaining({ method: "POST" }));
-      expect(result).toEqual({ ok: false, error: "The webhook responded with HTTP 404." });
-      expect(JSON.stringify(mocks.audit.mock.calls)).not.toContain("secret-hook-key");
-    } finally {
-      vi.unstubAllGlobals();
+    mocks.postWebhook.mockResolvedValue({ ok: false, error: "The webhook responded with HTTP 404." });
+    mocks.findSetting.mockResolvedValue({ opsWebhookUrlEncrypted: "encrypted:saved" });
+    mocks.decrypt.mockReturnValue(url);
+    const result = await sendOpsWebhookTest({});
+    expect(mocks.postWebhook).toHaveBeenCalledWith(url, expect.stringContaining("Test alert"));
+    expect(mocks.decrypt).toHaveBeenCalledWith("encrypted:saved", "opsWebhookUrl");
+    expect(result).toEqual({ ok: false, error: "The webhook responded with HTTP 404." });
+    expect(JSON.stringify(mocks.audit.mock.calls)).not.toContain("secret-hook-key");
+  });
+
+  it("refuses a private or internal webhook address when saving or testing, saying how an operator can allow it", async () => {
+    for (const internal of ["https://10.1.2.3/hooks/x", "https://169.254.169.254/latest/meta-data", "https://mattermost.internal/hooks/x"]) {
+      const saved = await saveOpsWebhookSettings({ enabled: true, includeWarnings: true, url: internal });
+      expect(saved).toEqual({ ok: false, error: expect.stringContaining("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS") });
+      const tested = await sendOpsWebhookTest({ url: internal });
+      expect(tested).toEqual({ ok: false, error: expect.stringContaining("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS") });
     }
+    expect(mocks.upsertSetting).not.toHaveBeenCalled();
+    expect(mocks.postWebhook).not.toHaveBeenCalled();
   });
 });
 

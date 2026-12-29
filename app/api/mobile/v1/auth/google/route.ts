@@ -1,5 +1,6 @@
 import { z } from "@/lib/zod";
-import { completeGoogleSignIn, evaluateGoogleSignIn, getMobileGoogleConfig, verifyGoogleIdToken } from "@/lib/googleSignIn";
+import { claimGoogleIdToken, completeGoogleSignIn, evaluateGoogleSignIn, getMobileGoogleConfig, verifyGoogleIdToken } from "@/lib/googleSignIn";
+import { checkRateLimitById, getClientIpFromHeaders } from "@/lib/rateLimit";
 import { issueMobileSession } from "@/lib/mobileAuth";
 import { mobileError, mobileOk, readJsonBody } from "@/lib/mobile/http";
 import { mobileRoute } from "@/lib/mobile/route";
@@ -13,6 +14,9 @@ const bodySchema = z.object({
 const REJECTED = "Google sign-in could not be completed.";
 
 export const POST = mobileRoute("POST /api/mobile/v1/auth/google", async (request, _params, { baseUrl }) => {
+  // The per-address sign-in bucket, as password sign-in applies it in its
+  // verifier (proxy.ts also limits this path), before any Google key lookup.
+  if (!(await checkRateLimitById("auth", `ip:${getClientIpFromHeaders(request.headers)}`))) return mobileError("RATE_LIMITED", "Too many sign-in attempts. Try again shortly.");
   const body = await readJsonBody(request, 16 * 1024);
   if ("response" in body) return body.response;
   const parsed = bodySchema.safeParse(body.value);
@@ -23,6 +27,8 @@ export const POST = mobileRoute("POST /api/mobile/v1/auth/google", async (reques
 
   const identity = await verifyGoogleIdToken(parsed.data.idToken, config);
   if (!identity) return mobileError("UNAUTHENTICATED", REJECTED);
+  // Each ID token signs in once; a replayed one is refused like a bad token.
+  if (!(await claimGoogleIdToken(identity))) return mobileError("UNAUTHENTICATED", REJECTED);
 
   // Same linking and account-creation policy as web Google sign-in.
   const decision = await evaluateGoogleSignIn({ email: identity.email, emailVerified: true, emailAuthoritative: identity.emailAuthoritative, providerAccountId: identity.sub });

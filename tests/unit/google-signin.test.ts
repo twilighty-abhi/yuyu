@@ -4,7 +4,7 @@ import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair, type JWTVerifyG
 vi.mock("@/lib/db", () => ({ prisma: {} }));
 vi.mock("@/lib/instanceSettings", () => ({ getGoogleSsoSettings: vi.fn(), isNewUserRegistrationEnabled: vi.fn() }));
 
-import { mobileGoogleClientIds, verifyGoogleIdToken } from "@/lib/googleSignIn";
+import { claimGoogleIdToken, mobileGoogleClientIds, verifyGoogleIdToken } from "@/lib/googleSignIn";
 
 const AUDIENCE = "web-client.apps.googleusercontent.com";
 const ANDROID = "android-client.apps.googleusercontent.com";
@@ -36,7 +36,7 @@ beforeAll(async () => {
 
 describe("Google ID-token verification", () => {
   it("accepts a valid token for a configured audience", async () => {
-    await expect(verifyGoogleIdToken(await token({}), withMobile, keySet)).resolves.toEqual({ sub: "google-sub-1", email: "ada@example.test", emailAuthoritative: false, name: "Ada", picture: null });
+    await expect(verifyGoogleIdToken(await token({}), withMobile, keySet)).resolves.toEqual({ sub: "google-sub-1", email: "ada@example.test", emailAuthoritative: false, name: "Ada", picture: null, tokenId: expect.stringMatching(/^[a-f0-9]{64}$/) });
     await expect(verifyGoogleIdToken(await token({}, { issuer: "accounts.google.com" }), withMobile, keySet)).resolves.not.toBeNull();
   });
 
@@ -75,6 +75,26 @@ describe("Google ID-token verification", () => {
     await expect(authoritative({ hd: "example.test" })).resolves.toBe(true);
     await expect(authoritative({ hd: "other.test" })).resolves.toBe(false);
     await expect(authoritative({})).resolves.toBe(false);
+  });
+
+  it("accepts each ID token once, recognising a reused token by its jti", async () => {
+    const jti = `jti-${Date.now()}-${Math.random()}`;
+    const first = await verifyGoogleIdToken(await token({ jti }), withMobile, keySet);
+    expect(first).not.toBeNull();
+    await expect(claimGoogleIdToken(first!)).resolves.toBe(true);
+    await expect(claimGoogleIdToken(first!)).resolves.toBe(false);
+    // Signed again with the same jti (a copy): the same id, refused.
+    const copy = await verifyGoogleIdToken(await token({ jti }), withMobile, keySet);
+    expect(copy!.tokenId).toBe(first!.tokenId);
+    await expect(claimGoogleIdToken(copy!)).resolves.toBe(false);
+    // A new token from Google is a new id.
+    const fresh = await verifyGoogleIdToken(await token({ jti: `${jti}-next` }), withMobile, keySet);
+    await expect(claimGoogleIdToken(fresh!)).resolves.toBe(true);
+    // Without a jti the token itself is the id: the same string twice is refused.
+    const raw = await token({ jti: undefined, nonce_free: Math.random() });
+    const noJti = await verifyGoogleIdToken(raw, withMobile, keySet);
+    await expect(claimGoogleIdToken(noJti!)).resolves.toBe(true);
+    await expect(claimGoogleIdToken((await verifyGoogleIdToken(raw, withMobile, keySet))!)).resolves.toBe(false);
   });
 
   it("parses the extra mobile client ids", () => {

@@ -11,12 +11,19 @@ Publish two images from the same commit and use immutable tags:
 ```bash
 docker build --target migrator -t registry.example.com/yuyu-migrator:VERSION .
 docker build --target runner \
-  --secret id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,env=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY --build-arg NEXT_PUBLIC_BASE_URL="$NEXT_PUBLIC_BASE_URL" \
+  --build-arg NEXT_PUBLIC_BASE_URL="$NEXT_PUBLIC_BASE_URL" \
   -t registry.example.com/yuyu:VERSION .
 ```
 
-The Server Actions key is required by the application build, not the migrator
-build. It must be present at application runtime with the same stable value.
+Neither build takes the Server Actions key. `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`
+belongs in the runtime Secret only, with one stable value for every pod; the
+running server reads it before anything stored in the image, and the image
+does not contain it. To rotate it, change it in the Secret and restart the
+Deployment; no rebuild is needed. Each build derives its own Server Action ids,
+so run every pod of a release from the same image digest on one platform. See
+[Docker deployment](../../docs/DEPLOYMENT_DOCKER.md#build-immutable-images),
+also for images built with the earlier `--secret id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`
+step, which do contain the key and must stay private.
 
 ## Runtime secret
 
@@ -117,10 +124,12 @@ Set `migration.checkInstanceSecrets=true` to also run `scripts/check-instance-se
 | `migration.secretKeys` | `[DATABASE_URL]` | Keys of that Secret passed to the Job as environment variables. `MFA_ENCRYPTION_KEY` is added when `checkInstanceSecrets` is true. A key that is missing from the Secret stops the Job with `CreateContainerConfigError`. |
 | `migration.envFromSecret` | `false` | `true` loads the whole Secret with `envFrom`, as chart 0.1.0 did. |
 | `migration.podSecurityContext`, `migration.securityContext` | non-root uid/gid 1000 (the migrator image's `node` user), `RuntimeDefault` seccomp, no privilege escalation, all capabilities dropped | Security context of the Job's pod and container. |
+| `migration.readOnlyRootFilesystem.enabled`, `.writablePaths` | `true`; `/tmp` and `/home/node` (64Mi each) | Mounts the Job's root filesystem read-only. `npx prisma migrate deploy` and the check scripts write only npm's cache and logs and Prisma's cache under the home directory, and temporary files under `/tmp`; both are `emptyDir` volumes. |
+| `migration.serviceAccount.create`, `.name` | `true`, `""` | The Job runs under its own ServiceAccount, `<release>-yuyu-migrate`, created as a pre-install/pre-upgrade hook just before the Job and deleted with it when the migration succeeds (after a failure both stay until the next attempt). No API token is mounted. `create=false` with an empty name goes back to the namespace's `default` account; `create=false` with a name uses an account you manage. If your cluster attaches image pull secrets to the `default` account, list them in `imagePullSecrets` or set `create=false`. |
 | `migration.resources` | requests 100m / 256Mi, limits 1 CPU / 1Gi | The Job had no requests or limits before. Raise the memory limit if a migration is killed with `OOMKilled`. |
 | `migration.ttlSecondsAfterFinished` | `86400` | Helm deletes the Job when it succeeds. A failed Job is kept this long for its log, then removed by Kubernetes. `null` keeps it. |
 
-The Job's pod carries the labels `app.kubernetes.io/name: <name>-migrate` and `app.kubernetes.io/component: migration`, not the application's selector labels, so the Service, the PodDisruptionBudget and the autoscaler never count it as an application pod. It runs under the namespace's `default` ServiceAccount (a pre-install hook runs before the chart creates its own) with no API token mounted.
+The Job's pod carries the labels `app.kubernetes.io/name: <name>-migrate` and `app.kubernetes.io/component: migration`, not the application's selector labels, so the Service, the PodDisruptionBudget and the autoscaler never count it as an application pod. It runs under its own ServiceAccount (`migration.serviceAccount`; the application's account does not exist yet when a pre-install hook runs) with no API token mounted.
 
 ## Pod hardening
 
@@ -248,6 +257,17 @@ helm template yuyu charts/yuyu --namespace yuyu --values /secure/path/values-pro
 ```
 
 `charts/yuyu/ci/` holds three small values files (stated peers, the opt-outs, policy disabled) that the repository's tests render.
+
+### Upgrading to chart 0.3.1
+
+The migration Job now runs with a read-only root filesystem and under its own
+hook ServiceAccount instead of the namespace's `default` account. Nothing is
+needed unless your cluster adds image pull secrets (or other settings) to the
+`default` ServiceAccount: then list the pull secrets in `imagePullSecrets`, or
+set `migration.serviceAccount.create=false` to keep `default`. A migrator image
+that writes somewhere other than `/tmp` and its home directory (one built from
+an older or changed Dockerfile) can be run as before with
+`migration.readOnlyRootFilesystem.enabled=false`.
 
 ### Upgrading from chart 0.2.0
 

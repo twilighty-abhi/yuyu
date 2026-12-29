@@ -24,6 +24,7 @@ spec:
         {{- include "yuyu.migrationSelectorLabels" . | nindent 8 }}
     spec:
       restartPolicy: Never
+      serviceAccountName: {{ include "yuyu.migrationServiceAccountName" . }}
       automountServiceAccountToken: {{ .Values.automountServiceAccountToken }}
       securityContext:
         {{- toYaml .Values.migration.podSecurityContext | nindent 8 }}
@@ -61,20 +62,39 @@ spec:
                   key: {{ . }}
             {{- end }}
           {{- end }}
+          {{- $readOnly := .Values.migration.readOnlyRootFilesystem | default dict }}
           securityContext:
-            {{- toYaml .Values.migration.securityContext | nindent 12 }}
+            {{- $readOnlySetting := dict "readOnlyRootFilesystem" (eq $readOnly.enabled true) }}
+            {{- toYaml (mustMergeOverwrite (deepCopy .Values.migration.securityContext) $readOnlySetting) | nindent 12 }}
           {{- with .Values.migration.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          {{- if .Values.database.caSecret.name }}
+          {{- if or $readOnly.enabled .Values.database.caSecret.name }}
           volumeMounts:
+            {{- if $readOnly.enabled }}
+            {{- range $readOnly.writablePaths }}
+            - name: {{ .name }}
+              mountPath: {{ .mountPath }}
+            {{- end }}
+            {{- end }}
             {{- if .Values.database.caSecret.name }}
             {{- include "yuyu.databaseCaMount" . | nindent 12 }}
             {{- end }}
           {{- end }}
-      {{- if .Values.database.caSecret.name }}
+      {{- if or $readOnly.enabled .Values.database.caSecret.name }}
       volumes:
+        {{- if $readOnly.enabled }}
+        {{- range $readOnly.writablePaths }}
+        - name: {{ .name }}
+          {{- if .sizeLimit }}
+          emptyDir:
+            sizeLimit: {{ .sizeLimit }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- end }}
+        {{- end }}
         {{- if .Values.database.caSecret.name }}
         {{- include "yuyu.databaseCaVolume" . | nindent 8 }}
         {{- end }}

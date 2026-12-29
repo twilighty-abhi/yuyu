@@ -34,6 +34,19 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/component: migration
 {{- end }}
 
+{{/*
+ServiceAccount of the migration Job. The chart's own account for the
+application is created after the pre-install hooks, so the Job has its own,
+created as a hook just before it.
+*/}}
+{{- define "yuyu.migrationServiceAccountName" -}}
+{{- if .Values.migration.serviceAccount.create }}
+{{- default (printf "%s-migrate" (include "yuyu.fullname" .) | trunc 63 | trimSuffix "-") .Values.migration.serviceAccount.name }}
+{{- else }}
+{{- default "default" .Values.migration.serviceAccount.name }}
+{{- end }}
+{{- end }}
+
 {{- define "yuyu.serviceAccountName" -}}
 {{- if .Values.serviceAccount.create }}
 {{- default (include "yuyu.fullname" .) .Values.serviceAccount.name }}

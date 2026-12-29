@@ -1,11 +1,25 @@
+# Single-host staging stack. See docs/DEPLOYMENT_STAGING.md. Run every command
+# with both environment files:
+#   docker compose --env-file .env.staging --env-file .env.staging.services -f compose.staging.yml ...
+# .env.staging holds the application's runtime settings and is the only file
+# the `app` container receives. .env.staging.services holds the passwords of
+# the backing services (PostgreSQL owner, Redis, MinIO root, Mailpit), which
+# Compose reads only to fill in the values below.
+#
+# Images are pinned by digest; the tag stays in the line for people and for
+# Dependabot (`docker-compose` in .github/dependabot.yml), which raises the
+# digest when the tag moves. MinIO's images are set through MINIO_IMAGE and
+# MINIO_MC_IMAGE; see "Images" in docs/DEPLOYMENT_STAGING.md.
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     restart: unless-stopped
     environment:
       POSTGRES_DB: yuyu_staging
+      # The owner and superuser. Only `migrate` and `postgres-roles` sign in
+      # with it; the application uses `yuyu_app` (scripts/staging/postgres-app-role.sql).
       POSTGRES_USER: yuyu
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env.staging}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env.staging.services}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -14,30 +28,63 @@ services:
       timeout: 5s
       retries: 10
 
-  redis:
-    image: redis:7-alpine
-    # `:?` stops `docker compose up` when a password is missing: an empty
-    # --requirepass would otherwise start Redis with authentication off.
-    restart: unless-stopped
+  # Creates or updates the application's own database role and its grants.
+  # Runs after every migration, so tables a migration adds are granted too.
+  postgres-roles:
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env.staging}
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env.staging}"]
+      PGHOST: postgres
+      PGDATABASE: yuyu_staging
+      PGUSER: yuyu
+      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env.staging.services}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD must be set in .env.staging.services}
+    volumes:
+      - ./scripts/staging/postgres-app-role.sql:/yuyu/postgres-app-role.sql:ro
+    entrypoint: ["psql", "--no-psqlrc", "--quiet", "--file", "/yuyu/postgres-app-role.sql"]
+
+  redis:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    restart: unless-stopped
+    # `:?` stops `docker compose up` when the password is missing: Redis would
+    # otherwise start with authentication off. The password goes into a
+    # configuration file inside the container rather than onto the command
+    # line, where `ps` and `docker inspect` would show it. It also goes into
+    # REDIS_URL, so use letters and digits only (`openssl rand -hex 32`).
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env.staging.services}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        case "$$REDIS_PASSWORD" in *[!A-Za-z0-9._~-]*) echo "REDIS_PASSWORD may contain only letters, digits and ._~-" >&2; exit 1;; esac
+        umask 077
+        printf 'appendonly yes\nrequirepass %s\n' "$$REDIS_PASSWORD" > /tmp/redis.conf
+        chown redis:redis /tmp/redis.conf
+        exec docker-entrypoint.sh redis-server /tmp/redis.conf
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping"]
+      # REDISCLI_AUTH keeps the password off redis-cli's command line too.
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 10
 
   minio:
     # Pinned releases instead of :latest, so a rebuild cannot pick up a different
-    # server. Override MINIO_IMAGE / MINIO_MC_IMAGE in .env.staging to upgrade.
+    # server. Override MINIO_IMAGE / MINIO_MC_IMAGE in .env.staging.services to
+    # upgrade (docs/DEPLOYMENT_STAGING.md, "Images": this release is old).
     image: ${MINIO_IMAGE:-minio/minio:RELEASE.2025-04-22T22-12-26Z}
     restart: unless-stopped
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD must be set in .env.staging}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER must be set in .env.staging.services}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD must be set in .env.staging.services}
     command: server /data --console-address ":9001"
     volumes:
       - minio_data:/data
@@ -51,8 +98,8 @@ services:
     # user (S3_ACCESS_KEY_ID) whose policy allows object reads and writes in that
     # one bucket. The application signs in as that user, never as root.
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD must be set in .env.staging}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER must be set in .env.staging.services}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD must be set in .env.staging.services}
       S3_BUCKET: ${S3_BUCKET}
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID}
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY}
@@ -70,8 +117,12 @@ services:
       '
 
   mailpit:
-    image: ${MAILPIT_IMAGE:-axllent/mailpit:v1.35.1}
+    image: ${MAILPIT_IMAGE:-axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721}
     restart: unless-stopped
+    environment:
+      # Basic authentication for the web UI and its API. Sending mail over
+      # SMTP (port 1025 on the Docker network) needs none.
+      MP_UI_AUTH: ${MAILPIT_UI_USER:?MAILPIT_UI_USER must be set in .env.staging.services}:${MAILPIT_UI_PASSWORD:?MAILPIT_UI_PASSWORD must be set in .env.staging.services}
     ports:
       - "127.0.0.1:8025:8025"
 
@@ -79,7 +130,15 @@ services:
     build:
       context: .
       target: migrator
-    env_file: .env.staging
+    # Only what the migration and the scripts in the migrator image need: the
+    # owner's connection, MFA_ENCRYPTION_KEY and SUPER_ADMIN_EMAIL for
+    # `node scripts/check-instance-secrets.mjs`, and NEXT_PUBLIC_BASE_URL for
+    # `node scripts/clear-invalid-upload-urls.mjs`.
+    environment:
+      DATABASE_URL: postgresql://yuyu:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env.staging.services}@postgres:5432/yuyu_staging
+      MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?MFA_ENCRYPTION_KEY must be set in .env.staging}
+      SUPER_ADMIN_EMAIL: ${SUPER_ADMIN_EMAIL:-}
+      NEXT_PUBLIC_BASE_URL: ${NEXT_PUBLIC_BASE_URL:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -93,19 +152,39 @@ services:
         NEXT_PUBLIC_BASE_URL: ${NEXT_PUBLIC_BASE_URL}
         # Shown under Super admin -> Monitoring; export YUYU_BUILD_SHA="$(git rev-parse HEAD)" before building.
         YUYU_BUILD_SHA: ${YUYU_BUILD_SHA:-}
-      secrets:
-        - NEXT_SERVER_ACTIONS_ENCRYPTION_KEY
     restart: unless-stopped
+    # The application's runtime settings, NEXT_SERVER_ACTIONS_ENCRYPTION_KEY
+    # included (read at runtime, never built into the image). The connection
+    # strings are set here from .env.staging.services, so the app signs in as
+    # `yuyu_app` and never sees the owner, MinIO root or Mailpit passwords.
     env_file: .env.staging
+    environment:
+      DATABASE_URL: postgresql://yuyu_app:${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD must be set in .env.staging.services}@postgres:5432/yuyu_staging
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env.staging.services}@redis:6379
     ports:
       - "127.0.0.1:3001:3000"
+    # Runtime hardening. The root filesystem is read-only; Next.js writes only
+    # its fetch cache under /app/.next/cache, and /tmp is scratch space. Both
+    # are in memory and empty after a restart. No Linux capabilities, no
+    # privilege gain through setuid files, and bounded memory and processes.
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777,noexec,nosuid,nodev
+      - /app/.next/cache:size=1g,uid=1001,gid=1001,mode=0750,noexec,nosuid,nodev
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: ${APP_MEMORY_LIMIT:-4g}
+    pids_limit: 512
     # The app reads Super admin -> Settings (SMTP, Google SSO, alert webhook)
     # from the database on every send/sign-in, so the schema must be migrated
-    # first. It shares .env.staging with `migrate`, so MFA_ENCRYPTION_KEY (which
-    # decrypts those settings) is identical for both. The in-process outbox
-    # worker sends email from this container; there is no separate worker.
+    # first. `migrate` receives the same MFA_ENCRYPTION_KEY (which decrypts
+    # those settings) from .env.staging. The in-process outbox worker sends
+    # email from this container; there is no separate worker.
     depends_on:
       migrate:
+        condition: service_completed_successfully
+      postgres-roles:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy
@@ -118,7 +197,3 @@ volumes:
   postgres_data:
   redis_data:
   minio_data:
-
-secrets:
-  NEXT_SERVER_ACTIONS_ENCRYPTION_KEY:
-    environment: NEXT_SERVER_ACTIONS_ENCRYPTION_KEY

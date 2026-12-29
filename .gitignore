@@ -66,6 +66,7 @@ temp/
 .env*
 !.env.example
 !.env.staging.example
+!.env.staging.services.example
 
 # direnv
 .direnv/

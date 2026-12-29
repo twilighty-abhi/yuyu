@@ -18,10 +18,9 @@ use this template for production or real user data.
 Do not set `CI=true` with `ALLOW_INSECURE_PRODUCTION_TESTS=1` on this host.
 Earlier versions of the template did. That pair is the test mode of the
 automated production-build tests and switches off all transport checks; a
-server started with it now logs an error at every start, reports it to the
-operational alerts webhook and shows "Insecure test mode ON" under
-Super admin → Monitoring. To move an existing staging host over, replace the
-two lines in `.env.staging` with `ALLOW_PLAINTEXT_LOCAL_SERVICES="1"` and
+server started with it outside a GitHub Actions runner now refuses to start
+and names the two variables. To move an existing staging host over, replace
+the two lines in `.env.staging` with `ALLOW_PLAINTEXT_LOCAL_SERVICES="1"` and
 recreate the `app` container.
 
 ## Server layout
@@ -32,25 +31,71 @@ The repository is deployed at:
 /opt/yuyu-staging/app
 ```
 
-Copy the template and put real staging-only secrets in the ignored file:
+The stack uses two environment files, both ignored by git. Copy the templates
+and put real staging-only secrets in them:
 
 ```bash
 cd /opt/yuyu-staging/app
 cp .env.staging.example .env.staging
-chmod 600 .env.staging
+cp .env.staging.services.example .env.staging.services
+chmod 600 .env.staging .env.staging.services
 ```
 
-`POSTGRES_PASSWORD` must match the password embedded in `DATABASE_URL`, and
-`REDIS_PASSWORD` must match the password embedded in `REDIS_URL`. Generate the
-five secrets (`AUTH_SECRET`, `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`,
-`MFA_ENCRYPTION_KEY`, `CRON_SECRET`, and `HEALTHCHECK_SECRET`) as documented in
-[Configuration](CONFIGURATION.md).
+- `.env.staging` holds the application's settings. It is the only file the
+  `app` container receives. Generate the five secrets (`AUTH_SECRET`,
+  `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, `MFA_ENCRYPTION_KEY`, `CRON_SECRET`,
+  and `HEALTHCHECK_SECRET`) as documented in [Configuration](CONFIGURATION.md).
+- `.env.staging.services` holds the passwords of the backing services: the
+  PostgreSQL owner (`POSTGRES_PASSWORD`), the application's database role
+  (`POSTGRES_APP_PASSWORD`), Redis, the MinIO root account and the Mailpit UI.
+  Compose reads it only to fill in `compose.staging.yml`. Use letters and
+  digits only (`openssl rand -hex 32`): the database and Redis passwords also
+  go into connection URLs.
 
-Both `migrate` and `app` read `.env.staging`, so they share one
-`MFA_ENCRYPTION_KEY`. Keep that value when redeploying or recreating the file:
-it decrypts the SMTP password, Google client secret, and alert webhook saved in
-Super admin → Settings. A changed key leaves those settings unreadable (check
-with `docker compose --env-file .env.staging -f compose.staging.yml run --rm migrate node scripts/check-instance-secrets.mjs`).
+`compose.staging.yml` builds the application's `DATABASE_URL` and `REDIS_URL`
+from the second file, so they are not set in `.env.staging`. Every command
+below passes both files; to shorten them, define
+
+```bash
+alias dcs='docker compose --env-file .env.staging --env-file .env.staging.services -f compose.staging.yml'
+```
+
+and use `dcs up -d app` and so on.
+
+`migrate` receives the same `MFA_ENCRYPTION_KEY` as `app`. Keep that value when
+redeploying or recreating the file: it decrypts the SMTP password, Google
+client secret, and alert webhook saved in Super admin → Settings. A changed key
+leaves those settings unreadable (check with
+`docker compose --env-file .env.staging --env-file .env.staging.services -f compose.staging.yml run --rm migrate node scripts/check-instance-secrets.mjs`).
+
+### Database roles
+
+The PostgreSQL container's `POSTGRES_USER` (`yuyu`) is a superuser and owns the
+schema. Only `migrate` (and `postgres-roles`) sign in with it. The application
+signs in as `yuyu_app`, which can read and write rows but cannot change the
+schema, create objects, or use any superuser function. The one-shot
+`postgres-roles` service runs
+[`scripts/staging/postgres-app-role.sql`](../scripts/staging/postgres-app-role.sql)
+after every migration: it creates the role (or resets its password to
+`POSTGRES_APP_PASSWORD`) and grants it the tables and sequences, including
+the ones later migrations add. `app` starts only after it succeeds.
+
+### Container hardening
+
+The `app` container runs with a read-only root filesystem. Next.js writes only
+its fetch cache under `/app/.next/cache`; that path and `/tmp` are in-memory
+`tmpfs` mounts, empty after every restart. The container drops all Linux
+capabilities, sets `no-new-privileges`, and is limited to 512 processes and
+`APP_MEMORY_LIMIT` of memory (default `4g`, the Helm chart's limit). In the
+image itself the application files belong to root, so even without the
+read-only mount the server process cannot change them. When Next.js
+regenerates a prerendered metadata route (`/sitemap.xml`, `/robots.txt` and
+similar) it logs `Failed to update prerender cache` and serves the fresh
+result; that line is expected.
+
+The Server Actions key (`NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`) is read by the
+running server from `.env.staging`. It is not passed to the image build, and
+the image does not contain it.
 
 ## Email, Google SSO, and alerts
 
@@ -74,13 +119,13 @@ is still used only over verified TLS.
 Start infrastructure services:
 
 ```bash
-docker compose --env-file .env.staging -f compose.staging.yml up -d postgres redis minio mailpit
+docker compose --env-file .env.staging --env-file .env.staging.services -f compose.staging.yml up -d postgres redis minio mailpit
 ```
 
 Initialize the private MinIO bucket and the application's MinIO user:
 
 ```bash
-docker compose --env-file .env.staging -f compose.staging.yml up minio-init
+docker compose --env-file .env.staging --env-file .env.staging.services -f compose.staging.yml up minio-init
 ```
 
 `minio-init` signs in with `MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD`, creates
@@ -92,33 +137,45 @@ never the root account, so `S3_ACCESS_KEY_ID` must differ from
 `S3_ACCESS_KEY_ID`/`S3_SECRET_ACCESS_KEY` pair, then `minio-init` again and a
 recreated `app` container.
 
-The MinIO, `mc` and Mailpit images are pinned to release tags rather than
-`latest`. Set `MINIO_IMAGE`, `MINIO_MC_IMAGE` or `MAILPIT_IMAGE` in
-`.env.staging` to move to a newer release deliberately.
+### Images
+
+PostgreSQL, Redis and Mailpit are pinned by digest (`tag@sha256:...`), so a
+pull cannot silently fetch a different image. Dependabot watches
+`compose.staging.yml` (the `docker-compose` entry in
+`.github/dependabot.yml`) and proposes a new digest when a tag moves. Set
+`MINIO_IMAGE`, `MINIO_MC_IMAGE` or `MAILPIT_IMAGE` in `.env.staging.services`
+to move to another release deliberately.
+
+MinIO and `mc` are pinned to release tags from April 2025, which are old.
+MinIO no longer publishes its community images on Docker Hub, so on a new
+host these tags may fail to pull; existing hosts keep their cached images.
+Choose a maintained S3-compatible image (or a MinIO build you trust), test
+it, and set `MINIO_IMAGE` and `MINIO_MC_IMAGE` to it pinned by digest.
 
 Run database migrations (starting `app` also runs `migrate` first and waits
 for it to succeed, but running it explicitly shows the output):
 
 ```bash
-docker compose --env-file .env.staging -f compose.staging.yml run --rm migrate
+docker compose --env-file .env.staging --env-file .env.staging.services -f compose.staging.yml run --rm migrate
 ```
 
 Build the application image:
 
 ```bash
-docker compose --env-file .env.staging -f compose.staging.yml build app
+docker compose --env-file .env.staging --env-file .env.staging.services -f compose.staging.yml build app
 ```
 
-Start or recreate the application:
+Start or recreate the application (this also runs `migrate` and
+`postgres-roles` first):
 
 ```bash
-docker compose --env-file .env.staging -f compose.staging.yml up -d app
+docker compose --env-file .env.staging --env-file .env.staging.services -f compose.staging.yml up -d app
 ```
 
 Check status:
 
 ```bash
-docker compose --env-file .env.staging -f compose.staging.yml ps
+docker compose --env-file .env.staging --env-file .env.staging.services -f compose.staging.yml ps
 ```
 
 The expected result of both checks is HTTP 200:
@@ -129,7 +186,10 @@ curl -I https://events.example.com/api/health
 ```
 
 PostgreSQL, Redis, and MinIO intentionally have no host ports. Mailpit's UI is
-bound only to `127.0.0.1:8025`; access it through an SSH tunnel when needed.
+bound only to `127.0.0.1:8025` and asks for `MAILPIT_UI_USER` and
+`MAILPIT_UI_PASSWORD`; access it through an SSH tunnel when needed. Redis gets
+its password from a configuration file written inside its container, not
+from its command line, so `docker inspect` and `ps` do not show it.
 
 ## Nginx on the host
 
@@ -199,8 +259,26 @@ recreate the application:
 ```bash
 cd /opt/yuyu-staging/app
 git pull --ff-only
-docker compose --env-file .env.staging -f compose.staging.yml build app migrate
-docker compose --env-file .env.staging -f compose.staging.yml run --rm migrate
-docker compose --env-file .env.staging -f compose.staging.yml up -d app
-docker compose --env-file .env.staging -f compose.staging.yml ps
+docker compose --env-file .env.staging --env-file .env.staging.services -f compose.staging.yml build app migrate
+docker compose --env-file .env.staging --env-file .env.staging.services -f compose.staging.yml run --rm migrate
+docker compose --env-file .env.staging --env-file .env.staging.services -f compose.staging.yml up -d app
+docker compose --env-file .env.staging --env-file .env.staging.services -f compose.staging.yml ps
 ```
+
+### Moving an existing staging host to the split environment files
+
+Hosts set up before the second environment file need these steps once, after
+`git pull` and before the next `up`:
+
+1. Create `.env.staging.services` from `.env.staging.services.example` and
+   `chmod 600` it. Move `POSTGRES_PASSWORD`, `REDIS_PASSWORD`,
+   `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` into it from `.env.staging`
+   (same values), and remove them, `DATABASE_URL` and `REDIS_URL` from
+   `.env.staging`.
+2. Add a new `POSTGRES_APP_PASSWORD` and the Mailpit `MAILPIT_UI_USER` and
+   `MAILPIT_UI_PASSWORD`.
+3. Run `build app migrate`, then `up -d app` as above. `postgres-roles`
+   creates `yuyu_app` in the existing database and grants it the existing
+   tables; the app then signs in as that role.
+4. Recreate Redis and Mailpit so they pick up the new start-up:
+   `up -d --force-recreate redis mailpit`.

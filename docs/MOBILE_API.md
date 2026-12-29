@@ -958,14 +958,23 @@ Both apps should open exactly these paths:
 | `/*/*/feedback` | Event feedback form |
 | `/*/*` | Event page (`/:orgSlug/:eventSlug`) |
 
-Never claimed (they stay in the browser):
+Never claimed (they stay in the browser), listed as exclusions before the
+claims because Apple's `*` also matches `/`:
 
 `/api/*`, `/_next/*`, `/.well-known/*`, `/dashboard` and `/dashboard/*`,
 `/account` and `/account/*`, `/super-admin`, `/super-admin/*`,
 `/super-admin-mfa`, `/login`, `/reset-password`, `/verify-email` (and their
-sub-paths), `/join/*`, `/embed/*`, `/*/*/check-in` (the venue kiosk),
-`/*/i/*` (series occurrences), `/*/*/schedule`, `/*/*/sessions/*` and
-`/*/*/speakers/*`.
+sub-paths), `/join/*`, `/embed/*`, `/help`, `/help/*`, the bearer-link pages
+`/team/*`, `/submit/*`, `/attend/*`, `/crew/*`, `/pass/*`, `/sponsor/*`,
+`/speaker/*`, `/proposal/*`, `/my-data/*`, `/display/*`, `/follow/*`,
+`/email/*`, `/cal/*` and `/oauth/*`, `/out/*`, the `public/` folders
+`/brand/*` and `/landing/*`, `/*/calendar.ics`, `/*/g/*` (event groups) and
+`/*/i/*` (series occurrences). After `/ticket/*`, every path of four or more
+segments is excluded, then `/*/*/feedback` is claimed, then every path of
+three or more segments (programme, sessions, check-in, door, results and
+the rest) is excluded, and only then `/*/*` is claimed, so the association is
+in effect an allow-list. `tests/unit/mobile-app-links.test.ts` walks `app/`
+and fails when any route is claimed other than these three.
 
 Event short links (`/:shortCode`, seven characters with at least one uppercase
 letter) are **not** claimed: Apple's patterns cannot require the uppercase
@@ -977,7 +986,10 @@ event page; apps that receive a short code another way can resolve it with
 For the Android manifest, declare the three claimed shapes (for example
 `android:pathPrefix="/ticket/"` and `android:pathAdvancedPattern` entries for
 `/[^/]+/[^/]+` and `/[^/]+/[^/]+/feedback`), and in the activity reject the
-excluded first segments (`api`, `_next`, `.well-known`, `dashboard`,
+excluded first segments above (`api`, `_next`, `.well-known`, `dashboard`,
 `account`, `super-admin`, `super-admin-mfa`, `login`, `reset-password`,
-`verify-email`, `join`, `embed`) and second segment `i` by handing the URL
-back to the browser, since manifest filters cannot express exclusions.
+`verify-email`, `join`, `embed`, `help`, `team`, `submit`, `attend`, `crew`,
+`pass`, `sponsor`, `speaker`, `proposal`, `my-data`, `display`, `follow`,
+`email`, `cal`, `oauth`, `out`, `brand`, `landing`) and the second segments
+`g`, `i` and `calendar.ics` by handing the URL back to the browser, since
+manifest filters cannot express exclusions.

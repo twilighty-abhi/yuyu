@@ -1038,9 +1038,9 @@ export async function sendGroupBookingEmail(params: {
           ${passHtml}
           ${printUrl ? `<p style="margin:0 0 16px;"><a href="${escapeHtml(printUrl)}" style="color:#18181B; font-weight:600;">Print all passes</a> (each on its own page)</p>` : ""}
           <h3 style="margin:24px 0 8px; color:#18181B; font-size:16px;">Change your booking</h3>
-          <p>Use this private link to add or cancel events for anyone in your booking. Keep it to yourself: anyone with it can change the booking.${params.reason === "booked" ? "" : " Earlier manage links no longer work."}</p>
+          <p>Use this private link to add or cancel events for anyone in your booking. Keep it to yourself: anyone with it can change the booking.${params.reason === "booked" ? "" : " Your earlier manage link keeps working until you add or cancel something with this one; after that, only this link works. This link stops working if nothing is changed with it within 30 days."}</p>
           ${teamButton(manageUrl, "Manage your booking")}`);
-  const text = `${subject}\n\n${salutation.text}\n\n${intro.text}\n\n${passText}${printUrl ? `\n\nPrint all passes: ${printUrl}` : ""}\n\nManage your booking (keep this link private${params.reason === "booked" ? "" : "; earlier links no longer work"}):\n${manageUrl}\n\nBest regards,\n${emailSenderName()}`;
+  const text = `${subject}\n\n${salutation.text}\n\n${intro.text}\n\n${passText}${printUrl ? `\n\nPrint all passes: ${printUrl}` : ""}\n\nManage your booking (keep this link private):\n${manageUrl}${params.reason === "booked" ? "" : `\n\nYour earlier manage link keeps working until you add or cancel something with this one; after that, only this link works. This link stops working if nothing is changed with it within 30 days.`}\n\nBest regards,\n${emailSenderName()}`;
 
   const designed = await organisationEmail(params.organisationId, "group-booking", {
     ...greetingValues(params.contactName),

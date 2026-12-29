@@ -318,14 +318,19 @@ export type AccountDeletionOutcome =
 /**
  * The registrations account deletion covers: the account's own, the
  * registrations of event-group bookings it made, and, when the address is
- * verified, registrations made with the same address while signed out.
+ * verified, registrations made with the same address while signed out. A
+ * pass registration carries its booking's contact email, so the address
+ * matches one only when the booking has no account: another account's
+ * booking that names the address stays that account's, as in the export.
  */
 function registrationsOf(userId: string, verifiedEmail: string | null): Prisma.RSVPWhereInput {
   return {
     OR: [
       { userId },
       { pass: { booking: { userId } } },
-      ...(verifiedEmail ? [{ userId: null, guestEmail: { equals: verifiedEmail, mode: "insensitive" as const } }] : []),
+      ...(verifiedEmail
+        ? [{ userId: null, guestEmail: { equals: verifiedEmail, mode: "insensitive" as const }, OR: [{ passId: null }, { pass: { booking: { userId: null } } }] }]
+        : []),
     ],
   };
 }
@@ -401,7 +406,8 @@ export async function deleteAccountNow(userId: string, now: Date = new Date()): 
     const [registrations, bookings] = await Promise.all([
       tx.rSVP.findMany({ where: { AND: [where, { guardianRsvpId: null }] }, select: { id: true, eventId: true, eventInstanceId: true } }),
       tx.passBooking.findMany({
-        where: { OR: [{ userId }, ...(user.emailVerified && email ? [{ contactEmail: { equals: email, mode: "insensitive" as const } }] : [])] },
+        // Another account's booking naming this address stays that account's (as in the export).
+        where: { OR: [{ userId }, ...(user.emailVerified && email ? [{ userId: null, contactEmail: { equals: email, mode: "insensitive" as const } }] : [])] },
         select: { id: true, eventGroupId: true },
       }),
     ]);

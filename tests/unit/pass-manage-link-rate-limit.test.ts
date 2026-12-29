@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { checkPassManageLinkRateLimit, checkRateLimitById } from "@/lib/rateLimit";
-import { existingBookingMessage } from "@/components/group-passes/existingBookingMessage";
+import { EXISTING_BOOKING_REPLY } from "@/components/group-passes/existingBookingMessage";
 
 // The in-memory store stands in for Redis outside production (lib/rateLimit.ts).
 const originalRedis = process.env.REDIS_URL;
@@ -39,9 +39,8 @@ describe("event-group manage-link limits (passManageLinkIp / passManageLinkEmail
 });
 
 describe("repeat registration reply", () => {
-  it("says a link was emailed only when one was", () => {
-    expect(existingBookingMessage(true)).toContain("We've emailed a link");
-    expect(existingBookingMessage(false)).not.toContain("We've emailed");
-    expect(existingBookingMessage(false)).toContain("No new link was sent");
+  it("is one reply, whether or not a link was emailed this time", () => {
+    expect(EXISTING_BOOKING_REPLY).toContain("already registered");
+    expect(EXISTING_BOOKING_REPLY).toContain("unless we sent one in the last hour");
   });
 });

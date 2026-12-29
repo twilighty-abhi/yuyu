@@ -184,10 +184,10 @@ crew flag), so event counts, analytics and history stay correct.
 | `McpOAuthAuthorizationCode` | excluded (short-lived secrets) | cascade; sign out everywhere deletes unexchanged codes | – | a day after expiry |
 | `McpOAuthGrant` | `connectedApps` (assistant name, organisation, scopes, dates; never a digest) | cascade; revoked first by sign out everywhere, a password reset, leaving or removal | – | when it can no longer be refreshed, or 30 days after revocation |
 | `McpOAuthRefreshTokenHistory` | excluded (digests) | cascade (via `McpOAuthGrant`) | – | with its grant |
-| `VerificationToken` | excluded (secrets) | delete (`mfa:`, `email-verification:`, `email-change:`, `keep-account:`, `reset:`, `guest-data:` identifiers; the `mfa-replay` and `email-provider-token:` rows are keyed digests tied to no person) | – | expires |
+| `VerificationToken` | excluded (secrets) | delete (`mfa:`, `email-verification:`, `email-change:`, `keep-account:`, `reset:`, `guest-data:` identifiers; the `mfa-replay` and `email-provider-token:` rows are keyed digests tied to no person, and `pass-manage:` rows are reissued event-group manage links keyed by booking id, which expire) | – | expires |
 | `OrganisationInvite` | excluded | cascade (created); set null (used) | – | expires |
 | `Membership` | `memberships` (with the active custom role name) | cascade | – | while a member |
-| `PassBooking` | `passBookings` | anonymise | contact, account link, consent | group removal: consent; policy: anonymised |
+| `PassBooking` | `passBookings` (made by the account, or made signed out with its verified email as contact; never another account's booking) | anonymise | contact, account link, consent | group removal: consent; policy: anonymised |
 | `Pass` | in `passBookings` | anonymise | names, minor, age, guardian | group removal: minor, age, guardian; policy: with booking |
 | `PassAnswer` | in `passBookings` | anonymise | deleted | group removal and policy answers: deleted |
 | `EventBroadcast` | excluded | set null (sender) | – | event lifetime |
@@ -245,7 +245,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `WalletPass` | excluded (delivery state) | anonymise | deleted (with group passes of the registrations) | expires 30 days after the event |
 | `WalletPassToken` | excluded (digests) | cascade (via `WalletPass`) | – | expires with its pass |
 | `WalletDeviceRegistration` | excluded (device ids) | cascade (via `WalletPass`) | – | expires with its pass |
-| `SpeakerProposal` | `speakerProposals` (sent signed in, or to the verified address, with when the decision was sent and when the speaker answered; never the link digests, an unsent decision or reviews) | delete (proposals sent signed in, or signed out to the verified address; the export's proof) | – | event lifetime |
+| `SpeakerProposal` | `speakerProposals` (sent signed in, or signed out to the verified address, with when the decision was sent and when the speaker answered; never the link digests, an unsent decision or reviews) | delete (proposals sent signed in, or signed out to the verified address; the export's proof) | – | event lifetime |
 | `ProposalSpeaker` | in `speakerProposals` | cascade (via `SpeakerProposal`) | – | event lifetime |
 | `ProposalAnswer` | in `speakerProposals` | cascade (via `SpeakerProposal`) | – | event lifetime |
 | `ProposalReview` | excluded (the organisation's review records) | cascade (reviewer) | – | event lifetime |

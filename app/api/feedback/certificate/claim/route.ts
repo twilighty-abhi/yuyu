@@ -3,6 +3,10 @@ import { claimFeedbackCertificate } from "@/lib/feedback";
 import { checkRateLimitById, getClientIpFromHeaders } from "@/lib/rateLimit";
 import { withApiMonitoring } from "@/lib/apiMonitor";
 import { refuseCrossSiteJsonMutation } from "@/lib/sameOriginGuard";
+import { readBoundedJson } from "@/lib/boundedBody";
+
+/** A claim is a short signed string; anything larger is refused without reading it to the end. */
+const MAX_BODY_BYTES = 2048;
 
 /**
  * Claim a certificate from the link e-mailed after feedback sent with only an
@@ -15,9 +19,9 @@ export const POST = withApiMonitoring("POST /api/feedback/certificate/claim", as
   const refused = refuseCrossSiteJsonMutation(request);
   if (refused) return refused;
   if (!(await checkRateLimitById("feedback", `ip:${getClientIpFromHeaders(request.headers)}`))) return json({ ok: false, error: "Too many attempts. Try again shortly." }, 429);
-  const declared = Number(request.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > 2048) return json({ ok: false, error: "Invalid request." }, 400);
-  const body = await request.text().then((text) => text.length > 2048 ? null : JSON.parse(text) as unknown).catch(() => null);
+  const read = await readBoundedJson(request, MAX_BODY_BYTES);
+  if ("tooLarge" in read) return json({ ok: false, error: "Invalid request." }, 400);
+  const body = "value" in read ? read.value : null;
   const claim = body && typeof body === "object" && "claim" in body ? (body as { claim: unknown }).claim : null;
   const result = await claimFeedbackCertificate(claim);
   return json(result, result.ok ? 200 : 400);

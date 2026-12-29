@@ -4,13 +4,14 @@ const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
   submitRsvp: vi.fn(),
   submitFeedback: vi.fn(),
+  claimCertificate: vi.fn(),
   limit: vi.fn(),
   eventFind: vi.fn(),
   reportOpsAlert: vi.fn(),
 }));
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/rsvpCore", () => ({ submitRsvpCore: mocks.submitRsvp }));
-vi.mock("@/lib/feedback", () => ({ submitFeedback: mocks.submitFeedback }));
+vi.mock("@/lib/feedback", () => ({ submitFeedback: mocks.submitFeedback, claimFeedbackCertificate: mocks.claimCertificate }));
 vi.mock("@/lib/rateLimit", () => ({ getClientIpFromHeaders: () => "203.0.113.7", checkRateLimitById: mocks.limit, checkRegistrationRateLimit: mocks.limit, registrationRateLimit: async (...args: unknown[]) => ((await mocks.limit(...args)) ? { ok: true } : { ok: false, window: "minute", message: "Too many registration attempts. Please try again shortly.", retryAfterSeconds: 60 }), hasRateLimitRoom: mocks.limit, recordRateLimitHit: vi.fn(), recordGuestConfirmation: vi.fn() }));
 vi.mock("@/lib/db", () => ({ prisma: { event: { findFirst: mocks.eventFind } } }));
 vi.mock("@/lib/opsAlerts", () => ({ reportOpsAlert: mocks.reportOpsAlert, sanitizeAlertPath: (path: string) => path }));
@@ -21,6 +22,7 @@ import { POST as rsvpPost } from "@/app/api/rsvp/route";
 import { POST as feedbackPost } from "@/app/api/feedback/route";
 import { POST as stationPost } from "@/app/api/check-in/station/route";
 import { POST as clientErrorPost } from "@/app/api/client-errors/route";
+import { POST as certificateClaimPost } from "@/app/api/feedback/certificate/claim/route";
 import { readBoundedJson, readBoundedText } from "@/lib/boundedBody";
 import { readJsonBody } from "@/lib/mobile/http";
 
@@ -55,6 +57,7 @@ beforeEach(() => {
   mocks.auth.mockResolvedValue(null);
   mocks.submitRsvp.mockResolvedValue({ ok: true, data: { status: "CONFIRMED", ticketToken: "ticket-token-1", teamId: null } });
   mocks.submitFeedback.mockResolvedValue({ ok: true, data: { certificateToken: null } });
+  mocks.claimCertificate.mockResolvedValue({ ok: false, error: "This link is no longer valid." });
   mocks.eventFind.mockResolvedValue(null);
 });
 
@@ -143,6 +146,20 @@ describe("other public JSON handlers", () => {
     expect(mocks.submitFeedback).not.toHaveBeenCalled();
     expect((await feedbackPost(post("/api/feedback", JSON.stringify({ orgSlug: "org", eventSlug: "event", answers: {} })))).status).toBe(200);
     expect((await feedbackPost(post("/api/feedback", "nope"))).status).toBe(400);
+  });
+
+  it("POST /api/feedback/certificate/claim stops reading an undeclared body past 2 KiB", async () => {
+    const { stream, state } = chunked(KIB, 4096); // 4 MiB if read to the end
+    const response = await certificateClaimPost(post("/api/feedback/certificate/claim", stream));
+    expect(response.status).toBe(400);
+    expect(state.pulled).toBeLessThanOrEqual(4);
+    expect((await certificateClaimPost(post("/api/feedback/certificate/claim", "{}", { ...json, "content-length": String(4 * KIB) }))).status).toBe(400);
+    expect(mocks.claimCertificate).not.toHaveBeenCalled();
+    // A claim that fits is passed on; malformed JSON reaches the claim check as nothing.
+    await certificateClaimPost(post("/api/feedback/certificate/claim", JSON.stringify({ claim: "signed.claim" })));
+    expect(mocks.claimCertificate).toHaveBeenLastCalledWith("signed.claim");
+    await certificateClaimPost(post("/api/feedback/certificate/claim", "{"));
+    expect(mocks.claimCertificate).toHaveBeenLastCalledWith(null);
   });
 
   it("POST /api/client-errors stops reading an undeclared oversized report", async () => {

@@ -43,7 +43,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.registrationLimited.mockResolvedValue(false);
   mocks.bookingLimited.mockResolvedValue(false);
-  mocks.book.mockResolvedValue({ ok: true, data: { kind: "existing", linkSent: false } });
+  mocks.book.mockResolvedValue({ ok: true, data: { kind: "existing" } });
   mocks.addEvents.mockResolvedValue({ ok: true, data: { waitlisted: [] } });
 });
 
@@ -55,7 +55,7 @@ describe("group-pass registration limits per address", () => {
     expect(mocks.record).toHaveBeenCalledExactlyOnceWith(booking.contactEmail);
     mocks.record.mockClear();
     // An address that already has a booking: its manage link draws on its own limits.
-    mocks.book.mockResolvedValue({ ok: true, data: { kind: "existing", linkSent: true } });
+    mocks.book.mockResolvedValue({ ok: true, data: { kind: "existing" } });
     await bookGroupPassesAction(booking);
     mocks.book.mockResolvedValue({ ok: false, error: "This event is full." });
     await bookGroupPassesAction(booking);

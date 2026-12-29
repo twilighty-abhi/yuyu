@@ -30,7 +30,7 @@ export default async function ManageBookingPage({ params }: Props) {
     return (
       <div className="mx-auto flex w-full max-w-[520px] flex-col gap-4 py-6">
         <EmptyState title="This link is no longer valid" mood="waiting">
-          Links to manage a booking stop working when a newer one is sent. Use &ldquo;Lost your pass?&rdquo; on the event group&apos;s page to get a new link by email.
+          Links to manage a booking stop working once a newer one is used to change the booking, or 30 days after they were sent if nothing was changed with them. Use &ldquo;Lost your pass?&rdquo; on the event group&apos;s page to get a new link by email.
         </EmptyState>
       </div>
     );

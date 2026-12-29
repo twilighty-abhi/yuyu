@@ -261,6 +261,12 @@ the files are simply never removed, and the server logs
 
 The bucket must remain private. Existing database-backed assets can be moved with `npm run storage:migrate` after S3 is configured.
 
+## Security contact
+
+| Variable | Production | Purpose |
+| --- | --- | --- |
+| `SECURITY_CONTACT` | Optional | The `Contact` of this instance's `/.well-known/security.txt` (RFC 9116): an absolute `https://` URL without credentials, or `mailto:` one address. Unset, or any other value, publishes Yuyu's upstream channel, GitHub private vulnerability reporting (`https://github.com/twilighty-abhi/yuyu/security/advisories/new`), with the contributing guide as `Policy`. Set it so reports about your deployment (configuration, proxy, TLS) reach you; reports about the Yuyu software itself still belong upstream. Read at runtime, no rebuild |
+
 ## Source code link
 
 | Variable | Production | Purpose |

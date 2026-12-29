@@ -319,14 +319,14 @@ describe("account data export route", () => {
     expect(mocks.audit).not.toHaveBeenCalled();
   });
 
-  it("also exports bookings whose contact email is the user's verified email", async () => {
+  it("also exports bookings made signed out whose contact email is the user's verified email", async () => {
     mocks.user.mockResolvedValue({ name: "Ada", email: "Ada@Example.test", emailVerified: new Date("2030-01-01T00:00:00Z"), createdAt: new Date("2030-01-01T00:00:00Z"), mfaEnabledAt: null });
     expect((await GET()).status).toBe(200);
-    expect(mocks.passBookings.mock.calls[0][0].where).toEqual({ OR: [{ userId: "user_1" }, { contactEmail: "ada@example.test" }] });
+    expect(mocks.passBookings.mock.calls[0][0].where).toEqual({ OR: [{ userId: "user_1" }, { userId: null, contactEmail: "ada@example.test" }] });
     // Follows made with the verified address before signing in are the person's too (docs/FOLLOWERS.md).
     expect(mocks.follows.mock.calls[0][0].where).toEqual({ OR: [{ userId: "user_1" }, { email: "ada@example.test" }] });
-    // Call-for-speakers proposals sent to the verified address are the person's too.
-    expect(mocks.speakerProposals.mock.calls[0][0].where).toEqual({ OR: [{ userId: "user_1" }, { submitterEmail: "ada@example.test" }] });
+    // Call-for-speakers proposals sent signed out to the verified address are the person's too.
+    expect(mocks.speakerProposals.mock.calls[0][0].where).toEqual({ OR: [{ userId: "user_1" }, { userId: null, submitterEmail: "ada@example.test" }] });
   });
 
   it("exports the verified address's suppressions, found through its email key, when email keys can be made", async () => {

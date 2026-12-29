@@ -30,7 +30,7 @@ export function LostPassForm({ orgSlug, groupSlug, preview = false }: { orgSlug:
         });
       }}
     >
-      <p className="text-body-ui text-ink-muted">Enter the email you registered with and we&apos;ll send a new link to manage your booking, with links to your passes. Earlier manage links stop working; pass links keep working.</p>
+      <p className="text-body-ui text-ink-muted">Enter the email you registered with and we&apos;ll send a new link to manage your booking, with links to your passes. Your earlier manage link keeps working until you change something with the new one; pass links always keep working.</p>
       {preview ? <p className="text-caption text-ink-muted">Preview: lost-pass emails are sent only once the group is published.</p> : null}
       {reply ? <Callout tone="success" role="status">{reply}</Callout> : null}
       {error ? <Callout tone="danger" role="alert">{error}</Callout> : null}

@@ -9,7 +9,8 @@ import { describeMcpError } from "@/lib/mcp/server";
  * Dynamic client registration for AI assistants (RFC 7591, docs/MCP.md).
  * Open to anyone, as the MCP authorization specification expects: a
  * registration grants nothing until a member consents. Rate limited per
- * client address; unused registrations are deleted.
+ * client address; unused registrations are deleted, and while too many are
+ * waiting instance-wide registration answers 503 for a while.
  */
 
 export const POST = withApiMonitoring("POST /api/mcp/oauth/register", async (request: Request) => {
@@ -21,7 +22,11 @@ export const POST = withApiMonitoring("POST /api/mcp/oauth/register", async (req
   if ("invalid" in body) return oauthError("invalid_client_metadata", "The client metadata is not valid JSON.");
   try {
     const result = await registerMcpOAuthClient(body.value);
-    if (!result.ok) return oauthError(result.error, result.description);
+    if (!result.ok) {
+      return result.error === "temporarily_unavailable"
+        ? oauthError(result.error, result.description, 503, { "Retry-After": "3600" })
+        : oauthError(result.error, result.description);
+    }
     return oauthJson(result.body, 201);
   } catch (error) {
     console.error(`[mcp-oauth] registration failed: ${describeMcpError(error)}`);

@@ -241,7 +241,7 @@ describe("live pass helpers", () => {
     const encrypted = encryptWalletPushToken(token);
     expect(encrypted).not.toContain(token);
     expect(decryptWalletPushToken(encrypted)).toBe(token);
-    expect(decryptWalletPushToken(encryptInstanceConfigSecret(token))).toBeNull();
+    expect(decryptWalletPushToken(encryptInstanceConfigSecret(token, "smtpPassword"))).toBeNull();
     expect(decryptWalletPushToken("v1.bad.bad.bad")).toBeNull();
     process.env.MFA_ENCRYPTION_KEY = Buffer.alloc(32, 4).toString("base64");
     expect(decryptWalletPushToken(encrypted)).toBeNull();

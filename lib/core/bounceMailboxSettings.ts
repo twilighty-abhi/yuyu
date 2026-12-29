@@ -73,7 +73,7 @@ export async function saveBounceMailboxSettings(value: BounceMailboxSettingsInpu
 
   const passwordUpdate = !keepsPassword
     ? { bounceImapPasswordEncrypted: null }
-    : password ? { bounceImapPasswordEncrypted: encryptInstanceConfigSecret(password) } : {};
+    : password ? { bounceImapPasswordEncrypted: encryptInstanceConfigSecret(password, "bounceImapPassword") } : {};
   const data = {
     bounceMailboxEnabled: value.enabled,
     bounceMailboxAddress: address,

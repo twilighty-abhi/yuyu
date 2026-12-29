@@ -1,6 +1,6 @@
 import "server-only";
 
-import { decryptInstanceConfigSecret, encryptInstanceConfigSecret } from "@/lib/instanceConfigSecrets";
+import { decryptInstanceConfigSecret, encryptPrefixedInstanceValue } from "@/lib/instanceConfigSecrets";
 import { isApnsPushTokenShape } from "@/lib/wallet/apns";
 
 /*
@@ -13,7 +13,7 @@ import { isApnsPushTokenShape } from "@/lib/wallet/apns";
 const PURPOSE = "wallet-apns-push-token:v1:";
 
 export function encryptWalletPushToken(token: string): string {
-  return encryptInstanceConfigSecret(`${PURPOSE}${token}`);
+  return encryptPrefixedInstanceValue(`${PURPOSE}${token}`);
 }
 
 /** The push token, or null when it cannot be read (a changed key, another kind of secret). */

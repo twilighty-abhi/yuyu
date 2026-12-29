@@ -1,7 +1,7 @@
 import "server-only";
 
 import crypto from "crypto";
-import { decryptInstanceConfigSecret, encryptInstanceConfigSecret } from "@/lib/instanceConfigSecrets";
+import { decryptInstanceConfigSecret, encryptPrefixedInstanceValue } from "@/lib/instanceConfigSecrets";
 import { isAllowedWebPushEndpoint, type WebPushSubscriptionInput } from "@/lib/push/endpoint";
 import { normaliseAppPushToken, type AppPushPlatform } from "@/lib/push/appDevice";
 
@@ -23,7 +23,7 @@ export function pushEndpointHash(endpointOrToken: string): string {
 
 export function encryptWebPushSubscription(subscription: WebPushSubscriptionInput): string {
   const value = JSON.stringify({ endpoint: subscription.endpoint, p256dh: subscription.keys.p256dh, auth: subscription.keys.auth });
-  return encryptInstanceConfigSecret(`${WEB_PURPOSE}${value}`);
+  return encryptPrefixedInstanceValue(`${WEB_PURPOSE}${value}`);
 }
 
 export type StoredWebPushSubscription = { endpoint: string; p256dh: string; auth: string };
@@ -44,7 +44,7 @@ export function decryptWebPushSubscription(encrypted: string): StoredWebPushSubs
 
 /** An app's device token (FCM or APNs) at rest, bound to its platform inside the ciphertext. */
 export function encryptAppPushToken(platform: AppPushPlatform, normalisedToken: string): string {
-  return encryptInstanceConfigSecret(`${APP_PURPOSE}${platform}:${normalisedToken}`);
+  return encryptPrefixedInstanceValue(`${APP_PURPOSE}${platform}:${normalisedToken}`);
 }
 
 /** The token, or null when it cannot be read or was stored for another platform. */

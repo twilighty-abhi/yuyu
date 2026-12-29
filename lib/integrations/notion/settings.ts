@@ -26,7 +26,7 @@ export async function getNotionApp(): Promise<{ clientId: string; clientSecret: 
   const clientId = row?.notionClientId?.trim();
   if (!clientId || !row?.notionClientSecretEncrypted) return null;
   try {
-    return { clientId, clientSecret: decryptInstanceConfigSecret(row.notionClientSecretEncrypted) };
+    return { clientId, clientSecret: decryptInstanceConfigSecret(row.notionClientSecretEncrypted, "notionClientSecret") };
   } catch {
     console.warn("[integrations] the saved Notion app secret cannot be read with this MFA_ENCRYPTION_KEY");
     return null;
@@ -41,7 +41,7 @@ export async function getNotionAppStatus(): Promise<NotionAppStatus> {
   let secretUnreadable = false;
   if (row?.notionClientSecretEncrypted) {
     try {
-      decryptInstanceConfigSecret(row.notionClientSecretEncrypted);
+      decryptInstanceConfigSecret(row.notionClientSecretEncrypted, "notionClientSecret");
     } catch {
       secretUnreadable = true;
     }

@@ -2,6 +2,7 @@ import "server-only";
 
 import crypto from "crypto";
 import * as OTPAuth from "otpauth";
+import { formatGcmValue, gcmDecrypt, gcmEncrypt, parseGcmValue } from "@/lib/aesGcm";
 import { prisma } from "@/lib/db";
 
 const ISSUER = "Yuyu Events";
@@ -45,11 +46,7 @@ function associatedData(binding: MfaSecretBinding) {
 }
 
 export function encryptMfaSecret(secret: string, binding: MfaSecretBinding) {
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv("aes-256-gcm", subkey("seed"), iv);
-  cipher.setAAD(associatedData(binding));
-  const encrypted = Buffer.concat([cipher.update(secret, "utf8"), cipher.final()]);
-  return ["v2", iv.toString("base64url"), cipher.getAuthTag().toString("base64url"), encrypted.toString("base64url")].join(".");
+  return formatGcmValue("v2", gcmEncrypt(subkey("seed"), secret, associatedData(binding)));
 }
 
 /**
@@ -59,12 +56,10 @@ export function encryptMfaSecret(secret: string, binding: MfaSecretBinding) {
  * rewriting seeds on use would turn an image rollback into a lockout.
  */
 export function decryptMfaSecret(value: string, binding: MfaSecretBinding) {
-  const [version, iv, tag, encrypted] = value.split(".");
-  if ((version !== "v1" && version !== "v2") || !iv || !tag || !encrypted) throw new Error("Invalid encrypted MFA secret.");
-  const decipher = crypto.createDecipheriv("aes-256-gcm", version === "v2" ? subkey("seed") : encryptionKey(), Buffer.from(iv, "base64url"));
-  if (version === "v2") decipher.setAAD(associatedData(binding));
-  decipher.setAuthTag(Buffer.from(tag, "base64url"));
-  return Buffer.concat([decipher.update(Buffer.from(encrypted, "base64url")), decipher.final()]).toString("utf8");
+  const parsed = parseGcmValue(value);
+  if (!parsed || (parsed.version !== "v1" && parsed.version !== "v2")) throw new Error("Invalid encrypted MFA secret.");
+  const v2 = parsed.version === "v2";
+  return gcmDecrypt(v2 ? subkey("seed") : encryptionKey(), parsed.parts, v2 ? associatedData(binding) : undefined).toString("utf8");
 }
 
 function totp(secret: string, email: string) {

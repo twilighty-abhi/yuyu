@@ -10,6 +10,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 const env = vi.hoisted(() => {
   process.env.MFA_ENCRYPTION_KEY ||= Buffer.alloc(32, 7).toString("base64");
   process.env.TRUSTED_PROXY_IP_HEADER = "x-forwarded-for";
+  // The test receiver listens on 127.0.0.1, which the alert webhook refuses by default.
+  process.env.OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS = "1";
   // The client-error route accepts any Origin when no public URL is
   // configured, so the foreign-Origin case needs one. CI sets it, a local run
   // may not.

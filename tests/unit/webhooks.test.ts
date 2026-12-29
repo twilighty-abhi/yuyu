@@ -69,7 +69,7 @@ describe("webhook secret encryption", () => {
     expect(decryptWebhookSecret(ciphertext)).toBe(secret);
     // Domain separation: neither ciphertext opens with the other key.
     expect(() => decryptInstanceConfigSecret(ciphertext)).toThrow();
-    expect(() => decryptWebhookSecret(encryptInstanceConfigSecret(secret))).toThrow(WebhookSecretUnreadableError);
+    expect(() => decryptWebhookSecret(encryptInstanceConfigSecret(secret, "smtpPassword"))).toThrow(WebhookSecretUnreadableError);
     process.env.MFA_ENCRYPTION_KEY = Buffer.alloc(32, 8).toString("base64");
     expect(() => decryptWebhookSecret(ciphertext)).toThrow(WebhookSecretUnreadableError);
   });

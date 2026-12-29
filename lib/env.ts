@@ -72,6 +72,8 @@ export const envSchema = z.object({
   ALLOW_PLAINTEXT_LOCAL_SERVICES: z.enum(["0", "1"]).optional(),
   // Development/test only; ignored by a production server outside CI test mode (lib/webhooks/urlSafety.ts).
   WEBHOOKS_ALLOW_PRIVATE_TARGETS: z.enum(["0", "1"]).optional(),
+  // The operator's own alert chat server on a private address (lib/opsWebhookTransport.ts); honoured in production.
+  OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS: z.enum(["0", "1"]).optional(),
   ALLOWED_ACTION_ORIGINS: z.string().optional(),
   ALLOWED_EMBED_ORIGINS: z.string().optional(),
   TRUSTED_PROXY_IP_HEADER: z.enum(["cf-connecting-ip", "x-forwarded-for", "x-real-ip"]).optional(),

@@ -123,7 +123,7 @@ export function CollaboratorInvitePanel({
         email,
         permissions: selected,
       });
-      if (!result.ok) return showToast(result.error, "error");
+      if (!result.ok) return showActionError(result);
       setEmail("");
       refreshAfter("Co-organiser invite email queued");
     });

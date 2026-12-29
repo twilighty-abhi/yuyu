@@ -36,7 +36,7 @@ vi.mock("@/lib/db", () => {
 });
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
-import { cancelEventCollaboratorInvite, revokeEventCollaborator, updateEventCollaboratorPermissions } from "@/app/actions/event-collaborators";
+import { cancelEventCollaboratorInvite, createEventCollaboratorInvite, revokeEventCollaborator, updateEventCollaboratorPermissions } from "@/app/actions/event-collaborators";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -140,19 +140,27 @@ describe("event collaborator tenant binding", () => {
     expect(mocks.updateMany).not.toHaveBeenCalled();
   });
 
-  it("needs a recent sign-in and the invite budget to change or end a co-organiser's access", async () => {
+  it("needs a recent sign-in, checked before any budget, to give, change or end a co-organiser's access", async () => {
     const revoke = { organisationSlug: "org-a", eventId: "event_b", collaboratorId: "grant_b" };
     const change = { ...revoke, permissions: [EventPermission.CHECK_IN] };
+    const invite = { organisationSlug: "org-a", eventId: "event_b", email: "new@example.test", permissions: [EventPermission.CHECK_IN] };
     mocks.recentSignIn.mockResolvedValue(false);
     const stale = { ok: false, error: "For security, sign in again before changing co-organisers' access.", reauthRequired: true };
     await expect(revokeEventCollaborator(revoke)).resolves.toEqual(stale);
     await expect(updateEventCollaboratorPermissions(change)).resolves.toEqual(stale);
+    await expect(createEventCollaboratorInvite(invite)).resolves.toEqual(stale);
+    // A stale session spends no budget.
+    expect(mocks.rateLimited).not.toHaveBeenCalled();
+
     mocks.recentSignIn.mockResolvedValue(true);
     mocks.rateLimited.mockResolvedValue(true);
     const limited = { ok: false, error: "Too many changes. Please try again later." };
     await expect(revokeEventCollaborator(revoke)).resolves.toEqual(limited);
     await expect(updateEventCollaboratorPermissions(change)).resolves.toEqual(limited);
-    expect(mocks.rateLimited).toHaveBeenCalledWith("invite", "admin_1");
+    // Removing and changing access never use the invite budget.
+    expect(mocks.rateLimited.mock.calls.map((call) => call[0])).toEqual(["action", "action"]);
+    await expect(createEventCollaboratorInvite(invite)).resolves.toEqual({ ok: false, error: "Too many invite requests. Please try again later." });
+    expect(mocks.rateLimited).toHaveBeenLastCalledWith("invite", "admin_1");
     expect(mocks.deleteMany).not.toHaveBeenCalled();
     expect(mocks.updateMany).not.toHaveBeenCalled();
     // A non-admin is told they lack permission before anything else.

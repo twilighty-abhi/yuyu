@@ -80,11 +80,12 @@ updates:
         update-types:
           - version-update:semver-major
 
-  # Backing-service images in compose.staging.yml (PostgreSQL, Redis, Mailpit,
-  # pinned by digest) and docker-compose.yml (the local development database).
-  # A moved tag raises the digest. MinIO's images come from variables with a
-  # default (MINIO_IMAGE, MINIO_MC_IMAGE) and are updated by hand; see
-  # "Images" in docs/DEPLOYMENT_STAGING.md.
+  # Backing-service images on plain `image:` lines in compose.staging.yml
+  # (PostgreSQL, Redis, Mailpit, pinned by digest) and docker-compose.yml (the
+  # local development database). A moved tag raises the digest. MinIO's images
+  # come from variables with a default (MINIO_IMAGE, MINIO_MC_IMAGE), which
+  # Dependabot does not read; they are updated by hand (see "Images" in
+  # docs/DEPLOYMENT_STAGING.md).
   - package-ecosystem: docker-compose
     directory: /
     schedule:

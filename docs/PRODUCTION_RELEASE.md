@@ -23,7 +23,7 @@ Yuyu must not be released until every item below is complete and recorded in the
 4. Run `node scripts/check-instance-secrets.mjs` with the production environment so `MFA_ENCRYPTION_KEY` is known to decrypt the settings saved in Super admin → Settings. The same run warns, without failing, when the `SUPER_ADMIN_EMAIL` account has no authenticator; enrol one in Account → Security before go-live.
 5. Run `npm ci`, `npm run production:check`, `npm run db:deploy`, `npm run db:verify`, `npm run storage:migrate`, `npm run lint`, `npx tsc --noEmit`, `npm run test:coverage`, and `npm run build` in staging.
 6. Exercise auth, organisation permissions, RSVP capacity, duplicate RSVP, upload rejection, email delivery, and offline-check-in sync in staging. Publish a draft event from the Overview checklist and confirm its public page, RSVP, and short link work at once, and that an open ticket tears on check-in through the production proxy without waiting for its 15-second status check.
-7. Build an immutable image (without `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, which the server reads at runtime only), inject the stable key at runtime, run the authenticated `/api/health/db` readiness probe, and verify the outbox scheduler.
+7. Build an immutable image with the stable build-only `NEXT_BUILD_ACTION_SALT` as the BuildKit secret `next_build_action_salt` (never `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, which the server reads at runtime only), inject the stable runtime key, run the authenticated `/api/health/db` readiness probe, and verify the outbox scheduler.
 8. Use **Send test email** in Super admin → Settings, and **Send test message** for the alerts webhook if one is configured. If the mobile apps are released, set `GOOGLE_MOBILE_CLIENT_IDS` (Google sign-in in the apps stays off without it), `ANDROID_APP_SHA256_CERT_FINGERPRINTS`, and `APPLE_APP_IDS` and check `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association`.
 9. Confirm alert delivery and record the release, backup point, migration version, and rollback owner.
 
@@ -110,9 +110,10 @@ build, the old build on the new schema, and a restore drill).
    (its trigger is commented out), so build the images from source. To turn
    it back on, uncomment the trigger; the workflow then needs the
    repository variables `DOCKERHUB_USERNAME` and `DOCKERHUB_NAMESPACE` and the
-   secret `DOCKERHUB_TOKEN`, plus the `NEXT_PUBLIC_BASE_URL` variable
-   ([Docker Hub Actions](DOCKERHUB_ACTIONS.md)). Without them the publish
-   fails. The Server Actions key is no longer a workflow secret.
+   secret `DOCKERHUB_TOKEN`, plus the `NEXT_PUBLIC_BASE_URL` variable and the
+   `NEXT_BUILD_ACTION_SALT` secret ([Docker Hub Actions](DOCKERHUB_ACTIONS.md)).
+   Without them the publish fails. The runtime Server Actions key is no longer
+   a workflow secret.
 3. **Environment.** Remove `WEBHOOKS_ALLOW_PRIVATE_TARGETS`, `CI` and
    `ALLOW_INSECURE_PRODUCTION_TESTS` if any is set (`npm run production:check`
    refuses the first, and a server refuses to start with the last two). Keep `NEXT_PUBLIC_BASE_URL` on `https`: in production
@@ -166,9 +167,10 @@ build, the old build on the new schema, and a restore drill).
 6. **Record the rollback point.** Note the running image tag. Then, on a
    trusted host with PostgreSQL client tools and the production
    `DATABASE_URL` (the production form, `sslmode=require&sslaccept=strict`), run `npm run db:backup`.
-   It refuses to run without `BACKUP_AGE_RECIPIENT` (age encryption, see
-   [Production operations](production-operations.md#backup-and-incident-minimums));
-   add `--allow-unencrypted` only if a plaintext archive is intended.
+   Without `BACKUP_AGE_RECIPIENT` (age encryption, see
+   [Production operations](production-operations.md#backup-and-incident-minimums))
+   it warns that the archive is not encrypted, and it refuses an S3 upload of
+   one; add `--allow-unencrypted` only if a plaintext archive is intended.
    Copy the `.dump` (or `.dump.age`) and its `.json` sidecar off the host and write down
    the file name. Keep the backup until the new release has run for a while:
    it is the full rollback path. With `sslaccept=strict` the backup tools run
@@ -2571,3 +2573,45 @@ if they really are invalid. A cleared image simply disappears from its page.
   unaffected. To remove the column for good (only together with the release
   that added it):
   `ALTER TABLE "RSVP" DROP COLUMN "scanCode"; DROP FUNCTION ticket_scan_code();`.
+
+## Deployment and CI hardening (no migration)
+
+Upgrade notes for the release that follows the December 2026 audit. Read them
+before deploying; the first two change jobs that run unattended.
+
+1. **Database backups.** `npm run db:backup` without `BACKUP_AGE_RECIPIENT`
+   still writes the local archive and exits 0, but prints a boxed
+   `WARNING: this backup is NOT encrypted` to stderr; a later release may
+   refuse such backups. With `--s3-bucket` it now **refuses** to upload an
+   unencrypted archive and exits 1. Set `BACKUP_AGE_RECIPIENT` (recommended,
+   [Production operations](production-operations.md#backup-and-incident-minimums)),
+   or pass `--allow-unencrypted` (or `BACKUP_ALLOW_UNENCRYPTED=1`) to keep
+   plaintext archives on purpose, which also silences the warning. Restore and
+   its safety backup are unchanged.
+2. **S3 server-side encryption.** Backup uploads now ask for `AES256` by
+   default. A store that rejects the header fails the upload with a message
+   naming `--s3-server-side-encryption none`; the local archive is kept. Add
+   that option for such stores and enable default encryption on the bucket.
+3. **Image builds.** Pass the build-only salt and drop the old secret:
+   `docker build --secret id=next_build_action_salt,env=NEXT_BUILD_ACTION_SALT ...`
+   instead of `--secret id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,...`; the build
+   fails without the salt. To keep today's Server Action ids (so open pages and
+   check-in desks need no reload), use the current
+   `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` value as `NEXT_BUILD_ACTION_SALT` and
+   give the runtime a newly generated key in the same deploy: the server
+   refuses to start while the runtime key equals the salt stored in the
+   image. Images built before this release contain the old key; keep them
+   private. The Docker Hub workflow reads the secret `NEXT_BUILD_ACTION_SALT`
+   instead of `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`.
+4. **Insecure test mode.** `CI=true` with `ALLOW_INSECURE_PRODUCTION_TESTS=1`
+   now stops a production server outside a GitHub Actions runner; remove both
+   from any deployed environment. Local production browser tests also need
+   `ALLOW_INSECURE_PRODUCTION_TESTS_LOCALLY=1` ([Testing](TESTING.md#browser-tests)).
+5. **Helm chart 0.3.1.** The migration Job runs read-only under its own hook
+   ServiceAccount; list pull secrets in `imagePullSecrets` if they were
+   attached to the namespace's `default` account
+   ([chart README](../charts/yuyu/README.md#upgrading-to-chart-031)).
+6. **Docker and staging.** Add the hardening flags to the production
+   `docker run` ([Docker deployment](DEPLOYMENT_DOCKER.md)); move staging hosts
+   to the split environment files
+   ([Staging](DEPLOYMENT_STAGING.md#moving-an-existing-staging-host-to-the-split-environment-files)).

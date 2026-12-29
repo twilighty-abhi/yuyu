@@ -246,8 +246,9 @@ export async function sha256(file) {
  * and the S3 object are `*.dump.age`. Only the public key is needed on the
  * backup host. Restoring an encrypted archive needs the matching private key in
  * the file named by `BACKUP_AGE_IDENTITY_FILE`. Without `BACKUP_AGE_RECIPIENT`
- * `npm run db:backup` refuses to run unless the operator asks for a plaintext
- * `*.dump` on purpose (`unencryptedBackupRefusal`).
+ * archives are plaintext `*.dump`: `npm run db:backup` refuses to upload one
+ * and warns about a local one, unless the operator asks for plaintext on
+ * purpose (`unencryptedBackupCheck`).
  *
  * @param {Record<string, string | undefined>} [environment]
  * @returns {string[]}
@@ -263,21 +264,36 @@ export function ageRecipients(environment = process.env) {
 }
 
 /**
- * Why a backup must not be written, or null. `npm run db:backup` only accepts
- * a production-style DATABASE_URL (TLS required), so every archive it writes
- * is treated as production data: without an age recipient it refuses, unless
- * `--allow-unencrypted` or `BACKUP_ALLOW_UNENCRYPTED=1` says a plaintext
- * archive is wanted. The safety backup that `npm run db:restore` takes first
- * is not refused, so a restore works as before.
+ * What to do about a backup without an age recipient. Availability comes
+ * first: a local archive is still written (under a 077 umask, on host storage
+ * that must be encrypted), with a loud warning, because a refused backup job
+ * that nobody watches means no backup at all. An archive that would leave the
+ * host (`--s3-bucket`) is refused. `--allow-unencrypted` or
+ * `BACKUP_ALLOW_UNENCRYPTED=1` says plaintext is intended: no warning, and the
+ * upload goes ahead. The safety backup that `npm run db:restore` takes first is
+ * never refused or warned about, so a restore works as before.
  *
  * @param {{ recipients: string[], options?: Record<string, unknown>, purpose?: string }} details
  * @param {Record<string, string | undefined>} [environment]
- * @returns {string | null}
+ * @returns {{ refusal: string | null, warning: string | null }}
  */
-export function unencryptedBackupRefusal({ recipients, options = {}, purpose = "manual" }, environment = process.env) {
-  if (recipients.length > 0 || purpose === "pre-restore-safety") return null;
-  if (options["allow-unencrypted"] === true || environment.BACKUP_ALLOW_UNENCRYPTED === "1") return null;
-  return "Refusing to write an unencrypted backup. Set BACKUP_AGE_RECIPIENT to an age public key (docs/production-operations.md, \"Encrypt archives with age\"), or pass --allow-unencrypted (or set BACKUP_ALLOW_UNENCRYPTED=1) to keep a plaintext archive on purpose.";
+export function unencryptedBackupCheck({ recipients, options = {}, purpose = "manual" }, environment = process.env) {
+  if (recipients.length > 0 || purpose === "pre-restore-safety") return { refusal: null, warning: null };
+  if (options["allow-unencrypted"] === true || environment.BACKUP_ALLOW_UNENCRYPTED === "1") return { refusal: null, warning: null };
+  if (options.upload === true || typeof options["s3-bucket"] === "string") {
+    return {
+      refusal: "Refusing to upload an unencrypted backup to S3. Set BACKUP_AGE_RECIPIENT to an age public key (docs/production-operations.md, \"Encrypt archives with age\"), or pass --allow-unencrypted (or set BACKUP_ALLOW_UNENCRYPTED=1) to upload a plaintext archive on purpose.",
+      warning: null,
+    };
+  }
+  return {
+    refusal: null,
+    warning: [
+      "WARNING: this backup is NOT encrypted. The archive is a complete, readable copy of the database, protected only by file permissions and the disk.",
+      "Set BACKUP_AGE_RECIPIENT to an age public key (docs/production-operations.md, \"Encrypt archives with age\"); a later release may refuse unencrypted backups.",
+      "Pass --allow-unencrypted (or set BACKUP_ALLOW_UNENCRYPTED=1) to keep plaintext archives on purpose and silence this warning.",
+    ].join("\n"),
+  };
 }
 
 /** @param {Record<string, string | undefined>} [environment] */
@@ -386,8 +402,18 @@ export function s3Options(options) {
 export async function uploadBackup(archive, metadata, options) {
   const s3 = s3Options(options);
   const key = `${s3.prefix}/${path.basename(archive)}`;
-  await s3.client.send(new PutObjectCommand({ Bucket: s3.bucket, Key: key, Body: createReadStream(archive), ContentType: "application/octet-stream", ...s3.encryption }));
-  await s3.client.send(new PutObjectCommand({ Bucket: s3.bucket, Key: `${key}.json`, Body: createReadStream(metadata), ContentType: "application/json", ...s3.encryption }));
+  try {
+    await s3.client.send(new PutObjectCommand({ Bucket: s3.bucket, Key: key, Body: createReadStream(archive), ContentType: "application/octet-stream", ...s3.encryption }));
+    await s3.client.send(new PutObjectCommand({ Bucket: s3.bucket, Key: `${key}.json`, Body: createReadStream(metadata), ContentType: "application/json", ...s3.encryption }));
+  } catch (error) {
+    // AES256 is requested by default; some S3-compatible stores reject the
+    // header. The provider's own error can carry request details, so only a
+    // fixed hint is shown. The local archive is kept.
+    if (options["s3-server-side-encryption"] === undefined) {
+      fail(`S3 upload failed; the local archive ${path.basename(archive)} was kept. Uploads ask for AES256 server-side encryption by default: if this store does not support it, pass --s3-server-side-encryption none (and enable default encryption on the bucket). Otherwise check the bucket settings and the credential.`);
+    }
+    throw error;
+  }
   return key;
 }
 
@@ -409,7 +435,7 @@ async function pruneBackups() {
 export async function createBackup({ options = {}, purpose = "manual" } = {}) {
   const database = databaseDetails();
   const recipients = ageRecipients();
-  const refusal = unencryptedBackupRefusal({ recipients, options, purpose });
+  const { refusal, warning } = unencryptedBackupCheck({ recipients, options, purpose });
   if (refusal) fail(refusal);
   await ensureBackupDirectory();
   await removeStaleTemporaryFiles();
@@ -441,7 +467,7 @@ export async function createBackup({ options = {}, purpose = "manual" } = {}) {
       await chmod(metadata, 0o600).catch(() => undefined);
       if (options.upload) await uploadBackup(archive, metadata, options);
       await pruneBackups();
-      return { archive, metadata, s3Key: options.upload ? `${validS3Prefix(options["s3-prefix"])}/${path.basename(archive)}` : null };
+      return { archive, metadata, s3Key: options.upload ? `${validS3Prefix(options["s3-prefix"])}/${path.basename(archive)}` : null, warning };
     } finally {
       await removeTemporaryFile(plaintextPartial);
       await removeTemporaryFile(encryptedPartial);

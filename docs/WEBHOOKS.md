@@ -187,7 +187,7 @@ Webhook URLs are entered by tenant admins, so Yuyu only sends to the public inte
 
 ### Development and tests
 
-`WEBHOOKS_ALLOW_PRIVATE_TARGETS=1` lets development and test environments use `http://` and private or loopback receivers on any port (credentials in the URL are still refused). A production server ignores it, except in the CI-only production-build test mode (`CI=true` with `ALLOW_INSECURE_PRODUCTION_TESTS=1`) that the e2e suite uses, and `npm run production:check` fails when it is set. Never set it on a deployed instance.
+`WEBHOOKS_ALLOW_PRIVATE_TARGETS=1` lets development and test environments use `http://` and private or loopback receivers on any port (credentials in the URL are still refused). A production server ignores it, except in the production-build test mode that the e2e suite uses (`CI=true` with `ALLOW_INSECURE_PRODUCTION_TESTS=1`, on a GitHub Actions runner or with `ALLOW_INSECURE_PRODUCTION_TESTS_LOCALLY=1` for a local run; see [Configuration](CONFIGURATION.md#test-only-bypass)), and `npm run production:check` fails when it is set. Never set it on a deployed instance.
 
 ## Operations
 

@@ -92,6 +92,16 @@ describe("provider-side encryption of uploaded backups", () => {
       await backup.uploadBackup(archive, `${archive}.json`, { ...options, "s3-server-side-encryption": "none" });
       expect(sent).toHaveLength(2);
       for (const input of sent) expect(input).not.toHaveProperty("ServerSideEncryption");
+
+      // A store that rejects the default AES256 header: the error names the opt-out.
+      vi.mocked(S3Client.prototype.send).mockImplementation((async (command: unknown) => {
+        ((command as PutObjectCommand).input.Body as { destroy(): void }).destroy();
+        throw Object.assign(new Error("provider detail https://s3.example.test/req-123"), { name: "NotImplemented" });
+      }) as never);
+      await expect(backup.uploadBackup(archive, `${archive}.json`, options)).rejects.toThrow(/--s3-server-side-encryption none/);
+      await expect(backup.uploadBackup(archive, `${archive}.json`, options)).rejects.toThrow(backup.BackupOperationError);
+      // An explicitly chosen mode keeps the provider error (shown generically by the CLI).
+      await expect(backup.uploadBackup(archive, `${archive}.json`, { ...options, "s3-server-side-encryption": "AES256" })).rejects.toThrow(/provider detail/);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
@@ -232,7 +242,7 @@ describe("age encryption of backup archives", () => {
     }
   });
 
-  it("refuses a plaintext backup unless it is asked for, but never the restore's safety backup", async () => {
+  it("writes a local plaintext backup with a warning, refuses to upload one, and never touches the restore's safety backup", async () => {
     const tools = await fakeTools();
     const created: string[] = [];
     try {
@@ -240,22 +250,29 @@ describe("age encryption of backup archives", () => {
       vi.stubEnv("DATABASE_URL", databaseUrl);
       vi.stubEnv("BACKUP_AGE_RECIPIENT", "");
       vi.stubEnv("BACKUP_ALLOW_UNENCRYPTED", "");
-      const before = new Set(existsSync(backup.backupDirectory) ? await readdir(backup.backupDirectory) : []);
-      await expect(backup.createBackup()).rejects.toThrow(/Refusing to write an unencrypted backup.*BACKUP_AGE_RECIPIENT.*--allow-unencrypted/);
-      // Refused before anything was written.
-      expect((existsSync(backup.backupDirectory) ? await readdir(backup.backupDirectory) : []).filter((name) => !before.has(name))).toEqual([]);
+      // Availability first: the local archive is written, with a loud warning.
+      const local = await backup.createBackup();
+      created.push(local.archive, local.metadata);
+      expect(local.archive).toMatch(/\.dump$/);
+      expect(local.warning).toMatch(/^WARNING: this backup is NOT encrypted[\s\S]*BACKUP_AGE_RECIPIENT[\s\S]*--allow-unencrypted/);
 
+      // An archive that would leave the host is refused before anything is written.
+      const before = new Set(await readdir(backup.backupDirectory));
+      const send = vi.spyOn(S3Client.prototype, "send");
+      await expect(backup.createBackup({ options: { ...s3, upload: true } })).rejects.toThrow(/Refusing to upload an unencrypted backup to S3.*BACKUP_AGE_RECIPIENT.*--allow-unencrypted/);
+      expect((await readdir(backup.backupDirectory)).filter((name) => !before.has(name))).toEqual([]);
+      expect(send).not.toHaveBeenCalled();
+
+      // Asking for plaintext silences the warning (and would allow the upload).
       expect(backup.parseOptions(["--allow-unencrypted"])).toEqual({ "allow-unencrypted": true });
       const flagged = await backup.createBackup({ options: { "allow-unencrypted": true } });
       created.push(flagged.archive, flagged.metadata);
-      vi.stubEnv("BACKUP_ALLOW_UNENCRYPTED", "1");
-      const fromEnvironment = await backup.createBackup();
-      created.push(fromEnvironment.archive, fromEnvironment.metadata);
-      vi.stubEnv("BACKUP_ALLOW_UNENCRYPTED", "");
+      expect(flagged.warning).toBeNull();
+      expect(backup.unencryptedBackupCheck({ recipients: [], options: { ...s3, upload: true } }, { BACKUP_ALLOW_UNENCRYPTED: "1" })).toEqual({ refusal: null, warning: null });
       const safety = await backup.createBackup({ purpose: "pre-restore-safety" });
       created.push(safety.archive, safety.metadata);
-      for (const result of [flagged, fromEnvironment, safety]) expect(result.archive).toMatch(/\.dump$/);
-      expect(backup.unencryptedBackupRefusal({ recipients: ["age1example"] }, {})).toBeNull();
+      expect(safety.warning).toBeNull();
+      expect(backup.unencryptedBackupCheck({ recipients: ["age1example"], options: { ...s3, upload: true } }, {})).toEqual({ refusal: null, warning: null });
     } finally {
       for (const file of created) await rm(file, { force: true });
       await rm(tools, { recursive: true, force: true });

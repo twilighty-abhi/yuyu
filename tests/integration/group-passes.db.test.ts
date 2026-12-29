@@ -422,8 +422,12 @@ describe.sequential("event-group passes", () => {
       expect(third).toEqual(again);
       expect((await outboxFor(first.booking.id)).map((row) => row.reason)).toEqual(["booked", "existing"]);
 
-      // Using the new link makes it the booking's link and retires the old one.
+      // Opening the new link (a mail scanner, say) only reads: both links keep working.
       await expect(getManageView(emails[1]!.manageToken)).resolves.not.toBeNull();
+      await expect(prisma.passBooking.findUniqueOrThrow({ where: { id: first.booking.id } })).resolves.toMatchObject({ manageTokenHash: first.booking.manageTokenHash });
+      await expect(getManageView(first.manageToken)).resolves.not.toBeNull();
+      // The first manage action through it makes it the booking's link and retires the old one.
+      await cancelEventWithManageToken(emails[1]!.manageToken, { passId: "not-a-pass", eventId: event.id });
       await expect(prisma.passBooking.findUniqueOrThrow({ where: { id: first.booking.id } })).resolves.toMatchObject({ manageTokenHash: hashPassManageToken(emails[1]!.manageToken) });
       await expect(getManageView(first.manageToken)).resolves.toBeNull();
       await expect(getManageView(emails[1]!.manageToken)).resolves.not.toBeNull();
@@ -576,12 +580,22 @@ describe.sequential("event-group passes", () => {
       expect(reissued).toHaveLength(2);
       await expect(getManageView(booked.manageToken)).resolves.not.toBeNull();
 
-      // The first use of one makes it the link: the old link and the other reissued one stop working.
+      // Opening either changes nothing.
       await expect(getManageView(reissued[0])).resolves.not.toBeNull();
-      await expect(prisma.passBooking.findUniqueOrThrow({ where: { id: booked.booking.id } })).resolves.toMatchObject({ manageTokenHash: hashPassManageToken(reissued[0]!) });
+      await expect(getManageView(reissued[1])).resolves.not.toBeNull();
+      await expect(prisma.passBooking.findUniqueOrThrow({ where: { id: booked.booking.id } })).resolves.toMatchObject({ manageTokenHash: booked.booking.manageTokenHash });
+
+      // Both used at once: one becomes the link, the other is then no longer valid, and neither fails.
+      const pass = booked.pass;
+      const attempts = await Promise.all(reissued.map((token) => cancelEventWithManageToken(token, { passId: pass.id, eventId: "not-an-event" })));
+      const stored = await prisma.passBooking.findUniqueOrThrow({ where: { id: booked.booking.id } });
+      const winner = reissued.find((token) => hashPassManageToken(token!) === stored.manageTokenHash);
+      expect(winner).toBeDefined();
+      expect(attempts.filter((result) => !result.ok && result.error.startsWith("This link is no longer valid"))).toHaveLength(1);
+      const loser = reissued.find((token) => token !== winner);
       await expect(getManageView(booked.manageToken)).resolves.toBeNull();
-      await expect(getManageView(reissued[1])).resolves.toBeNull();
-      await expect(getManageView(reissued[0])).resolves.not.toBeNull();
+      await expect(getManageView(loser)).resolves.toBeNull();
+      await expect(getManageView(winner)).resolves.not.toBeNull();
 
       await expect(requestLostPass({ orgSlug, groupSlug: group.slug, email: "not an email" })).resolves.toMatchObject({ ok: false });
     });

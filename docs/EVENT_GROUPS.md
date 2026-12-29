@@ -156,9 +156,14 @@ database lookup. A lost manage link is reissued, never recovered: asking for
 a new one stores the new link's digest beside the current one (a
 `VerificationToken` row, `pass-manage:<bookingId>`, valid for 30 days, at most
 five waiting per booking), so a request from someone who only knows the
-address never breaks the link the contact holds. The first use of a reissued
-link makes it the booking's link (`PassBooking.manageTokenHash`); the old link
-and every other waiting one then stop working.
+address never breaks the link the contact holds. Opening a reissued link
+shows the booking and changes nothing, so a mail scanner that opens it on
+delivery retires nothing. The first change made through it (adding or
+cancelling an event, or cancelling a person or the booking) makes it the
+booking's link (`PassBooking.manageTokenHash`); the old link and every other
+waiting one then stop working. That step locks the booking row before the
+waiting links, as issuing a link does, so two waiting links used at once take
+turns: the first becomes the link and the second is no longer valid.
 
 ## Registering through a group
 
@@ -462,8 +467,9 @@ The group page has a "lost your pass?" form (`requestLostPass`). It takes an
 email and always gives the same reply (`LOST_PASS_REPLY`: "If that email
 has registered for this group, we've sent it a new link to its passes. We
 send at most one an hour, …"), whether or not a booking exists. When one
-does, a new manage link is emailed. It waits beside the old one until it is
-first used, which retires the old link and any other waiting one; unused, it
+does, a new manage link is emailed. It waits beside the old one until the
+first change is made through it, which retires the old link and any other
+waiting one (opening it changes nothing); unused, it
 stops working after 30 days (`PENDING_PASS_MANAGE_TTL_MS`), and only the five
 newest wait (`PENDING_PASS_MANAGE_KEPT`, `lib/passTokens.ts`).
 It answers only for published groups. A booking's manage link is reissued

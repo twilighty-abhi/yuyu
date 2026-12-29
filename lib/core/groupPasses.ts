@@ -717,7 +717,7 @@ export const MANAGE_LINK_RESEND_MS = 60 * 60_000;
 /**
  * Emails a new manage link for lost passes and for a second registration
  * with the same email. The new link waits beside the booking's current one
- * (`pendingPassManageIdentifier`, lib/passTokens.ts) until it is first used,
+ * (`pendingPassManageIdentifier`, lib/passTokens.ts) until a change is made through it,
  * so a request by someone who only knows the address never breaks the link
  * the contact already holds. Silently does nothing when there is no booking,
  * so replies never reveal one. Returns whether an email was queued; the
@@ -726,7 +726,9 @@ export const MANAGE_LINK_RESEND_MS = 60 * 60_000;
 async function sendManageLink(groupId: string, contactEmail: string, reason: "existing" | "lost"): Promise<boolean> {
   const manage = generatePassManageToken();
   return prisma.$transaction(async (tx) => {
-    const booking = await tx.passBooking.findUnique({ where: { eventGroupId_contactEmail: { eventGroupId: groupId, contactEmail } }, select: { id: true, updatedAt: true } });
+    // The booking row is locked before the waiting links, as claimPendingManageLink locks it.
+    const [booking] = await tx.$queryRaw<Array<{ id: string; updatedAt: Date }>>`
+      SELECT "id", "updatedAt" FROM "PassBooking" WHERE "eventGroupId" = ${groupId} AND "contactEmail" = ${contactEmail} FOR UPDATE`;
     if (!booking) return false;
     // At most one manage-link email per booking an hour (plus per-email rate
     // limits in the actions), so repeated requests with someone else's
@@ -871,36 +873,53 @@ const manageBookingSelect = {
 
 type ManagedBooking = Prisma.PassBookingGetPayload<{ select: typeof manageBookingSelect }>;
 
-async function bookingByManageToken(rawToken: unknown): Promise<ManagedBooking | null> {
+/**
+ * The booking behind a manage link: its current link, or a reissued link
+ * still waiting (`sendManageLink`). Opening a waiting link only reads
+ * (`claim: false`), so a mail scanner that opens it changes nothing; the
+ * first change made through it (`claim: true`: adding or cancelling) makes it
+ * the booking's link. Unknown, expired and retired links are null.
+ */
+async function bookingByManageToken(rawToken: unknown, opts: { claim: boolean }): Promise<ManagedBooking | null> {
   if (!isPassTokenShape(rawToken)) return null;
   const hash = hashPassManageToken(rawToken);
   const current = await prisma.passBooking.findUnique({ where: { manageTokenHash: hash }, select: manageBookingSelect });
-  return current ?? claimPendingManageLink(hash);
+  if (current) return current;
+  const bookingId = await waitingManageLinkBooking(hash);
+  if (!bookingId) return null;
+  return opts.claim ? claimPendingManageLink(bookingId, hash) : prisma.passBooking.findUnique({ where: { id: bookingId }, select: manageBookingSelect });
+}
+
+/** The booking id of a live waiting link with this digest, or null. */
+async function waitingManageLinkBooking(hash: string, now: Date = new Date()): Promise<string | null> {
+  const pending = await prisma.verificationToken.findUnique({ where: { token: hash }, select: { identifier: true, expires: true } });
+  if (!pending || !pending.identifier.startsWith(PENDING_PASS_MANAGE_PREFIX) || pending.expires <= now) return null;
+  return pending.identifier.slice(PENDING_PASS_MANAGE_PREFIX.length);
 }
 
 /**
- * The first use of a reissued manage link (`sendManageLink`): it becomes the
- * booking's link, and the old link and every other pending one stop working.
- * Unknown, expired and already retired links are null. Two first uses at once
- * both succeed: the second waits for the first and then finds the link current.
+ * The first change made through a reissued manage link: it becomes the
+ * booking's link, and the old link and every other waiting one stop working.
+ * The booking row is locked first, as `sendManageLink` locks it before it
+ * touches the waiting links, so two waiting links used at once take turns:
+ * the first becomes the link and the second is then no longer valid (or, for
+ * the same link twice, finds it current).
  */
-async function claimPendingManageLink(hash: string, now: Date = new Date()): Promise<ManagedBooking | null> {
-  const pending = await prisma.verificationToken.findUnique({ where: { token: hash }, select: { identifier: true, expires: true } });
-  if (!pending || !pending.identifier.startsWith(PENDING_PASS_MANAGE_PREFIX) || pending.expires <= now) return null;
-  const bookingId = pending.identifier.slice(PENDING_PASS_MANAGE_PREFIX.length);
+async function claimPendingManageLink(bookingId: string, hash: string, now: Date = new Date()): Promise<ManagedBooking | null> {
+  const identifier = pendingPassManageIdentifier(bookingId);
   return prisma.$transaction(async (tx) => {
-    const consumed = await tx.verificationToken.deleteMany({ where: { identifier: pending.identifier, token: hash, expires: { gt: now } } });
+    const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "PassBooking" WHERE "id" = ${bookingId} FOR UPDATE`;
+    if (locked.length === 0) return null;
+    const consumed = await tx.verificationToken.deleteMany({ where: { identifier, token: hash, expires: { gt: now } } });
     if (consumed.count === 0) return tx.passBooking.findUnique({ where: { manageTokenHash: hash }, select: manageBookingSelect });
-    await tx.verificationToken.deleteMany({ where: { identifier: pending.identifier } });
-    const booking = await tx.passBooking.findUnique({ where: { id: bookingId }, select: { id: true } });
-    if (!booking) return null;
-    return tx.passBooking.update({ where: { id: booking.id }, data: { manageTokenHash: hash }, select: manageBookingSelect });
+    await tx.verificationToken.deleteMany({ where: { identifier } });
+    return tx.passBooking.update({ where: { id: bookingId }, data: { manageTokenHash: hash }, select: manageBookingSelect });
   });
 }
 
 /** The manage page for a booking. The token is the capability; it works whether or not the group is published. */
 export async function getManageView(rawToken: unknown): Promise<ManageView | null> {
-  const booking = await bookingByManageToken(rawToken);
+  const booking = await bookingByManageToken(rawToken, { claim: false });
   if (!booking) return null;
   const group = await loadPublicGroup(booking.eventGroup.organisation.slug, booking.eventGroup.slug, { preview: true });
   if (!group) return null;
@@ -915,7 +934,7 @@ const manageAddSchema = z.object({ passId: z.string().trim().min(1).max(64), eve
 
 /** Adds events to one pass in the booking. Full events waitlist only themselves. */
 export async function addEventsWithManageToken(rawToken: unknown, input: unknown, opts: { now?: Date } = {}): Promise<PassResult<{ waitlisted: string[] }>> {
-  const booking = await bookingByManageToken(rawToken);
+  const booking = await bookingByManageToken(rawToken, { claim: true });
   if (!booking) return fail("This link is no longer valid. Ask for a new one from the group page.");
   const parsed = manageAddSchema.safeParse(input);
   if (!parsed.success) return fail(parsed.error.issues.some((issue) => issue.code === "too_big" && issue.path[0] === "eventIds") ? TOO_MANY_EVENTS : "Choose at least one event.");
@@ -972,7 +991,7 @@ const manageCancelSchema = z
  * (lib/core/passMainEntry.ts), under the pass lock.
  */
 export async function cancelEventWithManageToken(rawToken: unknown, input: unknown): Promise<PassResult> {
-  const booking = await bookingByManageToken(rawToken);
+  const booking = await bookingByManageToken(rawToken, { claim: true });
   if (!booking) return fail("This link is no longer valid. Ask for a new one from the group page.");
   const parsed = manageCancelSchema.safeParse(input);
   if (!parsed.success) return fail("Invalid request.");
@@ -1006,7 +1025,7 @@ export type CancelManyOutcome = {
  * The caller rate limits per manage token and IP once for the whole request.
  */
 export async function cancelManyWithManageToken(rawToken: unknown, input: unknown): Promise<PassResult<CancelManyOutcome>> {
-  const booking = await bookingByManageToken(rawToken);
+  const booking = await bookingByManageToken(rawToken, { claim: true });
   if (!booking) return fail("This link is no longer valid. Ask for a new one from the group page.");
   const parsed = manageCancelManySchema.safeParse(input);
   if (!parsed.success) return fail("Invalid request.");

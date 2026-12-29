@@ -38,9 +38,9 @@ export function hashPassManageToken(rawToken: string): string {
  * kept pending beside the booking's current one, as a `VerificationToken`
  * row with this identifier and the new link's digest, instead of replacing
  * it: whoever asks for a new link (anyone who knows the address) never
- * breaks the link the contact already has. The first use of a pending link
- * makes it the booking's link and retires the old one and every other
- * pending link (lib/core/groupPasses.ts).
+ * breaks the link the contact already has. Opening a pending link only reads;
+ * the first change made through it makes it the booking's link and retires
+ * the old one and every other pending link (lib/core/groupPasses.ts).
  */
 export const PENDING_PASS_MANAGE_PREFIX = "pass-manage:";
 
@@ -48,7 +48,7 @@ export function pendingPassManageIdentifier(bookingId: string): string {
   return `${PENDING_PASS_MANAGE_PREFIX}${bookingId}`;
 }
 
-/** How long a reissued link stays usable before its first use. */
+/** How long a reissued link stays usable before the first change made through it. */
 export const PENDING_PASS_MANAGE_TTL_MS = 30 * 24 * 60 * 60_000;
 
 /** At most this many reissued links wait per booking; older ones are dropped. */

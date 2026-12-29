@@ -43,6 +43,8 @@ describe("Server Actions key", () => {
   // and the image never holds the runtime key.
   it("gives the build a build-only salt and never the runtime key", () => {
     const text = readFileSync("Dockerfile", "utf8");
+    // The runner leaves the marker that switches on the startup check (lib/env.ts).
+    expect(text).toMatch(/printf 'next_build_action_salt\\n' > \.next\/BUILD_ACTION_SALT/);
     const mounts = text.match(/--mount=type=secret,[^\s]+/g) ?? [];
     expect(mounts).toEqual(["--mount=type=secret,id=next_build_action_salt,env=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,required=true"]);
     expect(text).not.toMatch(/^\s*(ARG|ENV)\s+NEXT_SERVER_ACTIONS_ENCRYPTION_KEY/m);
@@ -64,11 +66,13 @@ describe("Server Actions key", () => {
     const quality = readFileSync(".github/workflows/quality.yml", "utf8");
     expect(quality).toMatch(/run: NEXT_SERVER_ACTIONS_ENCRYPTION_KEY="\$NEXT_BUILD_ACTION_SALT" npm run build/);
     expect(quality).toMatch(/--secret id=next_build_action_salt,env=NEXT_BUILD_ACTION_SALT/);
-    // A canary runtime key sits in the shell and in an env file while the image is built...
-    expect(quality).toMatch(/NEXT_SERVER_ACTIONS_ENCRYPTION_KEY="\$canary" docker build/);
-    expect(quality).toMatch(/> \.env\.production\.local/);
-    // ...and the whole exported filesystem is searched for it.
-    expect(quality).toMatch(/docker export yuyu-fs \| grep -aqF/);
+    // A canary runtime key sits in the env files that next build reads and its
+    // standalone output copies (.env, .env.production) while the image is built...
+    expect(quality).toMatch(/for file in \.env \.env\.production \.env\.production\.local; do/);
+    // ...and every layer of the saved image is searched for it, not the flattened filesystem.
+    expect(quality).toMatch(/docker save yuyu:ci/);
+    expect(quality).toMatch(/gzip -dcf "\$1" \| grep -aqF/);
+    expect(quality).not.toMatch(/docker export/);
     expect(quality).toMatch(/require\('\.\/\.next\/server\/server-reference-manifest\.json'\)/);
   });
 

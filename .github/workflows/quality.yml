@@ -89,14 +89,19 @@ jobs:
       # Built like the image: with the build-only salt, never the runtime key,
       # which the production browser tests below give the server at runtime only.
       - run: NEXT_SERVER_ACTIONS_ENCRYPTION_KEY="$NEXT_BUILD_ACTION_SALT" npm run build
-      # A canary runtime key in the shell and in an env file of the checkout
-      # must not reach the image (.dockerignore and the Dockerfile keep it out).
+      # A canary runtime key in the env files of the checkout must not reach
+      # any image layer. `next build` loads them, and its standalone output
+      # copies .env and .env.production; .dockerignore keeps them out of the
+      # build context. A file a later layer deletes still ships in its own layer,
+      # so the check below reads every layer, not the flattened filesystem.
       - name: Build the application image
         run: |
           canary="$(openssl rand -base64 32)"
           echo "::add-mask::${canary}"
-          trap 'rm -f .env.production.local' EXIT
-          printf 'NEXT_SERVER_ACTIONS_ENCRYPTION_KEY="%s"\n' "$canary" > .env.production.local
+          trap 'rm -f .env .env.production .env.production.local' EXIT
+          for file in .env .env.production .env.production.local; do
+            printf 'NEXT_SERVER_ACTIONS_ENCRYPTION_KEY="%s"\n' "$canary" > "$file"
+          done
           NEXT_SERVER_ACTIONS_ENCRYPTION_KEY="$canary" docker build --secret id=next_build_action_salt,env=NEXT_BUILD_ACTION_SALT \
             --build-arg NEXT_PUBLIC_BASE_URL="$NEXT_PUBLIC_BASE_URL" --build-arg YUYU_BUILD_SHA="$GITHUB_SHA" -t yuyu:ci .
           printf '%s' "$canary" > "${RUNNER_TEMP}/runtime-key-canary"
@@ -130,14 +135,18 @@ jobs:
             if (encryptionKey !== process.env.NEXT_BUILD_ACTION_SALT) { console.error('the server reference manifest does not hold the build-only salt'); process.exit(1); }
             if (encryptionKey === process.env.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY) { console.error('the image contains the Server Actions key'); process.exit(1); }
             console.log('the manifest holds the build-only salt');"
-          # The whole image filesystem: the canary runtime key from the build step must appear nowhere.
-          docker create --name yuyu-fs yuyu:ci > /dev/null
-          if docker export yuyu-fs | grep -aqF -- "$(cat "${RUNNER_TEMP}/runtime-key-canary")"; then
-            echo "the image contains the Server Actions key"
-            docker rm -f yuyu-fs yuyu-ci
+          # Every layer of the image (gzip -dcf passes uncompressed files through):
+          # the canary runtime key from the build step must appear nowhere.
+          docker save yuyu:ci -o "${RUNNER_TEMP}/image.tar"
+          mkdir -p "${RUNNER_TEMP}/image" && tar -xf "${RUNNER_TEMP}/image.tar" -C "${RUNNER_TEMP}/image"
+          leaks="$(find "${RUNNER_TEMP}/image" -type f -exec sh -c 'gzip -dcf "$1" | grep -aqF -- "$2"' _ {} "$(cat "${RUNNER_TEMP}/runtime-key-canary")" \; -print)"
+          rm -rf "${RUNNER_TEMP}/image" "${RUNNER_TEMP}/image.tar"
+          if [ -n "$leaks" ]; then
+            echo "an image layer contains the Server Actions key:"
+            echo "${leaks//${RUNNER_TEMP}\/image\//}"
+            docker rm -f yuyu-ci
             exit 1
           fi
-          docker rm yuyu-fs > /dev/null
           echo "the image does not contain the Server Actions key"
           docker rm -f yuyu-ci
       # The migration image is published as well, and no other step builds it.

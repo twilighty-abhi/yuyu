@@ -18,6 +18,8 @@ export const SHIFT_EVENT_MARGIN_MS = 3 * 86_400_000;
 export const SHIFT_CHECK_IN_EARLY_MS = 60 * 60_000;
 /** After a shift ends, a scan still offers to check out of it for this long. */
 export const SHIFT_CHECK_OUT_GRACE_MS = 4 * 60 * 60_000;
+/** The desk can undo a shift check-in for this long after it was recorded (a mistaken scan). */
+export const SHIFT_DESK_UNDO_MS = 10 * 60_000;
 /** Longest hours override an organiser can record for one shift (the CHECK allows 0..1440 minutes). */
 export const MAX_HOURS_OVERRIDE_MINUTES = 24 * 60;
 
@@ -239,6 +241,35 @@ export function resolveShiftScan<T extends ScanAssignment>(assignments: readonly
   const ended = open.filter((assignment) => ms(assignment.endsAt) <= t && t - ms(assignment.endsAt) <= SHIFT_CHECK_OUT_GRACE_MS).pop();
   if (ended) return { kind: "on-shift", assignment: ended };
   return { kind: "none", next: active.find((assignment) => ms(assignment.startsAt) > t) ?? null };
+}
+
+export type DeskAttendanceAction = "checkIn" | "checkOut" | "undoCheckIn" | "undoCheckOut";
+
+/** Why the desk may not make an attendance change; the Shifts board (MANAGE_VOLUNTEERS) can. */
+export const DESK_SHIFT_ATTENDANCE_REFUSED = "The check-in desk can only check crew in or out of a shift happening now. Ask a volunteer coordinator to change it from the Shifts board.";
+
+/**
+ * Whether the check-in desk (CHECK_IN, docs/VOLUNTEER_SHIFTS.md) may make an
+ * attendance change on one assignment. The desk works on a shift happening
+ * now, as a scan does (`resolveShiftScan`): check in from an hour before it
+ * starts until it ends, check out while it runs or within the grace period
+ * after it, and undo a check-in only within a few minutes of it, before a
+ * check-out. Undoing a check-out, and every other change, stays on the
+ * Shifts board, which needs MANAGE_VOLUNTEERS.
+ */
+export function deskMayChangeShiftAttendance(assignment: ScanAssignment, action: DeskAttendanceAction, now: Date = new Date()): boolean {
+  if (!isActiveStatus(assignment.status)) return false;
+  const t = now.getTime();
+  const starts = ms(assignment.startsAt);
+  const ends = ms(assignment.endsAt);
+  if (action === "checkIn") return !assignment.checkedInAt && starts - SHIFT_CHECK_IN_EARLY_MS <= t && t < ends;
+  if (action === "checkOut") return Boolean(assignment.checkedInAt) && !assignment.checkedOutAt && t - ends <= SHIFT_CHECK_OUT_GRACE_MS;
+  if (action === "undoCheckIn") {
+    if (!assignment.checkedInAt || assignment.checkedOutAt) return false;
+    const since = t - ms(assignment.checkedInAt);
+    return since >= -60_000 && since <= SHIFT_DESK_UNDO_MS;
+  }
+  return false;
 }
 
 /** Whether crew may still sign up for (or withdraw from) a shift: before it starts. */

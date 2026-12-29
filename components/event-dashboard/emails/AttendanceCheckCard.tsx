@@ -33,7 +33,12 @@ function Stat({ label, value }: { label: string; value: number }) {
   );
 }
 
-export function AttendanceCheckCard({ organisationSlug, eventId, data }: { organisationSlug: string; eventId: string; data: AttendanceCheckCardData }) {
+/**
+ * `canChangeRelease`: the viewer may also manage the event's registrations
+ * (lib/core/attendanceCheck.ts). Freeing a place on a No cancels a
+ * registration, so the switch is read-only without it.
+ */
+export function AttendanceCheckCard({ organisationSlug, eventId, data, canChangeRelease }: { organisationSlug: string; eventId: string; data: AttendanceCheckCardData; canChangeRelease: boolean }) {
   const router = useRouter();
   const { showToast } = useToast();
   const ref = { organisationSlug, eventId };
@@ -170,9 +175,12 @@ export function AttendanceCheckCard({ organisationSlug, eventId, data }: { organ
               : "A No is recorded only. The guest keeps their registration until you or they cancel it."
           }
           checked={releaseOnDecline}
-          disabled={savingSetting || !open}
+          disabled={savingSetting || !open || !canChangeRelease}
           onCheckedChange={(value) => changeRelease(value === true)}
         />
+        {!canChangeRelease ? (
+          <p className="mt-2 text-caption text-ink-muted">Only people who manage this event&apos;s registrations can change this.</p>
+        ) : null}
       </div>
 
       {open ? (

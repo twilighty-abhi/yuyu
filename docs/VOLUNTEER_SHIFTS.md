@@ -50,7 +50,7 @@ Open shifts, so a removal is never undone from the crew ticket.
 | Action | Who |
 | --- | --- |
 | Guests → Shifts: board, add/edit/delete shifts, assign and take off crew, check in/out and set hours from the board, the sign-up switch, **Send shift schedule**, the hours CSV | Organisation owners and admins, or a co-organiser with `MANAGE_VOLUNTEERS` on the event |
-| Check-in desk → **Crew shifts**: scan or search crew, check in, check out, undo | Owners and admins, or `CHECK_IN` on the event (the desk's own rule) |
+| Check-in desk → **Crew shifts**: scan or search crew, check in, check out, undo a check-in just made, on a shift happening now | Owners and admins, or `CHECK_IN` on the event (the desk's own rule) |
 | Crew ticket → **My shifts**: sign up for an open shift, withdraw a shift they signed up for | The crew ticket's holder (the ticket token is the capability); an account-linked crew ticket also needs that account signed in |
 
 Grants are exact: `MANAGE_REGISTRATIONS` does not manage shifts and
@@ -143,6 +143,16 @@ entry check-in never changes shifts. Desk scans use the per-operator
 `surface: "desk"`). Check-in and check-out are conditional updates, so a
 repeated scan keeps the first time; a check-out is never recorded before its
 check-in.
+
+The desk changes only a shift happening now (`deskMayChangeShiftAttendance`
+in `lib/crewShifts.ts`, checked by `setShiftAttendance` for
+`surface: "desk"`): check in from an hour before the shift starts until it
+ends, check out while it runs or up to four hours after it, and **Undo** a
+check-in within ten minutes of it, before a check-out. Anything else from
+the desk (undoing an older check-in, undoing a check-out) is refused with
+"The check-in desk can only check crew in or out of a shift happening now.
+Ask a volunteer coordinator to change it from the Shifts board." The board
+(`MANAGE_VOLUNTEERS`) corrects check-ins, check-outs and hours at any time.
 
 ## Emails
 

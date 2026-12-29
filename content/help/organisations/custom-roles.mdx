@@ -29,15 +29,19 @@ The list follows the same permissions as the built-in roles:
 - **Guests**: manage guests on every event, email guests, export guest data.
 - **Insights**: view analytics.
 - **People**: invite members, remove members.
-- **Integrations**: manage webhooks, design emails.
+- **Integrations**: design emails.
 
-Some permissions are greyed out and can never be in a custom role: deleting the organisation, handing over ownership, changing roles, managing API access and managing co-organisers. They're kept for the owner (or for admins) because whoever holds them could give themselves more access. A custom role can never do more than an admin.
+Some permissions are greyed out and can never be in a custom role: deleting the organisation, setting the retention policy, handing over ownership, changing roles, managing API access, AI assistants, co-organisers, integrations and webhooks, and removing guests' personal details. They're kept for the owner (or for admins) because whoever holds them could give themselves more access, send guests' details somewhere outside Yuyu, or remove details for good. A custom role can never do more than an admin.
+
+Roles made before webhooks were kept for owners and admins may still list **Manage webhooks**, but it no longer gives anything. Webhooks set up by someone with such a role are paused before they send anything else, and show **Paused: needs review** under **Settings** → **Webhooks**: an owner or admin checks each one and turns it back on.
 
 A few combinations are worth knowing:
 
 - **Manage every event** lets someone act on every event as if they were a co-organiser with every permission. **Manage guests on every event** covers registrations, attendee invites and check-in only.
 - Downloading guest CSV files needs **Export guest data**, even with **Manage every event**.
-- Setting an event Live or Offline needs **Publish events**. Without it, someone who manages events can still edit live events, but can't change whether they're live.
+- Setting an event Live or Offline needs **Publish events**. Without it, someone who manages events can still edit live events, but can't change whether they're live, or who can find and register for a live event (its privacy and whether it's listed).
+- Freeing a guest's place when they answer No to an attendance check, and sharing one guest's attendance link, need **Email guests** and **Manage guests on every event** (or **Manage every event**).
+- Once judging has started, deleting, renaming or changing the members of a team whose project is in the competition needs **Manage every event**.
 - Cloning an event needs both **Manage every event** and **Create events**.
 
 ## Give someone a role

@@ -1,5 +1,5 @@
 import "server-only";
-import { EventGroupRole, GroupQuestionScope, Prisma, RegistrationFieldType } from "@prisma/client";
+import { EventGroupRole, EventPrivacyType, EventStatus, GroupQuestionScope, Prisma, RegistrationFieldType } from "@prisma/client";
 import { guestRegistration } from "@/lib/registrationKinds";
 import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
@@ -12,6 +12,7 @@ import { eventGroupInputSchema } from "@/lib/validators";
 import { fieldSettingsSchema, fieldTypeMeta, generateFieldKey, parseFieldSettings, resolveShowIfRule, settingsForType, type FieldSettings } from "@/lib/registrationFields";
 import { asksChildren } from "@/lib/childRegistration";
 import { MAX_EVENTS_PER_GROUP, MAX_GROUP_QUESTIONS, groupIneligibility } from "@/lib/eventGroupRules";
+import { CUSTOM_ROLE_GRANT_SELECT, hasOrgPermission } from "@/lib/permissionCatalogue";
 
 /**
  * An event leaving a group goes back to the default walk-in settings: a
@@ -46,10 +47,11 @@ async function dropDoorLinksTx(tx: Prisma.TransactionClient, eventIds: string[])
  */
 
 export type OrganiserGroupContext = { organisationId: string; actorUserId: string };
-export type GroupResult<T = undefined> = { ok: true; data: T } | { ok: false; error: string; fieldErrors?: Record<string, string> };
+export type GroupResult<T = undefined> = { ok: true; data: T } | { ok: false; error: string; fieldErrors?: Record<string, string>; reauthRequired?: boolean };
 
 const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
 const NOT_FOUND = "Event group not found.";
+export const LIVE_GROUP_AUDIENCE_ERROR = "Only people who can publish events can add a live link-only event to a published group, because the group page would list it.";
 const CROSS_SCOPE_RULE = "A question can only show for answers to a question asked of the same people: each person, or once per booking.";
 const EVENT_NOT_FOUND = "Event not found.";
 
@@ -451,6 +453,19 @@ export async function addEventToGroup(ctx: OrganiserGroupContext, groupId: strin
         questions: event.registrationForm?._count.fields ?? 0,
       });
       if (reason) throw new GroupRefusal(`This event can't join the group: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`);
+      // A published group's page lists its live events, whatever their privacy,
+      // so adding a live link-only event there changes who can find it: that is
+      // publishing (events.publish), as in updateEvent.
+      if (event.status === EventStatus.PUBLISHED && event.privacyType !== EventPrivacyType.PUBLIC) {
+        const group = await tx.eventGroup.findUniqueOrThrow({ where: { id: groupId }, select: { isPublished: true } });
+        if (group.isPublished) {
+          const membership = await tx.membership.findUnique({
+            where: { userId_organisationId: { userId: ctx.actorUserId, organisationId: ctx.organisationId } },
+            include: { customRole: CUSTOM_ROLE_GRANT_SELECT },
+          });
+          if (!hasOrgPermission(membership, "events.publish")) throw new GroupRefusal(LIVE_GROUP_AUDIENCE_ERROR);
+        }
+      }
       await dropDoorLinksTx(tx, [eventId]);
       await tx.event.update({ where: { id: eventId }, data: { eventGroupId: groupId, groupRole: parsedRole.data, ...WALK_IN_DEFAULTS } });
     });

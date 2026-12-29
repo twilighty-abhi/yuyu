@@ -26,6 +26,7 @@ import { enqueueRsvpStatusNotification, enqueueTeamCreated, enqueueTeamMemberAdd
 import {
   captureSubmissionSnapshotTx,
   competitionRecordRemovalRefusalTx,
+  organiserCompetitionRefusalTx,
   restoreSubmissionSnapshotTx,
   TEAM_ENTRY_LOCKED,
   teamEntryLockedTx,
@@ -899,6 +900,14 @@ export async function organiserMoveMember(
     }
     const size = await tx.rSVP.count({ where: { teamId: target.id } });
     if (!hasFreeSpace(event, size)) return fail("That team is already full.");
+    // Once judging has started, joining a team in the competition (the entrant
+    // rule) or taking away an entry's last person or a solo entrant's project
+    // decides the competition: judging management only.
+    const entryLocked =
+      (await teamEntryLockedTx(tx, { eventId: event.id, teamId: target.id })) ||
+      (await competitionRecordRemovalRefusalTx(tx, { eventId: event.id, teamId: rsvp.teamId, rsvpId: rsvp.id, leavingRsvpId: rsvp.id })) !== null;
+    const judging = await organiserCompetitionRefusalTx(tx, { actorUserId: ctx.userId, organisationId: ctx.organisationId, entryLocked });
+    if (judging) return fail(judging);
     // A solo registration's own project can't come into the team (a team
     // member's project stays with the team they leave).
     if (!rsvp.teamId) {
@@ -942,6 +951,10 @@ export async function organiserRenameTeam(ctx: OrganiserEventContext, teamId: st
       if (!event || event.organisationId !== ctx.organisationId) return fail("Event not found.");
       const team = await tx.team.findFirst({ where: { id: teamId, eventId: event.id }, select: { id: true, eventId: true } });
       if (!team) return fail(TEAM_NOT_FOUND);
+      // The name is what judges, results and awards show (the entrant rule in renameTeam).
+      const entryLocked = await teamEntryLockedTx(tx, { eventId: event.id, teamId: team.id });
+      const judging = await organiserCompetitionRefusalTx(tx, { actorUserId: ctx.userId, organisationId: ctx.organisationId, entryLocked });
+      if (judging) return fail(judging);
       return renameTeamTx(tx, team, parsed.data);
     });
     // Integration syncs show the team name (docs/INTEGRATIONS.md).
@@ -1084,6 +1097,8 @@ export async function soleMemberTeamSnapshotTx(
  * Delete a whole team and its member registrations, keeping a short-lived,
  * server-created undo snapshot (the existing RsvpDeletionUndo pattern). A
  * confirmed team frees its unit and promotes the oldest waitlisted unit.
+ * A team whose project is part of the competition needs judging management
+ * (`organiserCompetitionRefusalTx`).
  */
 export async function organiserDeleteTeam(ctx: OrganiserEventContext, teamId: string): Promise<TeamResult<{ undoId: string; removed: number }>> {
   if (!teamId || teamId.length > 128) return fail(TEAM_NOT_FOUND);
@@ -1095,6 +1110,11 @@ export async function organiserDeleteTeam(ctx: OrganiserEventContext, teamId: st
       include: teamSnapshotInclude,
     });
     if (!team) return fail(TEAM_NOT_FOUND);
+    // Deleting cascades the project's scores, reviews, assignments and award
+    // places: once the project is part of the competition, judging management only.
+    const entryLocked = await teamEntryLockedTx(tx, { eventId: event.id, teamId: team.id });
+    const judging = await organiserCompetitionRefusalTx(tx, { actorUserId: ctx.userId, organisationId: ctx.organisationId, entryLocked });
+    if (judging) return fail(judging);
     const snapshot = await teamDeletionSnapshot(tx, team, event.id);
     await setRsvpChangeReason(tx, "organiser-remove");
     await tx.rsvpDeletionUndo.deleteMany({ where: { expiresAt: { lte: new Date() } } });

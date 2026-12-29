@@ -104,6 +104,10 @@ export async function removeMember(input: unknown): Promise<ActionResult> {
   if (!actor || !hasOrgPermission(actor, "members.remove")) {
     return { ok: false, error: "You do not have permission to remove members." };
   }
+  // Removal ends the person's access and what they set up (below): a recent sign-in, like role changes.
+  if (!(await hasRecentAuthentication())) {
+    return { ok: false, error: "For security, sign in again before removing members.", reauthRequired: true };
+  }
 
   const target = await getMembership(targetUserId, org.id);
   if (!target) return { ok: false, error: "Member not found." };

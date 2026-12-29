@@ -10,6 +10,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 const env = vi.hoisted(() => {
   process.env.MFA_ENCRYPTION_KEY ||= Buffer.alloc(32, 7).toString("base64");
   process.env.TRUSTED_PROXY_IP_HEADER = "x-forwarded-for";
+  // The client-error route accepts any Origin when no public URL is
+  // configured, so the foreign-Origin case needs one. CI sets it, a local run
+  // may not.
+  process.env.NEXT_PUBLIC_BASE_URL ||= "https://events.example.test";
   return { superAdmin: { id: "", email: "" } };
 });
 vi.mock("@/lib/permissions", () => ({ requireSuperAdminMfa: async () => ({ user: env.superAdmin }) }));
@@ -93,7 +97,7 @@ const settingsRow = () => prisma.instanceSetting.findUnique({ where: { id: INSTA
 const audits = (action: string) => prisma.auditEvent.findMany({ where: { action, actorUserId: env.superAdmin.id }, orderBy: { createdAt: "asc" } });
 
 // What a same-origin fetch from the site's own pages sends.
-const siteOrigin = process.env.NEXT_PUBLIC_BASE_URL ? new URL(process.env.NEXT_PUBLIC_BASE_URL).origin : "http://localhost:3000";
+const siteOrigin = new URL(process.env.NEXT_PUBLIC_BASE_URL!).origin;
 
 function clientErrorRequest(body: unknown, headers: Record<string, string> = {}) {
   const text = typeof body === "string" ? body : JSON.stringify(body);

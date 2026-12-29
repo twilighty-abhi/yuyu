@@ -28,6 +28,7 @@ import {
   canManageEvents,
   canManageMembers,
   canManageRetention,
+  canRemoveGuestData,
   canManageWebhooks,
   canPublishEvents,
 } from "@/lib/permissions";
@@ -55,11 +56,12 @@ const MATRIX: Record<OrgPermission, { roles: string; grantable: boolean }> = {
   "guests.email": { roles: "OA", grantable: true },
   "followers.email": { roles: "OA", grantable: true },
   "exports.attendees": { roles: "OA", grantable: true },
+  "guests.removeData": { roles: "OA", grantable: false },
   "analytics.view": { roles: "OA", grantable: true },
   "members.invite": { roles: "OA", grantable: true },
   "members.remove": { roles: "OA", grantable: true },
   "members.roles": { roles: "O", grantable: false },
-  "webhooks.manage": { roles: "OA", grantable: true },
+  "webhooks.manage": { roles: "OA", grantable: false },
   "api.manage": { roles: "O", grantable: false },
   "mcp.manage": { roles: "O", grantable: false },
   "emailTemplates.manage": { roles: "OA", grantable: true },
@@ -164,6 +166,8 @@ describe("legacy permission helpers are catalogue wrappers with unchanged answer
     ["canDeleteOrg", canDeleteOrg, (role) => role === "OWNER"],
     // New with retention policies (roadmap 2.3): owner only from the start.
     ["canManageRetention", canManageRetention, (role) => role === "OWNER"],
+    // Removing guests' details for good (an event's retention, an event group's removal): owners and admins, never a custom role.
+    ["canRemoveGuestData", canRemoveGuestData, isOrgAdmin],
   ];
 
   it.each(LEGACY)("%s", (_name, helper, before) => {

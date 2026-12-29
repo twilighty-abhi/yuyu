@@ -44,6 +44,7 @@ import {
   type VolunteerContext,
 } from "@/lib/core/crewShifts";
 import { deliverCrewShiftEmail } from "@/lib/crewShiftEmails";
+import { DESK_SHIFT_ATTENDANCE_REFUSED } from "@/lib/crewShifts";
 import { optOutOfEmail } from "@/lib/core/emailPreferences";
 import { emailKey } from "@/lib/email/emailKey";
 import { anonymiseRegistrations } from "@/lib/personalData/run";
@@ -274,6 +275,44 @@ describe.sequential("volunteer shifts", () => {
     expect(await setCrewShiftAttendance({ organisationSlug: orgSlug, eventId: event.id, assignmentId: assignment.id, action: "checkOut", surface: "desk" })).toMatchObject({ ok: true });
     session.userId = users.otherAdmin;
     expect(await setCrewShiftAttendance({ organisationSlug: otherOrgSlug, eventId: event.id, assignmentId: assignment.id, action: "undoCheckIn", surface: "board" })).toMatchObject({ ok: false, error: "Event not found." });
+  });
+
+  it("keeps the desk to a shift happening now: older check-ins and check-outs are undone only from the board", async () => {
+    const event = await createEvent();
+    const ctx = await ctxFor(event);
+    const member = await addCrew(event, "Desk Limits");
+    const shift = await addShift(ctx, { startsAt: at(1).toISOString(), endsAt: at(5).toISOString() });
+    await assignCrewToShift(ctx, shift, { crewMemberIds: [member.id] });
+    const assignment = await prisma.crewShiftAssignment.findFirstOrThrow({ where: { shiftId: shift } });
+    const desk = (action: "checkIn" | "checkOut" | "undoCheckIn" | "undoCheckOut", now: Date) => setShiftAttendance(ctx, assignment.id, action, now, "desk");
+    const refused = { ok: false, error: DESK_SHIFT_ATTENDANCE_REFUSED, code: "FORBIDDEN" };
+
+    // Check-in only from an hour before the shift until it ends.
+    expect(await desk("checkIn", at(-1))).toEqual(refused);
+    expect(await desk("checkIn", at(5))).toEqual(refused);
+    expect(await desk("checkIn", at(0.5))).toMatchObject({ ok: true, data: { checkedInAt: at(0.5).toISOString() } });
+    // The desk takes back its own check-in within a few minutes, not later.
+    expect(await desk("undoCheckIn", new Date(at(0.5).getTime() + 5 * 60_000))).toMatchObject({ ok: true, data: { checkedInAt: null } });
+    expect(await desk("checkIn", at(1))).toMatchObject({ ok: true });
+    expect(await desk("undoCheckIn", at(2))).toEqual(refused);
+    // Check-out while the shift runs or soon after; never undone at the desk.
+    expect(await desk("checkOut", at(10))).toEqual(refused);
+    expect(await desk("checkOut", at(4))).toMatchObject({ ok: true, data: { checkedOutAt: at(4).toISOString() } });
+    expect(await desk("undoCheckOut", at(4.01))).toEqual(refused);
+    expect(await desk("undoCheckIn", at(4.01))).toEqual(refused);
+    expect(await prisma.crewShiftAssignment.findUniqueOrThrow({ where: { id: assignment.id } })).toMatchObject({ checkedInAt: at(1), checkedOutAt: at(4) });
+
+    // The board (MANAGE_VOLUNTEERS) still corrects either at any time.
+    expect(await setShiftAttendance(ctx, assignment.id, "undoCheckOut", at(30))).toMatchObject({ ok: true, data: { checkedOutAt: null } });
+    expect(await setShiftAttendance(ctx, assignment.id, "undoCheckIn", at(30))).toMatchObject({ ok: true, data: { checkedInAt: null } });
+
+    // Through the Server Action, CHECK_IN alone can't undo a check-in recorded long before.
+    await prisma.crewShiftAssignment.update({ where: { id: assignment.id }, data: { checkedInAt: at(1) } });
+    await prisma.eventCollaborator.create({ data: { eventId: event.id, userId: users.checkIn, permissions: [EventPermission.CHECK_IN] } });
+    session.userId = users.checkIn;
+    expect(await setCrewShiftAttendance({ organisationSlug: orgSlug, eventId: event.id, assignmentId: assignment.id, action: "undoCheckIn", surface: "desk" })).toEqual({ ok: false, error: DESK_SHIFT_ATTENDANCE_REFUSED });
+    expect(await setCrewShiftAttendance({ organisationSlug: orgSlug, eventId: event.id, assignmentId: assignment.id, action: "undoCheckOut", surface: "desk" })).toEqual({ ok: false, error: DESK_SHIFT_ATTENDANCE_REFUSED });
+    expect((await prisma.crewShiftAssignment.findUniqueOrThrow({ where: { id: assignment.id } })).checkedInAt).toEqual(at(1));
   });
 
   it("emails the crew on an edited shift only when asked and something they see changed", async () => {

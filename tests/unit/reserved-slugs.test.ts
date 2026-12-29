@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   membershipCreate: vi.fn(),
   membershipFindUnique: vi.fn(),
   audit: vi.fn(),
+  rateLimited: vi.fn(),
 }));
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/db", () => ({ prisma: {
@@ -20,7 +21,7 @@ vi.mock("@/lib/db", () => ({ prisma: {
   membership: { findUnique: mocks.membershipFindUnique },
 } }));
 vi.mock("@/lib/audit", () => ({ recordAuditEvent: mocks.audit }));
-vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false }));
+vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.rateLimited }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { checkSlugAvailability, createOrganisation, updateOrganisation } from "@/app/actions/org";
@@ -45,6 +46,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.auth.mockResolvedValue({ user: { id: "user_1" } });
   mocks.orgCount.mockResolvedValue(0);
+  mocks.rateLimited.mockResolvedValue(false);
   mocks.orgCreate.mockImplementation(async ({ data }: { data: { slug: string } }) => ({ id: "org_1", slug: data.slug }));
   mocks.transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => callback({
     organisation: { create: mocks.orgCreate },
@@ -120,6 +122,17 @@ describe("organisation creation", () => {
     expect(await checkSlugAvailability("my-community")).toBe(true);
     mocks.orgCount.mockResolvedValue(1);
     expect(await checkSlugAvailability("my-community")).toBe(false);
+  });
+
+  it("answers only signed-in people, on the search budget", async () => {
+    mocks.auth.mockResolvedValue(null);
+    expect(await checkSlugAvailability("my-community")).toBe(false);
+    expect(mocks.orgCount).not.toHaveBeenCalled();
+    mocks.auth.mockResolvedValue({ user: { id: "user_1" } });
+    mocks.rateLimited.mockResolvedValue(true);
+    expect(await checkSlugAvailability("my-community")).toBe(false);
+    expect(mocks.rateLimited).toHaveBeenCalledWith("search", "user_1");
+    expect(mocks.orgCount).not.toHaveBeenCalled();
   });
 });
 

@@ -7,7 +7,7 @@ import { requireAuth } from "@/lib/permissions";
 import { hasRecentAuthentication } from "@/lib/reauth";
 import { accountProofFields, verifyAccountProof } from "@/lib/accountProof";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
-import { cancelEmailChange, confirmEmailChange, EMAIL_CHANGE_SIGN_IN_REQUIRED, requestEmailChange, requestEmailChangeSchema } from "@/lib/core/accountEmail";
+import { cancelEmailChange, confirmEmailChange, EMAIL_CHANGE_SIGN_IN_REQUIRED, emailChangeRefusal, requestEmailChange, requestEmailChangeSchema } from "@/lib/core/accountEmail";
 import type { ActionResult } from "./org";
 
 const RATE_LIMITED = "Too many attempts. Please try again later.";
@@ -27,6 +27,9 @@ export async function requestEmailChangeAction(input: unknown): Promise<ActionRe
   const parsed = requestSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Enter a valid email address.", fieldErrors: { email: ["Enter a valid email address"] } };
   const { email, ...proof } = parsed.data;
+  // Refusals that don't depend on the proof come first, so they never use up an authenticator code.
+  const refused = await emailChangeRefusal(session.user.id, email);
+  if (refused) return refused;
   const proven = await verifyAccountProof(session.user.id, "change_email", proof);
   if (!proven.ok) return { ok: false, error: proven.error };
   const result = await requestEmailChange(session.user.id, { email });

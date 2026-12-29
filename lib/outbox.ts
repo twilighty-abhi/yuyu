@@ -1257,9 +1257,16 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
   return withMessageReferences(() => deliverBatch(limit, options));
 }
 
+/** Attempts a message gets before it is failed for good (or deleted, if it carries a private link). */
+const OUTBOX_MAX_ATTEMPTS = 8;
+/** Stored as `lastError` for a message whose every attempt ended with the worker stopping while sending it. */
+const STOPPED_WHILE_SENDING_ERROR = "Worker stopped while sending";
+
 async function deliverBatch(limit: number, options: OutboxBatchOptions): Promise<{ sent: number; failed: number; bounced: number; due: number; stopped: "budget" | "connection" | null }> {
   // A worker may be interrupted after claiming a message. Return a stale claim
   // to the retry queue before processing new work so messages cannot be lost.
+  // The claim already counted an attempt; a message that has used them all
+  // is failed when it is next claimed, below.
   await prisma.outboxMessage.updateMany({
     where: {
       status: OutboxStatus.PROCESSING,
@@ -1297,6 +1304,29 @@ async function deliverBatch(limit: number, options: OutboxBatchOptions): Promise
     if (isAnonymisedEmail(recipientOf(message.payload))) {
       await finishMessage(broadcastIdOf(message), "skipped", (client) =>
         client.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } }));
+      continue;
+    }
+    // Every attempt already ended in a stopped worker (the error handling
+    // below fails a message on its last attempt, so only a stale claim gets
+    // here): the message itself is likely what stops it. Finish it as a
+    // permanent failure instead of claiming it forever, without sending.
+    if (message.attempts >= OUTBOX_MAX_ATTEMPTS) {
+      const where = { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime };
+      const done = containsCapability(message.kind, message.payload)
+        ? await prisma.outboxMessage.deleteMany({ where })
+        : await finishMessage(broadcastIdOf(message), "failed", (client) => client.outboxMessage.updateMany({
+            where,
+            data: { status: OutboxStatus.FAILED, lockedAt: null, lastError: STOPPED_WHILE_SENDING_ERROR },
+          }));
+      if (done.count === 1) {
+        reportOpsAlert({
+          level: "error",
+          source: "email",
+          title: "Email delivery failed permanently: the worker stopped while sending it on every attempt",
+          context: { kind: message.kind, attempt: message.attempts },
+        });
+      }
+      failed += 1;
       continue;
     }
     if (options.reserve && !(await options.reserve())) {
@@ -1992,7 +2022,7 @@ async function deliverBatch(limit: number, options: OutboxBatchOptions): Promise
       const connectionLost = isSmtpConnectionError(error);
       const attempts = message.attempts + 1;
       const retryAt = new Date(Date.now() + retryDelayMs(message.kind, attempts));
-      const terminal = error instanceof PermanentOutboxError || attempts >= 8;
+      const terminal = error instanceof PermanentOutboxError || attempts >= OUTBOX_MAX_ATTEMPTS;
       if (containsCapability(message.kind, message.payload) && terminal) {
         await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
       } else {

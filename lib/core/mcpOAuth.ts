@@ -76,7 +76,9 @@ import type { PresentedClient } from "@/lib/mcp/oauth/http";
 /* ---------- Dynamic client registration (RFC 7591) ---------- */
 
 const registrationSchema = z.object({
-  redirect_uris: z.array(z.string()).min(1).max(MAX_REDIRECT_URIS),
+  // Counted again after duplicates are removed (checkRegisteredRedirectUris);
+  // this bound only stops a huge array before that.
+  redirect_uris: z.array(z.string()).min(1).max(MAX_REDIRECT_URIS * 4),
   token_endpoint_auth_method: z.string().max(64).optional(),
   grant_types: z.array(z.string().max(64)).max(10).optional(),
   response_types: z.array(z.string().max(64)).max(10).optional(),
@@ -318,7 +320,7 @@ export async function checkAuthorizationRequest(params: AuthorizationRequestPara
     return { kind: "invalid", message: "This sign-in link sends you to an address the assistant did not register. Nothing was shared." };
   }
   if (!checkRedirectUri(registered).ok) {
-    return { kind: "invalid", message: "This assistant's return address is no longer allowed. Nothing was shared. Remove the assistant and connect it again." };
+    return { kind: "invalid", message: "This assistant's return address is no longer accepted by Yuyu. Nothing was shared." };
   }
   const redirectUri = params.redirect_uri;
   const state = params.state && STATE_PATTERN.test(params.state) ? params.state : undefined;
@@ -538,7 +540,7 @@ export type TokenResult =
 
 const INVALID_GRANT: TokenResult = { ok: false, error: "invalid_grant", description: "The grant is invalid, expired or revoked." };
 
-type AuthenticatedClient = { id: string; tokenEndpointAuthMethod: string };
+type AuthenticatedClient = { id: string; tokenEndpointAuthMethod: string; redirectUris: string[] };
 
 /**
  * The registered client a token or revocation request comes from, when its
@@ -549,7 +551,7 @@ export async function authenticateMcpClient(presented: PresentedClient): Promise
   if (!presented.ok || !isMcpClientIdShape(presented.clientId)) return null;
   const client = await prisma.mcpOAuthClient.findUnique({
     where: { clientId: presented.clientId },
-    select: { id: true, tokenEndpointAuthMethod: true, clientSecretHash: true },
+    select: { id: true, tokenEndpointAuthMethod: true, clientSecretHash: true, redirectUris: true },
   });
   if (!client) return null;
   if (client.tokenEndpointAuthMethod === "none") return presented.method === "none" ? client : null;
@@ -694,6 +696,10 @@ export async function refreshMcpAccessToken(presented: PresentedClient, params: 
   }
   if (grant.clientId !== client.id) return INVALID_GRANT;
   if (!isMcpRefreshUsable(grant, grant.user.sessionVersion, now)) return INVALID_GRANT;
+  // A client registered under the older scheme rule whose every return
+  // address today's rule refuses cannot be authorized again, so it is not
+  // kept going by refreshing either (the grant ends with its access token).
+  if (!client.redirectUris.some((uri) => checkRedirectUri(uri).ok)) return INVALID_GRANT;
 
   // A narrower scope may be asked for; it stays narrower. A wider one is refused.
   let scopes = normaliseMcpOAuthScopes(grant.scopes);

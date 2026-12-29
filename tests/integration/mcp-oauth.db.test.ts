@@ -361,10 +361,34 @@ describe.sequential("MCP OAuth for hosted assistants", () => {
     const check = await checkAuthorizationRequest({ response_type: "token", client_id: clientId, redirect_uri: "ms-settings:privacy" }, ORIGIN);
     expect(check.kind).toBe("invalid");
     const post = (body: unknown) => REGISTER_POST(new Request(`${ORIGIN}/api/mcp/oauth/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
-    for (const redirect_uris of [["ms-settings:privacy"], ["myapp://cb"], ["https://a.example/1", "https://a.example/2", "https://a.example/3", "https://a.example/4", "https://a.example/5", "https://a.example/6"], [`https://a.example/${"x".repeat(600)}`]]) {
+    const eleven = Array.from({ length: 11 }, (_, n) => `https://a.example/${n}`);
+    for (const redirect_uris of [["ms-settings:privacy"], ["myapp://cb"], ["vscode://any.extension/cb"], ["cursor://other.extension/oauth/callback"], eleven, [`https://a.example/${"x".repeat(600)}`]]) {
       const response = await post({ redirect_uris, token_endpoint_auth_method: "none" });
       expect(response.status, JSON.stringify(redirect_uris).slice(0, 60)).toBe(400);
     }
+    // VS Code 1.101 to 1.104 registered six URIs, VS Code today four, Cursor its own callback;
+    // duplicates count once.
+    const vscodeOld = ["https://insiders.vscode.dev/redirect", "https://vscode.dev/redirect", "http://localhost/", "http://127.0.0.1/", "http://localhost:33418/", "http://127.0.0.1:33418/"];
+    const vscodeNow = ["https://insiders.vscode.dev/redirect", "https://vscode.dev/redirect", "http://127.0.0.1/", "http://127.0.0.1:33418/"];
+    for (const redirect_uris of [vscodeOld, vscodeNow, ["http://localhost:8787/callback", "cursor://anysphere.cursor-mcp/oauth/callback"], [...eleven.slice(0, 6), ...eleven.slice(0, 6)]]) {
+      const response = await post({ redirect_uris, token_endpoint_auth_method: "none", client_name: "VS Code" });
+      expect(response.status, JSON.stringify(redirect_uris).slice(0, 60)).toBe(201);
+      const body = await response.json() as { redirect_uris: string[] };
+      expect(body.redirect_uris).toEqual([...new Set(redirect_uris)]);
+    }
+  });
+
+  it("stops refreshing a grant whose client has no return address today's rule allows", async () => {
+    const { client, tokens } = await connectAs("owner", orgA);
+    const refresh = (refreshToken: string) => tokenPost({ grant_type: "refresh_token", refresh_token: refreshToken, client_id: client.client_id });
+    const first = await refresh(tokens.refresh_token!);
+    expect(first.status).toBe(200);
+    const rotated = await first.json() as { refresh_token: string };
+    // As if registered under the older rule with an editor-wide scheme.
+    await prisma.mcpOAuthClient.update({ where: { clientId: client.client_id }, data: { redirectUris: ["vscode://any.extension/cb"] } });
+    const refused = await refresh(rotated.refresh_token);
+    expect(refused.status).toBe(400);
+    await expect(refused.json()).resolves.toMatchObject({ error: "invalid_grant" });
   });
 
   it("pauses registration while too many registrations are unused, and tells the operators", async () => {

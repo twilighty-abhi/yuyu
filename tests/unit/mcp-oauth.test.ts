@@ -123,7 +123,7 @@ describe("MCP OAuth bearer values", () => {
 
 describe("MCP OAuth redirect URIs", () => {
   it("allows https, loopback http and private-use schemes; refuses the rest", () => {
-    for (const uri of ["https://claude.ai/api/mcp/auth_callback", "https://chatgpt.com/connector_platform_oauth_redirect", "http://127.0.0.1:33418/callback", "http://localhost:6274/oauth/callback", "http://[::1]:8080/cb", "cursor://anysphere.cursor-mcp/oauth/callback", "vscode://vscode.github-authentication/did-authenticate", "com.example.app:/oauth2redirect", "io.github.someone.assistant:/cb"]) {
+    for (const uri of ["https://claude.ai/api/mcp/auth_callback", "https://chatgpt.com/connector_platform_oauth_redirect", "http://127.0.0.1:33418/callback", "http://localhost:6274/oauth/callback", "http://[::1]:8080/cb", "cursor://anysphere.cursor-mcp/oauth/callback", "cursor://anysphere.cursor-mcp/oauth/callback/user-1", "com.example.app:/oauth2redirect", "io.github.someone.assistant:/cb"]) {
       expect(checkRedirectUri(uri), uri).toEqual({ ok: true });
     }
     for (const uri of ["http://assistant.example/cb", "http://127.0.0.2/cb", "javascript:alert(1)", "JavaScript:alert(1)", "data:text/html,x", "file:///etc/passwd", "vbscript:x", "blob:https://a/b", "https://a.example/cb#x", "https://u:p@a.example/cb", "/relative", "https://a.example/c b", "https://a.example\\@b", "x".repeat(2001), "", 42, "intent://x#Intent;end", "chrome-extension://abc/cb"]) {
@@ -144,8 +144,25 @@ describe("MCP OAuth redirect URIs", () => {
     expect(checkRedirectUri("com..app:/cb").ok).toBe(false);
   });
 
+  it("accepts a named single-word scheme only for that client's own callback", () => {
+    // An editor's scheme reaches every URI handler of the editor and its extensions.
+    for (const uri of ["vscode://vscode.github-authentication/did-authenticate", "vscode-insiders://ms-vscode.remote/x", "vscode://any.extension/cb"]) {
+      expect(checkRedirectUri(uri).ok, uri).toBe(false);
+    }
+    // Cursor: only anysphere.cursor-mcp, at /oauth/callback or below.
+    for (const uri of ["cursor://anysphere.cursor-retrieval/oauth/callback", "cursor://other.extension/oauth/callback", "cursor://anysphere.cursor-mcp/settings", "cursor://anysphere.cursor-mcp/oauth/callbackx", "cursor://anysphere.cursor-mcp:1/oauth/callback", "cursor://anysphere.cursor-mcp/oauth/callback/../../settings", "cursor:/oauth/callback"]) {
+      expect(checkRedirectUri(uri).ok, uri).toBe(false);
+    }
+  });
+
   it("caps a new registration's redirect URIs to what real clients send", () => {
-    expect(MAX_REDIRECT_URIS).toBe(5);
+    expect(MAX_REDIRECT_URIS).toBe(10);
+    // VS Code 1.101 to 1.104, and VS Code today.
+    const vscodeOld = ["https://insiders.vscode.dev/redirect", "https://vscode.dev/redirect", "http://localhost/", "http://127.0.0.1/", "http://localhost:33418/", "http://127.0.0.1:33418/"];
+    expect(checkRegisteredRedirectUris(vscodeOld)).toEqual({ ok: true });
+    expect(checkRegisteredRedirectUris(["https://insiders.vscode.dev/redirect", "https://vscode.dev/redirect", "http://127.0.0.1/", "http://127.0.0.1:33418/"])).toEqual({ ok: true });
+    expect(checkRegisteredRedirectUris(Array.from({ length: 11 }, (_, n) => `https://a.example/${n}`)).ok).toBe(false);
+    expect(checkRegisteredRedirectUris([]).ok).toBe(false);
     expect(checkRegisteredRedirectUris(["https://claude.ai/api/mcp/auth_callback", "http://127.0.0.1:33418/callback"])).toEqual({ ok: true });
     expect(checkRegisteredRedirectUris([`https://a.example/${"x".repeat(520)}`]).ok).toBe(false);
     expect(checkRegisteredRedirectUris(["a", "b", "c"].map((name) => `https://${name}.example/${"x".repeat(400)}`)).ok).toBe(false);

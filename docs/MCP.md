@@ -359,7 +359,8 @@ with `Retry-After: 3600` until the clean-up removes stale ones, and the
 operators get one warning alert a day (`mcpOAuthRegisterCeilingAlert`).
 Assistants that are already registered keep working.
 
-- `redirect_uris`: 1 to 5, each at most 512 characters and at most 1,024
+- `redirect_uris`: 1 to 10 different URIs (duplicates count once; VS Code
+  1.101 to 1.104 sent six), each at most 512 characters and at most 1,024
   together, each checked by `lib/mcp/oauth/redirectUris.ts` (below); one bad
   URI refuses the registration with `invalid_redirect_uri`.
 - `token_endpoint_auth_method`: `none` (public client), `client_secret_post`
@@ -383,10 +384,14 @@ At registration each URI must be https (with a host, no user name or password
 and no fragment), http on a loopback address only (`127.0.0.1`, `[::1]` or
 `localhost`, RFC 8252 section 7.3), or a private-use scheme for a native app
 in the reverse-domain form RFC 8252 section 7.1 asks for
-(`com.example.app:/callback`: two or more dot-separated labels). The
-single-word schemes of MCP clients in common use are accepted by name
-(`KNOWN_APP_SCHEMES`: `cursor`, `vscode`, `vscode-insiders`); every other
-scheme is refused, so a script, document or OS handler scheme nobody listed
+(`com.example.app:/callback`: two or more dot-separated labels). A
+single-word scheme is accepted only for the exact callback of a named MCP
+client (`KNOWN_APP_REDIRECTS`): Cursor's
+`cursor://anysphere.cursor-mcp/oauth/callback` (that authority, at that
+path or below it). A scheme alone would reach every URI handler of the same
+application, which the consent page cannot tell apart. VS Code registers
+its `vscode.dev` https callbacks and a loopback port, never a `vscode:` URI.
+Every other scheme is refused, so a script, document or OS handler scheme nobody listed
 (`javascript:`, `data:`, `file:`, `ms-settings:`, `intent:`, browser
 extensions) never passes. Reverse-domain schemes that belong to the
 operating system or a browser (`x-apple.`, `com.apple.`, `android.`,
@@ -397,8 +402,11 @@ they are not affected. At authorization and token time the presented URI
 must equal a registered one character for character, except the port of a
 loopback http URI (native apps pick a free port each time). The scheme rule
 is applied again at authorization: a client registered before it with a
-URI it now refuses gets Yuyu's error page and is never redirected; the
-person removes the assistant and connects it again.
+URI it now refuses gets Yuyu's error page ("no longer accepted by Yuyu")
+and is never redirected, and a grant of a client none of whose URIs the
+rule allows is no longer refreshed (`invalid_grant`; its access token ends
+within the hour). [Production release](PRODUCTION_RELEASE.md) has a query
+that lists such registrations.
 
 ### Consent
 

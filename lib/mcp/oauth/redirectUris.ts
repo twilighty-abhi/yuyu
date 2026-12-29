@@ -8,8 +8,9 @@
  *   assistants running on the person's own computer (RFC 8252 section 7.3);
  * - a private-use scheme for a native app (RFC 8252 section 7.1) in the
  *   reverse-domain form the RFC asks for (`com.example.app:/callback`: at
- *   least two dot-separated labels), or one of the few single-word schemes
- *   of MCP clients people use (KNOWN_APP_SCHEMES, such as `cursor://…`).
+ *   least two dot-separated labels), or the exact callback of a named MCP
+ *   client that uses a single-word scheme (KNOWN_APP_REDIRECTS: Cursor's
+ *   `cursor://anysphere.cursor-mcp/oauth/callback`).
  *   Schemes that belong to the operating system or the browser are refused
  *   even in reverse-domain form (OS_HANDLER_SCHEME_PREFIXES).
  *
@@ -24,8 +25,12 @@
  * a free port each time they listen.
  */
 
-/** At most this many redirect URIs per registration (real clients send one or two). */
-export const MAX_REDIRECT_URIS = 5;
+/**
+ * At most this many distinct redirect URIs per registration. VS Code 1.101
+ * to 1.104 sent six (two vscode.dev callbacks and four loopback forms); the
+ * length caps below bound what a registration can store.
+ */
+export const MAX_REDIRECT_URIS = 10;
 /** The longest redirect URI presented at authorization or token time. */
 export const MAX_REDIRECT_URI_LENGTH = 2000;
 /** The longest redirect URI a new registration may hold (real callbacks are well under 200 characters). */
@@ -37,10 +42,18 @@ const LOOPBACK_HOSTS = new Set(["127.0.0.1", "[::1]", "localhost"]);
 
 /**
  * Single-word private-use schemes of MCP clients in common use, accepted
- * although RFC 8252 asks for reverse-domain names. Each opens one known
- * desktop application. Add a scheme here only for a real client.
+ * although RFC 8252 asks for reverse-domain names, but only for the exact
+ * callback that client registers: its authority, and a path that is the
+ * given path or below it. A scheme alone would also reach every other URI
+ * handler of the same application (an editor's extensions, for one), which
+ * the consent page cannot tell apart. Add an entry only for a real client's
+ * confirmed callback.
  */
-export const KNOWN_APP_SCHEMES: ReadonlySet<string> = new Set(["cursor", "vscode", "vscode-insiders"]);
+export const KNOWN_APP_REDIRECTS: Readonly<Record<string, { authority: string; path: string }>> = {
+  // Cursor's MCP OAuth callback (Cursor's forum and providers' MCP client
+  // lists, 2026). Newer Cursor releases also use a loopback port.
+  cursor: { authority: "anysphere.cursor-mcp", path: "/oauth/callback" },
+};
 
 /**
  * Reverse-domain schemes that open the operating system or the browser
@@ -82,25 +95,31 @@ export function checkRedirectUri(value: unknown): RedirectUriCheck {
     }
     return { ok: true };
   }
-  if (!isAllowedAppScheme(scheme)) {
+  if (!isAllowedAppRedirect(scheme, url)) {
     return { ok: false, reason: "Use https, http on a loopback address, or a private-use scheme in reverse-domain form (such as com.example.app:/callback)." };
   }
   return { ok: true };
 }
 
-function isAllowedAppScheme(scheme: string) {
-  if (KNOWN_APP_SCHEMES.has(scheme)) return true;
+function isAllowedAppRedirect(scheme: string, url: URL) {
+  const known = Object.hasOwn(KNOWN_APP_REDIRECTS, scheme) ? KNOWN_APP_REDIRECTS[scheme] : undefined;
+  if (known) {
+    return url.host === known.authority
+      && (url.pathname === known.path || url.pathname.startsWith(`${known.path}/`));
+  }
   if (!REVERSE_DOMAIN_SCHEME.test(scheme)) return false;
   return !OS_HANDLER_SCHEME_PREFIXES.some((prefix) => scheme.startsWith(prefix));
 }
 
 /**
- * The stricter checks for a new registration: each URI passes
+ * The stricter checks for a new registration (after duplicates are
+ * removed): at most MAX_REDIRECT_URIS, each passes
  * `checkRedirectUri` and is at most MAX_REGISTERED_REDIRECT_URI_LENGTH
  * characters, and all of them together at most
  * MAX_REGISTERED_REDIRECT_URIS_TOTAL_LENGTH.
  */
 export function checkRegisteredRedirectUris(values: readonly string[]): RedirectUriCheck {
+  if (values.length === 0 || values.length > MAX_REDIRECT_URIS) return { ok: false, reason: `Send between 1 and ${MAX_REDIRECT_URIS} different redirect URIs.` };
   let total = 0;
   for (const value of values) {
     const check = checkRedirectUri(value);

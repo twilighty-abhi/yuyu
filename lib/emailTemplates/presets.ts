@@ -593,7 +593,7 @@ export const CONTENT_PRESETS: KindPresets = {
         "{{passes}}",
         `{{#if printUrl}}<p style="margin: 0 0 16px;"><a href="{{printUrl}}" style="color: #18181B; font-weight: 600;">Print all passes</a> (each on its own page)</p>{{/if}}`,
         `<h3 style="margin: 24px 0 8px; color: #18181B; font-size: 16px;">Change your booking</h3>`,
-        p("Use this private link to add or cancel events for anyone in your booking. Keep it to yourself: anyone with it can change the booking.{{#unless isNewBooking}} Earlier manage links no longer work.{{/unless}}"),
+        p("Use this private link to add or cancel events for anyone in your booking. Keep it to yourself: anyone with it can change the booking.{{#unless isNewBooking}} Your earlier manage link keeps working until you add or cancel something with this one; after that, only this link works. This link stops working if nothing is changed with it within 30 days.{{/unless}}"),
         button("manageUrl", "Manage your booking"),
         small("{{manageUrl}}"),
       ),

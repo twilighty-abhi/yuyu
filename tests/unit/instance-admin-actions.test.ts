@@ -186,6 +186,8 @@ describe("super-admin alert webhook settings", () => {
   });
 
   it("refuses a private or internal webhook address when saving or testing, saying how an operator can allow it", async () => {
+    vi.stubEnv("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS", "");
+    vi.stubEnv("WEBHOOKS_ALLOW_PRIVATE_TARGETS", "");
     for (const internal of ["https://10.1.2.3/hooks/x", "https://169.254.169.254/latest/meta-data", "https://mattermost.internal/hooks/x"]) {
       const saved = await saveOpsWebhookSettings({ enabled: true, includeWarnings: true, url: internal });
       expect(saved).toEqual({ ok: false, error: expect.stringContaining("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS") });
@@ -194,6 +196,7 @@ describe("super-admin alert webhook settings", () => {
     }
     expect(mocks.upsertSetting).not.toHaveBeenCalled();
     expect(mocks.postWebhook).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
   });
 });
 

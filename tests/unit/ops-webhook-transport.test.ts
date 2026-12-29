@@ -1,6 +1,6 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { postOpsWebhook } from "@/lib/opsWebhookTransport";
 import { setWebhookResolverForTests } from "@/lib/webhooks/urlSafety";
 
@@ -32,6 +32,12 @@ beforeAll(async () => {
 });
 
 afterAll(() => server.close());
+
+beforeEach(() => {
+  // The default rules, whatever the runner's environment allows.
+  vi.stubEnv("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS", "");
+  vi.stubEnv("WEBHOOKS_ALLOW_PRIVATE_TARGETS", "");
+});
 
 afterEach(() => {
   vi.unstubAllEnvs();

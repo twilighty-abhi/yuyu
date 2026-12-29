@@ -155,6 +155,11 @@ describe("alert text redaction", () => {
 });
 
 describe("webhook URL validation", () => {
+  beforeEach(() => {
+    // The default rules, whatever the runner's environment allows.
+    vi.stubEnv("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS", "");
+    vi.stubEnv("WEBHOOKS_ALLOW_PRIVATE_TARGETS", "");
+  });
   afterEach(() => vi.unstubAllEnvs());
 
   it("accepts https URLs and rejects other schemes and embedded credentials", () => {
@@ -179,8 +184,10 @@ describe("webhook URL validation", () => {
     vi.stubEnv("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS", "1");
     expect(parseOpsWebhookUrl("https://10.0.0.5:8065/hooks/x")).toBe("https://10.0.0.5:8065/hooks/x");
     expect(parseOpsWebhookUrl("http://10.0.0.5:8065/hooks/x")).toBeNull();
-    // The development-only organisation webhook switch does nothing in production.
+    // The development-only organisation webhook switch does nothing in production
+    // (outside the CI-only insecure test mode, which CI itself may have set).
     vi.stubEnv("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS", "");
+    vi.stubEnv("ALLOW_INSECURE_PRODUCTION_TESTS", "");
     vi.stubEnv("WEBHOOKS_ALLOW_PRIVATE_TARGETS", "1");
     expect(parseOpsWebhookUrl("https://10.0.0.5/hooks/x")).toBeNull();
   });

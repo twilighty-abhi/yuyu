@@ -81,7 +81,8 @@ describe.sequential("email verification needs the account password", () => {
     expect(refused).toMatchObject({ ok: false, error: expect.stringContaining("reset your password") });
     const user = await prisma.user.findUniqueOrThrow({ where: { email }, select: { id: true, emailVerified: true } });
     expect(user.emailVerified).toBeNull();
-    expect(await prisma.verificationToken.count({ where: { identifier: `email-verification:${user.id}` } })).toBe(1);
+    // The resend kept the first link too: a new request never kills a live one.
+    expect(await prisma.verificationToken.count({ where: { identifier: `email-verification:${user.id}` } })).toBe(2);
     freshIp();
     expect(await verifyPasswordCredentials({ email, password: attackerPassword })).toEqual({ ok: false, reason: "email_verification_required" });
 

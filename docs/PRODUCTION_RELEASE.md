@@ -169,8 +169,8 @@ build, the old build on the new schema, and a restore drill).
    `DATABASE_URL` (the production form, `sslmode=require&sslaccept=strict`), run `npm run db:backup`.
    Without `BACKUP_AGE_RECIPIENT` (age encryption, see
    [Production operations](production-operations.md#backup-and-incident-minimums))
-   it warns that the archive is not encrypted, and it refuses an S3 upload of
-   one; add `--allow-unencrypted` only if a plaintext archive is intended.
+   it warns that the archive is not encrypted, and with `--s3-bucket` it keeps
+   the local archive but refuses to upload it (exit 1); add `--allow-unencrypted` only if a plaintext archive is intended.
    Copy the `.dump` (or `.dump.age`) and its `.json` sidecar off the host and write down
    the file name. Keep the backup until the new release has run for a while:
    it is the full rollback path. With `sslaccept=strict` the backup tools run
@@ -2582,15 +2582,18 @@ before deploying; the first two change jobs that run unattended.
 1. **Database backups.** `npm run db:backup` without `BACKUP_AGE_RECIPIENT`
    still writes the local archive and exits 0, but prints a boxed
    `WARNING: this backup is NOT encrypted` to stderr; a later release may
-   refuse such backups. With `--s3-bucket` it now **refuses** to upload an
-   unencrypted archive and exits 1. Set `BACKUP_AGE_RECIPIENT` (recommended,
+   refuse such backups. With `--s3-bucket` it still writes the local archive
+   and shows the warning, then **refuses the upload** and exits 1, naming the
+   archive it kept. Set `BACKUP_AGE_RECIPIENT` (recommended,
    [Production operations](production-operations.md#backup-and-incident-minimums)),
    or pass `--allow-unencrypted` (or `BACKUP_ALLOW_UNENCRYPTED=1`) to keep
    plaintext archives on purpose, which also silences the warning. Restore and
    its safety backup are unchanged.
 2. **S3 server-side encryption.** Backup uploads now ask for `AES256` by
-   default. A store that rejects the header fails the upload with a message
-   naming `--s3-server-side-encryption none`; the local archive is kept. Add
+   default. A store that rejects the header fails the upload with its error
+   code and a message naming `--s3-server-side-encryption none`; any other
+   upload failure gives the provider's error code (such as `AccessDenied`)
+   without the hint. The local archive is kept either way. Add
    that option for such stores and enable default encryption on the bucket.
 3. **Image builds.** Pass the build-only salt and drop the old secret:
    `docker build --secret id=next_build_action_salt,env=NEXT_BUILD_ACTION_SALT ...`

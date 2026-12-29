@@ -24,7 +24,7 @@ vi.mock("@/lib/rateLimit", async (importOriginal) => ({
 }));
 // The page is rendered as a function; its client components are stand-ins.
 vi.mock("@/components/checkin/EventCheckInClient", () => ({ EventCheckInClient: () => "desk" }));
-vi.mock("@/components/checkin/CheckInStationUnlock", () => ({ CheckInStationUnlock: () => "unlock" }));
+vi.mock("@/components/checkin/CheckInStationUnlock", () => ({ CheckInStationUnlock: function CheckInStationUnlock() { return "unlock"; } }));
 
 import { prisma } from "@/lib/db";
 import { createCheckInStationProof, hashStationPin, STATION_AUTO_OFF_AFTER_END_MS } from "@/lib/checkInStation";
@@ -35,7 +35,8 @@ import VenueCheckInStationPage from "@/app/[orgSlug]/[eventSlug]/check-in/page";
  * The PIN door station switches itself off 7 days after the event ends
  * (lib/checkInStation.ts, docs/SECURITY.md): unlock answers exactly like a
  * turned-off station, a device unlocked earlier stops working, and the page
- * looks like an unknown page. Moving the end date later turns it back on.
+ * shows the same PIN form as for any other address. Moving the end date
+ * later turns it back on.
  */
 
 const PIN = "24681357";
@@ -76,6 +77,14 @@ function renderPage(event: { slug: string }) {
   return VenueCheckInStationPage({ params: Promise.resolve({ orgSlug, eventSlug: event.slug }), searchParams: Promise.resolve({}) });
 }
 
+/** Whether the page rendered only the PIN form (nothing about the event). */
+async function showsUnlockForm(event: { slug: string }) {
+  const page = (await renderPage(event)) as { props: { children: unknown } };
+  const child = page.props.children as { type?: { name?: string }; props?: Record<string, unknown> } | unknown[];
+  if (Array.isArray(child)) return false;
+  return child.type?.name === "CheckInStationUnlock" && JSON.stringify(child.props) === JSON.stringify({ organisationSlug: orgSlug, eventSlug: event.slug });
+}
+
 beforeAll(async () => {
   pinHash = await hashStationPin(PIN);
   const owner = await prisma.user.create({ data: { email: `auto-off-${suffix}@example.test`, name: "Auto Off", emailVerified: new Date() } });
@@ -99,7 +108,7 @@ describe("door station auto-off", () => {
     expect(await call(event, { action: "unlock", pin: PIN })).toEqual({ status: 200, body: { ok: true } });
     stationCookie.value = createCheckInStationProof(event.id, event.checkInStationSecretVersion);
     expect((await call(event, { action: "bootstrap" })).status).toBe(200);
-    expect(await renderPage(event)).toBeTruthy();
+    expect(await showsUnlockForm(event)).toBe(false);
   });
 
   it("refuses unlock after the cutoff with the same answer as a turned-off station", async () => {
@@ -120,15 +129,16 @@ describe("door station auto-off", () => {
     const disabled = await call(off, { action: "bootstrap" });
     expect(await call(event, { action: "bootstrap" })).toEqual(disabled);
     expect(await call(event, { action: "lookup", query: "anyone" })).toEqual(await call(off, { action: "lookup", query: "anyone" }));
-    await expect(renderPage(event)).rejects.toThrow("NOT_FOUND");
-    await expect(renderPage(off)).rejects.toThrow("NOT_FOUND");
+    expect(await showsUnlockForm(event)).toBe(true);
+    expect(await showsUnlockForm(off)).toBe(true);
   });
 
   it("turns back on when the event's end date moves later", async () => {
     const event = await makeEvent("extended", 30 * DAY);
-    await expect(renderPage(event)).rejects.toThrow("NOT_FOUND");
+    stationCookie.value = createCheckInStationProof(event.id, event.checkInStationSecretVersion);
+    expect(await showsUnlockForm(event)).toBe(true);
     await prisma.event.update({ where: { id: event.id }, data: { endDateTime: new Date(Date.now() + DAY) } });
     expect(await call(event, { action: "unlock", pin: PIN })).toEqual({ status: 200, body: { ok: true } });
-    expect(await renderPage(event)).toBeTruthy();
+    expect(await showsUnlockForm(event)).toBe(false);
   });
 });

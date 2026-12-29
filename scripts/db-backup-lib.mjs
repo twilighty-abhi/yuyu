@@ -104,7 +104,7 @@ export function parseOptions(argv) {
     if (!argument.startsWith("--")) fail("Invalid command option.");
     const key = argument.slice(2);
     if (!key || key in options) fail("Invalid command option.");
-    if (key === "production" || key === "s3-force-path-style" || key === "via-local-tunnel") {
+    if (key === "production" || key === "s3-force-path-style" || key === "via-local-tunnel" || key === "allow-unencrypted") {
       options[key] = true;
       continue;
     }
@@ -246,7 +246,8 @@ export async function sha256(file) {
  * and the S3 object are `*.dump.age`. Only the public key is needed on the
  * backup host. Restoring an encrypted archive needs the matching private key in
  * the file named by `BACKUP_AGE_IDENTITY_FILE`. Without `BACKUP_AGE_RECIPIENT`
- * archives stay plaintext `*.dump`, as before.
+ * `npm run db:backup` refuses to run unless the operator asks for a plaintext
+ * `*.dump` on purpose (`unencryptedBackupRefusal`).
  *
  * @param {Record<string, string | undefined>} [environment]
  * @returns {string[]}
@@ -259,6 +260,24 @@ export function ageRecipients(environment = process.env) {
     }
   }
   return recipients;
+}
+
+/**
+ * Why a backup must not be written, or null. `npm run db:backup` only accepts
+ * a production-style DATABASE_URL (TLS required), so every archive it writes
+ * is treated as production data: without an age recipient it refuses, unless
+ * `--allow-unencrypted` or `BACKUP_ALLOW_UNENCRYPTED=1` says a plaintext
+ * archive is wanted. The safety backup that `npm run db:restore` takes first
+ * is not refused, so a restore works as before.
+ *
+ * @param {{ recipients: string[], options?: Record<string, unknown>, purpose?: string }} details
+ * @param {Record<string, string | undefined>} [environment]
+ * @returns {string | null}
+ */
+export function unencryptedBackupRefusal({ recipients, options = {}, purpose = "manual" }, environment = process.env) {
+  if (recipients.length > 0 || purpose === "pre-restore-safety") return null;
+  if (options["allow-unencrypted"] === true || environment.BACKUP_ALLOW_UNENCRYPTED === "1") return null;
+  return "Refusing to write an unencrypted backup. Set BACKUP_AGE_RECIPIENT to an age public key (docs/production-operations.md, \"Encrypt archives with age\"), or pass --allow-unencrypted (or set BACKUP_ALLOW_UNENCRYPTED=1) to keep a plaintext archive on purpose.";
 }
 
 /** @param {Record<string, string | undefined>} [environment] */
@@ -333,19 +352,19 @@ export function commandLineSecretWarning(options, environment = process.env) {
 }
 
 /**
- * Optional provider-side encryption for uploaded objects:
- * `--s3-server-side-encryption AES256` or `aws:kms` (with an optional
- * `--s3-kms-key-id`). Off by default because some S3-compatible stores reject
- * the header.
+ * Provider-side encryption for uploaded objects. `AES256` (SSE-S3) unless
+ * `--s3-server-side-encryption` says otherwise: `aws:kms` (with an optional
+ * `--s3-kms-key-id`), or `none` for an S3-compatible store that rejects the
+ * header (enable default encryption on that bucket instead).
  */
 export function s3EncryptionParameters(options) {
-  const mode = options["s3-server-side-encryption"];
+  const mode = options["s3-server-side-encryption"] ?? "AES256";
   const keyId = options["s3-kms-key-id"];
-  if (mode === undefined) {
+  if (mode !== "AES256" && mode !== "aws:kms" && mode !== "none") fail("--s3-server-side-encryption must be AES256, aws:kms or none.");
+  if (mode === "none") {
     if (keyId !== undefined) fail("--s3-kms-key-id needs --s3-server-side-encryption aws:kms.");
     return {};
   }
-  if (mode !== "AES256" && mode !== "aws:kms") fail("--s3-server-side-encryption must be AES256 or aws:kms.");
   if (keyId !== undefined && mode !== "aws:kms") fail("--s3-kms-key-id needs --s3-server-side-encryption aws:kms.");
   return { ServerSideEncryption: mode, ...(keyId ? { SSEKMSKeyId: keyId } : {}) };
 }
@@ -389,11 +408,13 @@ async function pruneBackups() {
 
 export async function createBackup({ options = {}, purpose = "manual" } = {}) {
   const database = databaseDetails();
+  const recipients = ageRecipients();
+  const refusal = unencryptedBackupRefusal({ recipients, options, purpose });
+  if (refusal) fail(refusal);
   await ensureBackupDirectory();
   await removeStaleTemporaryFiles();
   const connection = await createDatabaseEnvironment(database);
   try {
-    const recipients = ageRecipients();
     const clientVersion = await commandOutput("pg_dump", ["--version"]);
     await ensureBackupDirectory(await requiredBackupSpace(connection.environment) * (recipients.length > 0 ? 2 : 1));
     const { archive, metadata } = archivePaths(new Date(), { encrypted: recipients.length > 0 });

@@ -55,12 +55,14 @@ describe("backup S3 credentials stay off the command line", () => {
   });
 });
 
-describe("optional provider-side encryption of uploaded backups", () => {
-  it("is off by default and validates the mode", () => {
-    expect(backup.s3EncryptionParameters({})).toEqual({});
+describe("provider-side encryption of uploaded backups", () => {
+  it("is AES256 by default, can be switched off with none, and validates the mode", () => {
+    expect(backup.s3EncryptionParameters({})).toEqual({ ServerSideEncryption: "AES256" });
     expect(backup.s3EncryptionParameters({ "s3-server-side-encryption": "AES256" })).toEqual({ ServerSideEncryption: "AES256" });
     expect(backup.s3EncryptionParameters({ "s3-server-side-encryption": "aws:kms", "s3-kms-key-id": "key-1" })).toEqual({ ServerSideEncryption: "aws:kms", SSEKMSKeyId: "key-1" });
-    expect(() => backup.s3EncryptionParameters({ "s3-server-side-encryption": "none" })).toThrow("must be AES256 or aws:kms");
+    expect(backup.s3EncryptionParameters({ "s3-server-side-encryption": "none" })).toEqual({});
+    expect(() => backup.s3EncryptionParameters({ "s3-server-side-encryption": "off" })).toThrow("must be AES256, aws:kms or none");
+    expect(() => backup.s3EncryptionParameters({ "s3-server-side-encryption": "none", "s3-kms-key-id": "key-1" })).toThrow("--s3-kms-key-id needs");
     expect(() => backup.s3EncryptionParameters({ "s3-kms-key-id": "key-1" })).toThrow("--s3-kms-key-id needs");
     expect(() => backup.s3EncryptionParameters({ "s3-server-side-encryption": "AES256", "s3-kms-key-id": "key-1" })).toThrow("--s3-kms-key-id needs");
   });
@@ -84,6 +86,11 @@ describe("optional provider-side encryption of uploaded backups", () => {
       for (const input of sent) expect(input).toMatchObject({ Bucket: "backups", ServerSideEncryption: "aws:kms", SSEKMSKeyId: "key-1" });
       sent.length = 0;
       await backup.uploadBackup(archive, `${archive}.json`, options);
+      expect(sent).toHaveLength(2);
+      for (const input of sent) expect(input).toMatchObject({ ServerSideEncryption: "AES256" });
+      sent.length = 0;
+      await backup.uploadBackup(archive, `${archive}.json`, { ...options, "s3-server-side-encryption": "none" });
+      expect(sent).toHaveLength(2);
       for (const input of sent) expect(input).not.toHaveProperty("ServerSideEncryption");
     } finally {
       await rm(directory, { recursive: true, force: true });
@@ -225,14 +232,44 @@ describe("age encryption of backup archives", () => {
     }
   });
 
-  it("keeps plaintext archives without a recipient and rejects a renamed archive", async () => {
+  it("refuses a plaintext backup unless it is asked for, but never the restore's safety backup", async () => {
     const tools = await fakeTools();
     const created: string[] = [];
     try {
       vi.stubEnv("PATH", `${tools}:${process.env.PATH ?? ""}`);
       vi.stubEnv("DATABASE_URL", databaseUrl);
       vi.stubEnv("BACKUP_AGE_RECIPIENT", "");
-      const result = await backup.createBackup({ purpose: "test" });
+      vi.stubEnv("BACKUP_ALLOW_UNENCRYPTED", "");
+      const before = new Set(existsSync(backup.backupDirectory) ? await readdir(backup.backupDirectory) : []);
+      await expect(backup.createBackup()).rejects.toThrow(/Refusing to write an unencrypted backup.*BACKUP_AGE_RECIPIENT.*--allow-unencrypted/);
+      // Refused before anything was written.
+      expect((existsSync(backup.backupDirectory) ? await readdir(backup.backupDirectory) : []).filter((name) => !before.has(name))).toEqual([]);
+
+      expect(backup.parseOptions(["--allow-unencrypted"])).toEqual({ "allow-unencrypted": true });
+      const flagged = await backup.createBackup({ options: { "allow-unencrypted": true } });
+      created.push(flagged.archive, flagged.metadata);
+      vi.stubEnv("BACKUP_ALLOW_UNENCRYPTED", "1");
+      const fromEnvironment = await backup.createBackup();
+      created.push(fromEnvironment.archive, fromEnvironment.metadata);
+      vi.stubEnv("BACKUP_ALLOW_UNENCRYPTED", "");
+      const safety = await backup.createBackup({ purpose: "pre-restore-safety" });
+      created.push(safety.archive, safety.metadata);
+      for (const result of [flagged, fromEnvironment, safety]) expect(result.archive).toMatch(/\.dump$/);
+      expect(backup.unencryptedBackupRefusal({ recipients: ["age1example"] }, {})).toBeNull();
+    } finally {
+      for (const file of created) await rm(file, { force: true });
+      await rm(tools, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps plaintext archives without a recipient when asked to, and rejects a renamed archive", async () => {
+    const tools = await fakeTools();
+    const created: string[] = [];
+    try {
+      vi.stubEnv("PATH", `${tools}:${process.env.PATH ?? ""}`);
+      vi.stubEnv("DATABASE_URL", databaseUrl);
+      vi.stubEnv("BACKUP_AGE_RECIPIENT", "");
+      const result = await backup.createBackup({ options: { "allow-unencrypted": true }, purpose: "test" });
       created.push(result.archive, result.metadata);
       expect(result.archive).toMatch(/\.dump$/);
       expect(JSON.parse(await readFile(result.metadata, "utf8")).encryption).toBeUndefined();

@@ -6,13 +6,15 @@
 const MAX_REDACTION_INPUT = 20_000;
 
 /**
- * Cut long text where no URL or address can be split: at the last
- * whitespace or quote (neither pattern below crosses one). Without one,
- * nothing is kept, rather than half of a value the patterns would miss.
+ * Cut text longer than `limit` where no URL, address or token can be split:
+ * at the last whitespace or quote (none of the redaction patterns, here or
+ * in lib/opsAlerts.ts, crosses one). Without one, nothing is kept, rather
+ * than half of a value the patterns would miss. Use it before redacting
+ * shortened text.
  */
-function capRedactionInput(value: string) {
-  if (value.length <= MAX_REDACTION_INPUT) return value;
-  for (let index = MAX_REDACTION_INPUT - 1; index >= 0; index -= 1) {
+export function cutForRedaction(value: string, limit: number) {
+  if (value.length <= limit) return value;
+  for (let index = Math.min(limit, value.length) - 1; index >= 0; index -= 1) {
     if (/[\s"']/.test(value[index]!)) return `${value.slice(0, index + 1)}…`;
   }
   return "…";
@@ -25,7 +27,7 @@ function capRedactionInput(value: string) {
  * once rather than from every position in it.
  */
 export function redactSensitiveText(value: string) {
-  return capRedactionInput(value)
+  return cutForRedaction(value, MAX_REDACTION_INPUT)
     .replace(/https?:\/\/[^\s"']+/gi, "[redacted URL]")
     .replace(/(?<![A-Z0-9._%+-])[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[redacted email]");
 }

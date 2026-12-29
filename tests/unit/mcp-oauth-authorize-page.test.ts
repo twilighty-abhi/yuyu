@@ -6,8 +6,8 @@ import { renderToStaticMarkup } from "react-dom/server";
  * The MCP OAuth consent page (`/oauth/authorize`) and request errors: the
  * page must never send a signed-out visitor to a redirect URI that any
  * dynamically registered client chose (RFC 9700 section 4.11.2), and a
- * client that has never completed a consent only gets a link the member
- * chooses to follow.
+ * client the signed-in member has no working grant for only gets a link the
+ * member chooses to follow, however many other accounts consented to it.
  */
 
 const mocks = vi.hoisted(() => ({
@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   check: vi.fn(),
   params: vi.fn(),
   organisations: vi.fn(),
+  hasGrant: vi.fn(),
   user: vi.fn(),
   recent: vi.fn(),
   redirect: vi.fn((to: string) => {
@@ -36,6 +37,7 @@ vi.mock("@/lib/core/mcpOAuth", () => ({
   authorizationParamsFrom: mocks.params,
   checkAuthorizationRequest: mocks.check,
   loadConnectableOrganisations: mocks.organisations,
+  memberHasLiveMcpGrant: mocks.hasGrant,
 }));
 vi.mock("@/lib/mcp/tools", () => ({ MCP_TOOL_GROUP_DEFINITIONS: {}, allowedMcpToolGroups: () => [] }));
 
@@ -56,36 +58,39 @@ beforeEach(() => {
 });
 
 describe("authorizationErrorDisposition", () => {
-  it("never redirects a signed-out visitor, and redirects only for a client that completed a consent", () => {
-    expect(authorizationErrorDisposition({ signedIn: false, clientHasConsented: false })).toBe("sign-in");
-    expect(authorizationErrorDisposition({ signedIn: false, clientHasConsented: true })).toBe("sign-in");
-    expect(authorizationErrorDisposition({ signedIn: true, clientHasConsented: false })).toBe("show");
-    expect(authorizationErrorDisposition({ signedIn: true, clientHasConsented: true })).toBe("redirect");
+  it("never redirects a signed-out visitor, and redirects only for a client the member has a working grant for", () => {
+    expect(authorizationErrorDisposition({ signedIn: false, memberHasGrant: false })).toBe("sign-in");
+    expect(authorizationErrorDisposition({ signedIn: false, memberHasGrant: true })).toBe("sign-in");
+    expect(authorizationErrorDisposition({ signedIn: true, memberHasGrant: false })).toBe("show");
+    expect(authorizationErrorDisposition({ signedIn: true, memberHasGrant: true })).toBe("redirect");
   });
 });
 
 describe("/oauth/authorize request errors", () => {
   it("sends a signed-out visitor to sign in, never to the client's address", async () => {
     mocks.auth.mockResolvedValue(null);
-    mocks.check.mockResolvedValue({ kind: "redirect", redirectTo: ERROR_REDIRECT, destination: "attacker.example", clientHasConsented: true });
+    mocks.check.mockResolvedValue({ kind: "redirect", redirectTo: ERROR_REDIRECT, destination: "attacker.example", clientRecordId: "client_row" });
     await expect(render()).rejects.toThrow(/NEXT_REDIRECT \/login\?callbackUrl=/);
     expect(mocks.redirect).toHaveBeenCalledTimes(1);
     expect(mocks.redirect.mock.calls[0]![0]).toMatch(/^\/login\?callbackUrl=%2Foauth%2Fauthorize%3F/);
   });
 
-  it("shows the error with a manual link to a client that never completed a consent", async () => {
+  it("shows the error with a manual link when the member has no grant for the client (whoever else consented)", async () => {
     mocks.auth.mockResolvedValue({ user: { id: "user_1" } });
-    mocks.check.mockResolvedValue({ kind: "redirect", redirectTo: ERROR_REDIRECT, destination: "attacker.example", clientHasConsented: false });
+    mocks.hasGrant.mockResolvedValue(false);
+    mocks.check.mockResolvedValue({ kind: "redirect", redirectTo: ERROR_REDIRECT, destination: "attacker.example", clientRecordId: "client_row" });
     const html = await render();
     expect(mocks.redirect).not.toHaveBeenCalled();
     expect(html).toContain("Return to attacker.example");
     expect(html).toContain(`href="${ERROR_REDIRECT.replace(/&/g, "&amp;")}"`);
   });
 
-  it("sends the error back to a client that has completed a consent, for a signed-in member", async () => {
+  it("sends the error back to a client the signed-in member has a working grant for", async () => {
     mocks.auth.mockResolvedValue({ user: { id: "user_1" } });
-    mocks.check.mockResolvedValue({ kind: "redirect", redirectTo: ERROR_REDIRECT, destination: "attacker.example", clientHasConsented: true });
+    mocks.hasGrant.mockResolvedValue(true);
+    mocks.check.mockResolvedValue({ kind: "redirect", redirectTo: ERROR_REDIRECT, destination: "attacker.example", clientRecordId: "client_row" });
     await expect(render()).rejects.toThrow(`NEXT_REDIRECT ${ERROR_REDIRECT}`);
+    expect(mocks.hasGrant).toHaveBeenCalledWith("client_row", "user_1");
   });
 
   it("shows an unknown client or redirect URI on the page without asking anyone to sign in", async () => {

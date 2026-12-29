@@ -352,10 +352,16 @@ ever accepted at `/api/mcp`.
 Anyone may register, as the specification expects: a registration grants
 nothing until a member consents. `POST /api/mcp/oauth/register` takes JSON of
 at most 32 KiB and is limited to 20 registrations an hour per client address
-(`mcpOAuthRegister`).
+(`mcpOAuthRegister`). While 2,000 registrations across the instance have
+never been used (`MCP_OAUTH_UNUSED_CLIENT_CEILING`, counted after the
+metadata is checked), registration answers `503 temporarily_unavailable`
+with `Retry-After: 3600` until the clean-up removes stale ones, and the
+operators get one warning alert a day (`mcpOAuthRegisterCeilingAlert`).
+Assistants that are already registered keep working.
 
-- `redirect_uris`: 1 to 10, each checked by `lib/mcp/oauth/redirectUris.ts`
-  (below); one bad URI refuses the registration with `invalid_redirect_uri`.
+- `redirect_uris`: 1 to 5, each at most 512 characters and at most 1,024
+  together, each checked by `lib/mcp/oauth/redirectUris.ts` (below); one bad
+  URI refuses the registration with `invalid_redirect_uri`.
 - `token_endpoint_auth_method`: `none` (public client), `client_secret_post`
   or `client_secret_basic`; without one the RFC default
   (`client_secret_basic`) applies. A secret (`ymcs_…`, 256 bits) is returned
@@ -376,13 +382,23 @@ at most 32 KiB and is limited to 20 registrations an hour per client address
 At registration each URI must be https (with a host, no user name or password
 and no fragment), http on a loopback address only (`127.0.0.1`, `[::1]` or
 `localhost`, RFC 8252 section 7.3), or a private-use scheme for a native app
-(`cursor://…`, `com.example.app:/callback`, RFC 8252 section 7.1).
-`javascript:`, `data:`, `file:`, `vbscript:`, `blob:`, `about:`, `intent:`,
-browser-extension and the other schemes in `BLOCKED_SCHEMES` are refused,
-as are spaces, control characters, backslashes and URIs over 2000
-characters. At authorization and token time the presented URI must equal a
-registered one character for character, except the port of a loopback http
-URI (native apps pick a free port each time).
+in the reverse-domain form RFC 8252 section 7.1 asks for
+(`com.example.app:/callback`: two or more dot-separated labels). The
+single-word schemes of MCP clients in common use are accepted by name
+(`KNOWN_APP_SCHEMES`: `cursor`, `vscode`, `vscode-insiders`); every other
+scheme is refused, so a script, document or OS handler scheme nobody listed
+(`javascript:`, `data:`, `file:`, `ms-settings:`, `intent:`, browser
+extensions) never passes. Reverse-domain schemes that belong to the
+operating system or a browser (`x-apple.`, `com.apple.`, `android.`,
+`ms-`, `chrome.` and the others in `OS_HANDLER_SCHEME_PREFIXES`) are refused
+too, as are spaces, control characters and backslashes. Hosted assistants
+(Claude, ChatGPT) use https callbacks and desktop tools a loopback port, so
+they are not affected. At authorization and token time the presented URI
+must equal a registered one character for character, except the port of a
+loopback http URI (native apps pick a free port each time). The scheme rule
+is applied again at authorization: a client registered before it with a
+URI it now refuses gets Yuyu's error page and is never redirected; the
+person removes the assistant and connects it again.
 
 ### Consent
 
@@ -402,10 +418,15 @@ this order (`checkAuthorizationRequest`):
    `code_challenge_method` other than `S256` or a malformed challenge
    (`invalid_request`); a foreign `resource` (`invalid_target`); a malformed
    `scope` (`invalid_scope`). Unknown scopes are dropped; no `scope` asks for
-   every scope. The signed-in member is redirected there only when the
-   client has completed a consent before; for a client that never has, the
-   error is shown on Yuyu's page with a **Return to** link the member may
-   follow (`authorizationErrorDisposition`).
+   every scope. The signed-in member is redirected there only when they
+   themselves have a working grant for that client (connected it, not
+   revoked, still refreshable, current `sessionVersion`:
+   `memberHasLiveMcpGrant`); that another account once consented counts
+   for nothing, because anyone can register a client and consent with their
+   own account. Otherwise the error is shown on Yuyu's page with a
+   **Return to** link the member may follow
+   (`authorizationErrorDisposition`). **Cancel** on a request with such an
+   error follows the same rule.
 
 The page shows the assistant's name (marked as its own claim, with its
 declared home page), where the browser will go afterwards (the host, or the
@@ -533,8 +554,8 @@ never granted through OAuth until this table lists them, so the part B tools
 The hourly retention pass runs `purgeMcpOAuthData` (`lib/mcp/oauth/cleanup.ts`):
 authorization codes a day after they expire; grants once they can no longer
 be refreshed, and revoked grants after 30 days (their refresh-token history
-goes with them); registrations never used within a day, or unused for 90
-days, that hold no grant and no code.
+goes with them); registrations never used within three hours of
+registering, or unused for 90 days, that hold no grant and no code.
 
 ## Resources
 

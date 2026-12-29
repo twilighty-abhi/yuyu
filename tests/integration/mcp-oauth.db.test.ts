@@ -54,6 +54,9 @@ import {
   checkAuthorizationRequest,
   denyMcpAuthorization,
   loadConnectableOrganisations,
+  memberHasLiveMcpGrant,
+  MCP_OAUTH_REGISTRATION_PAUSED,
+  MCP_OAUTH_UNUSED_CLIENT_CEILING,
   type AuthorizationRequestParams,
 } from "@/lib/core/mcpOAuth";
 import {
@@ -332,6 +335,57 @@ describe.sequential("MCP OAuth for hosted assistants", () => {
     expect(listed.some((row) => row.member.email === `oauth-owner-${suffix}@example.test`)).toBe(true);
   });
 
+  it("sends request errors back only to a client the signed-in member has a working grant for", async () => {
+    // Someone registers a client and completes a consent with their own account.
+    const { client, tokens } = await connectAs("owner", orgA);
+    const bad = { response_type: "token", client_id: client.client_id, redirect_uri: REDIRECT, state: "s" };
+    const check = await checkAuthorizationRequest(bad, ORIGIN);
+    if (check.kind !== "redirect") throw new Error("expected a request error");
+    // The account that connected it gets the RFC 6749 redirect; anyone else does not.
+    expect(await memberHasLiveMcpGrant(check.clientRecordId, users.owner!)).toBe(true);
+    expect(await memberHasLiveMcpGrant(check.clientRecordId, users.member!)).toBe(false);
+    expect(await memberHasLiveMcpGrant(check.clientRecordId, users.outsider!)).toBe(false);
+    // Declining a bad request as someone else shows the error on Yuyu instead.
+    expect(await denyMcpAuthorization(bad, ORIGIN, users.outsider!)).toMatchObject({ ok: false });
+    expect(await denyMcpAuthorization(bad, ORIGIN, users.owner!)).toMatchObject({ ok: true, redirectTo: expect.stringContaining("error=unsupported_response_type") });
+    // Once the member disconnects it, the grant no longer counts.
+    const grant = await grantFor(tokens.access_token);
+    expect(await revokeOwnMcpConnection(users.owner!, grant.id)).toEqual({ ok: true });
+    expect(await memberHasLiveMcpGrant(check.clientRecordId, users.owner!)).toBe(false);
+  });
+
+  it("refuses a registered redirect URI that today's scheme rule does not allow", async () => {
+    // A client registered under the older, looser rule (written directly: registration refuses it now).
+    const clientId = `ymcc_${randomBytes(32).toString("base64url")}`;
+    await prisma.mcpOAuthClient.create({ data: { clientId, tokenEndpointAuthMethod: "none", clientName: "Old client", redirectUris: ["ms-settings:privacy"] } });
+    const check = await checkAuthorizationRequest({ response_type: "token", client_id: clientId, redirect_uri: "ms-settings:privacy" }, ORIGIN);
+    expect(check.kind).toBe("invalid");
+    const post = (body: unknown) => REGISTER_POST(new Request(`${ORIGIN}/api/mcp/oauth/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
+    for (const redirect_uris of [["ms-settings:privacy"], ["myapp://cb"], ["https://a.example/1", "https://a.example/2", "https://a.example/3", "https://a.example/4", "https://a.example/5", "https://a.example/6"], [`https://a.example/${"x".repeat(600)}`]]) {
+      const response = await post({ redirect_uris, token_endpoint_auth_method: "none" });
+      expect(response.status, JSON.stringify(redirect_uris).slice(0, 60)).toBe(400);
+    }
+  });
+
+  it("pauses registration while too many registrations are unused, and tells the operators", async () => {
+    const unused = await prisma.mcpOAuthClient.count({ where: { lastUsedAt: null } });
+    const fill = Math.max(0, MCP_OAUTH_UNUSED_CLIENT_CEILING - unused);
+    const marker = `Ceiling filler ${suffix}`;
+    await prisma.mcpOAuthClient.createMany({
+      data: Array.from({ length: fill }, () => ({ clientId: `ymcc_${randomBytes(32).toString("base64url")}`, tokenEndpointAuthMethod: "none", clientName: marker, redirectUris: [REDIRECT] })),
+    });
+    try {
+      const response = await REGISTER_POST(new Request(`${ORIGIN}/api/mcp/oauth/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ redirect_uris: [REDIRECT], token_endpoint_auth_method: "none" }) }));
+      expect(response.status).toBe(503);
+      expect(response.headers.get("retry-after")).toBe("3600");
+      await expect(response.json()).resolves.toEqual({ error: "temporarily_unavailable", error_description: MCP_OAUTH_REGISTRATION_PAUSED });
+    } finally {
+      await prisma.mcpOAuthClient.deleteMany({ where: { clientName: marker } });
+    }
+    // Room again: registration works.
+    expect((await register()).client_id).toMatch(/^ymcc_/);
+  });
+
   it("refuses PKCE failures and burns the code", async () => {
     const client = await register();
     // No challenge, or a plain one: the error goes back to the assistant.
@@ -340,14 +394,15 @@ describe.sequential("MCP OAuth for hosted assistants", () => {
       const check = await checkAuthorizationRequest(params, ORIGIN);
       expect(check.kind).toBe("redirect");
       if (check.kind === "redirect") expect(new URL(check.redirectTo).searchParams.get("error")).toBe("invalid_request");
-      // A client that never completed a consent: the page shows the error instead of redirecting.
-      expect(check.kind === "redirect" && check.clientHasConsented).toBe(false);
+      // Nobody has a grant for this client: the page shows the error instead of redirecting.
+      expect(check.kind === "redirect" && await memberHasLiveMcpGrant(check.clientRecordId, users.owner!)).toBe(false);
     }
     const { params, codeVerifier } = await startFlow(client);
     const approved = await consent("owner", params, orgA);
     if (!approved.ok) throw new Error(approved.error);
+    // A consent whose code was never exchanged is not a working grant.
     const afterConsent = await checkAuthorizationRequest(base, ORIGIN);
-    expect(afterConsent.kind === "redirect" && afterConsent.clientHasConsented).toBe(true);
+    expect(afterConsent.kind === "redirect" && await memberHasLiveMcpGrant(afterConsent.clientRecordId, users.owner!)).toBe(false);
     const code = codeFrom(approved.redirectTo);
     const wrong = await tokenPost({ grant_type: "authorization_code", code, redirect_uri: REDIRECT, code_verifier: "x".repeat(64), client_id: client.client_id });
     expect(wrong.status).toBe(400);
@@ -380,7 +435,7 @@ describe.sequential("MCP OAuth for hosted assistants", () => {
     const wrongResource = await checkAuthorizationRequest({ ...params, resource: "https://other.example/api/mcp" }, ORIGIN);
     expect(wrongResource.kind === "redirect" && new URL(wrongResource.redirectTo).searchParams.get("error")).toBe("invalid_target");
     // Declining tells the assistant access_denied and stores nothing.
-    const denied = await denyMcpAuthorization(params, ORIGIN);
+    const denied = await denyMcpAuthorization(params, ORIGIN, users.owner!);
     expect(denied.ok && new URL(denied.redirectTo).searchParams.get("error")).toBe("access_denied");
   });
 
@@ -620,12 +675,15 @@ describe.sequential("MCP OAuth for hosted assistants", () => {
     expect(await loadConnectedApps(prisma, { userId: users.outsider!, user: { name: null, email: null, emailVerified: null, createdAt: new Date(), mfaEnabledAt: null } })).toEqual([]);
 
     const old = await prisma.mcpOAuthClient.create({ data: { clientId: `ymcc_${"o".repeat(38)}${suffix.slice(0, 5)}`, tokenEndpointAuthMethod: "none", clientName: "Old assistant", redirectUris: [REDIRECT], createdAt: new Date(Date.now() - 2 * 24 * 60 * 60_000) } });
+    // Registered four hours ago and never used: past the three-hour window.
+    const stale = await prisma.mcpOAuthClient.create({ data: { clientId: `ymcc_${"s".repeat(38)}${suffix.slice(0, 5)}`, tokenEndpointAuthMethod: "none", clientName: "Stale assistant", redirectUris: [REDIRECT], createdAt: new Date(Date.now() - 4 * 60 * 60_000) } });
     const fresh = await register({ client_name: "Fresh assistant" });
     const { tokens } = await connectAs("owner", orgA);
     const inUse = await grantFor(tokens.access_token);
     const now = new Date();
     await purgeMcpOAuthData(now);
     expect(await prisma.mcpOAuthClient.findUnique({ where: { id: old.id } })).toBeNull();
+    expect(await prisma.mcpOAuthClient.findUnique({ where: { id: stale.id } })).toBeNull();
     expect(await prisma.mcpOAuthClient.findUnique({ where: { clientId: fresh.client_id } })).not.toBeNull();
     expect(await prisma.mcpOAuthGrant.findUnique({ where: { id: inUse.id } })).not.toBeNull();
     // A grant revoked more than 30 days ago goes, and its registration with it once unused.

@@ -19,8 +19,11 @@ import {
   buildAuthorizationRedirect,
   redirectDestinationLabel,
   checkRedirectUri,
+  checkRegisteredRedirectUris,
   matchRegisteredRedirectUri,
 } from "@/lib/mcp/oauth/redirectUris";
+import { recordRateLimitHit } from "@/lib/rateLimit";
+import { reportOpsAlert } from "@/lib/opsAlerts";
 import {
   MCP_OAUTH_BASE_SCOPE,
   mcpScopesAllowedBy,
@@ -117,7 +120,36 @@ function cleanShortText(value: string | undefined, max: number): string | null {
 
 export type RegistrationResult =
   | { ok: true; body: Record<string, unknown> }
-  | { ok: false; error: "invalid_redirect_uri" | "invalid_client_metadata"; description: string };
+  | { ok: false; error: "invalid_redirect_uri" | "invalid_client_metadata"; description: string }
+  /** Too many registrations nobody has used yet, instance-wide: try again later. */
+  | { ok: false; error: "temporarily_unavailable"; description: string };
+
+/**
+ * Registrations nobody has used yet (no consent or token exchange), counted
+ * across the whole instance. Above this, registration answers
+ * `temporarily_unavailable` until the hourly clean-up removes stale ones
+ * (lib/mcp/oauth/cleanup.ts), and the operators are told once a day. Real
+ * assistants consent within minutes of registering, so the ceiling is far
+ * above what people connecting can reach.
+ */
+export const MCP_OAUTH_UNUSED_CLIENT_CEILING = 2_000;
+export const MCP_OAUTH_REGISTRATION_PAUSED = "Registration is paused for a while. Try again later.";
+
+/** Tells the operators once a day (across replicas, through the rate limiter) that registration hit its ceiling. Never throws. */
+async function reportRegistrationCeiling() {
+  try {
+    const hit = await recordRateLimitHit("mcpOAuthRegisterCeilingAlert", "instance");
+    if (hit?.count !== 1) return;
+    reportOpsAlert({
+      level: "warning",
+      source: "mcp",
+      title: "AI assistant registration paused: too many unused client registrations",
+      context: { ceiling: MCP_OAUTH_UNUSED_CLIENT_CEILING },
+    });
+  } catch {
+    // Alerting is best effort.
+  }
+}
 
 /**
  * Registers a client. Unknown metadata is ignored, as RFC 7591 allows;
@@ -136,10 +168,8 @@ export async function registerMcpOAuthClient(input: unknown, now = new Date()): 
   }
   const data = parsed.data;
   const redirectUris = [...new Set(data.redirect_uris)];
-  for (const uri of redirectUris) {
-    const check = checkRedirectUri(uri);
-    if (!check.ok) return { ok: false, error: "invalid_redirect_uri", description: check.reason };
-  }
+  const uriCheck = checkRegisteredRedirectUris(redirectUris);
+  if (!uriCheck.ok) return { ok: false, error: "invalid_redirect_uri", description: uriCheck.reason };
   const method = (data.token_endpoint_auth_method ?? "client_secret_basic") as McpTokenEndpointAuthMethod;
   if (!(MCP_TOKEN_ENDPOINT_AUTH_METHODS as readonly string[]).includes(method)) {
     return { ok: false, error: "invalid_client_metadata", description: "token_endpoint_auth_method must be none, client_secret_post or client_secret_basic." };
@@ -152,6 +182,13 @@ export async function registerMcpOAuthClient(input: unknown, now = new Date()): 
   }
   if (data.response_types && data.response_types.some((type) => type !== "code")) {
     return { ok: false, error: "invalid_client_metadata", description: "Only the code response type is supported." };
+  }
+
+  // Checked after the metadata, so a malformed request costs no count.
+  const unused = await prisma.mcpOAuthClient.count({ where: { lastUsedAt: null } });
+  if (unused >= MCP_OAUTH_UNUSED_CLIENT_CEILING) {
+    await reportRegistrationCeiling();
+    return { ok: false, error: "temporarily_unavailable", description: MCP_OAUTH_REGISTRATION_PAUSED };
   }
 
   const clientId = generateMcpClientId();
@@ -242,52 +279,57 @@ export type AuthorizationCheck =
   | { kind: "invalid"; message: string }
   /**
    * Belongs back at the client's redirect URI (RFC 6749 section 4.1.2.1).
-   * The page decides whether to send it (authorizationErrorDisposition):
-   * `clientHasConsented` says whether this client has ever completed a
-   * consent, and `destination` labels the redirect URI for a manual link.
+   * The page decides whether to send it (authorizationErrorDisposition),
+   * from whether the signed-in member has a working grant for this client
+   * (`memberHasLiveMcpGrant` with `clientRecordId`); `destination` labels
+   * the redirect URI for a manual link.
    */
-  | { kind: "redirect"; redirectTo: string; destination: string; clientHasConsented: boolean }
+  | { kind: "redirect"; redirectTo: string; destination: string; clientRecordId: string }
   | { kind: "ok"; request: ValidAuthorizationRequest };
 
 const STATE_PATTERN = /^[\x20-\x7e]+$/;
 
-function errorRedirect(redirectUri: string, origin: string, error: string, description: string, state: string | undefined, clientHasConsented: boolean): AuthorizationCheck {
+function errorRedirect(redirectUri: string, origin: string, error: string, description: string, state: string | undefined, clientRecordId: string): AuthorizationCheck {
   return {
     kind: "redirect",
     redirectTo: buildAuthorizationRedirect(redirectUri, { error, error_description: description, state, iss: origin }),
     destination: redirectDestinationLabel(redirectUri),
-    clientHasConsented,
+    clientRecordId,
   };
 }
 
 /**
  * Checks an authorization request. The client and its redirect URI come
  * first: until both are known, errors are shown on Yuyu's page and never
- * sent to an address the request named (RFC 6749 section 4.1.2.1).
+ * sent to an address the request named (RFC 6749 section 4.1.2.1). A
+ * registered URI that today's rules refuse (a client registered under the
+ * older, looser scheme rule) counts as unregistered.
  */
 export async function checkAuthorizationRequest(params: AuthorizationRequestParams | null, origin: string): Promise<AuthorizationCheck> {
   if (!params) return { kind: "invalid", message: "This sign-in link is not valid. Start connecting again from your assistant." };
   if (!isMcpClientIdShape(params.client_id)) return { kind: "invalid", message: "This assistant is not registered with Yuyu. Start connecting again from your assistant." };
   const client = await prisma.mcpOAuthClient.findUnique({
     where: { clientId: params.client_id },
-    select: { id: true, clientId: true, clientName: true, clientUri: true, redirectUris: true, lastUsedAt: true },
+    select: { id: true, clientId: true, clientName: true, clientUri: true, redirectUris: true },
   });
   if (!client) return { kind: "invalid", message: "This assistant is not registered with Yuyu, or its registration has expired. Start connecting again from your assistant." };
-  if (!params.redirect_uri || !matchRegisteredRedirectUri(client.redirectUris, params.redirect_uri)) {
+  const registered = params.redirect_uri ? matchRegisteredRedirectUri(client.redirectUris, params.redirect_uri) : null;
+  if (!params.redirect_uri || !registered) {
     return { kind: "invalid", message: "This sign-in link sends you to an address the assistant did not register. Nothing was shared." };
   }
-  const redirectUri = params.redirect_uri;
-  // lastUsedAt is set only by a completed consent or a token exchange.
-  const consented = client.lastUsedAt !== null;
-  const state = params.state && STATE_PATTERN.test(params.state) ? params.state : undefined;
-  if (params.state && !state) return errorRedirect(redirectUri, origin, "invalid_request", "The state parameter is invalid.", undefined, consented);
-  if (params.response_type !== "code") return errorRedirect(redirectUri, origin, "unsupported_response_type", "Only the code response type is supported.", state, consented);
-  if (!params.code_challenge || params.code_challenge_method !== "S256" || !PKCE_CHALLENGE_PATTERN.test(params.code_challenge)) {
-    return errorRedirect(redirectUri, origin, "invalid_request", "PKCE with code_challenge_method S256 is required.", state, consented);
+  if (!checkRedirectUri(registered).ok) {
+    return { kind: "invalid", message: "This assistant's return address is no longer allowed. Nothing was shared. Remove the assistant and connect it again." };
   }
-  if (!isMcpResource(params.resource, origin)) return errorRedirect(redirectUri, origin, "invalid_target", "The resource must be this server's MCP endpoint.", state, consented);
+  const redirectUri = params.redirect_uri;
+  const state = params.state && STATE_PATTERN.test(params.state) ? params.state : undefined;
+  if (params.state && !state) return errorRedirect(redirectUri, origin, "invalid_request", "The state parameter is invalid.", undefined, client.id);
+  if (params.response_type !== "code") return errorRedirect(redirectUri, origin, "unsupported_response_type", "Only the code response type is supported.", state, client.id);
+  if (!params.code_challenge || params.code_challenge_method !== "S256" || !PKCE_CHALLENGE_PATTERN.test(params.code_challenge)) {
+    return errorRedirect(redirectUri, origin, "invalid_request", "PKCE with code_challenge_method S256 is required.", state, client.id);
+  }
+  if (!isMcpResource(params.resource, origin)) return errorRedirect(redirectUri, origin, "invalid_target", "The resource must be this server's MCP endpoint.", state, client.id);
   const scopes = parseRequestedMcpScopes(params.scope);
-  if (!scopes) return errorRedirect(redirectUri, origin, "invalid_scope", "The scope parameter is invalid.", state, consented);
+  if (!scopes) return errorRedirect(redirectUri, origin, "invalid_scope", "The scope parameter is invalid.", state, client.id);
   return {
     kind: "ok",
     request: {
@@ -299,6 +341,22 @@ export async function checkAuthorizationRequest(params: AuthorizationRequestPara
       resource: mcpResourceUrl(origin),
     },
   };
+}
+
+/**
+ * Whether this member has a working grant for the client: one they
+ * consented to themselves, not revoked, still refreshable and bound to the
+ * account's current sessionVersion. Only then may a request error be sent
+ * back to the client's address without asking (authorizationErrorDisposition):
+ * that some other account once consented says nothing about the client.
+ */
+export async function memberHasLiveMcpGrant(clientRecordId: string, userId: string, now = new Date()): Promise<boolean> {
+  const grants = await prisma.mcpOAuthGrant.findMany({
+    where: { clientId: clientRecordId, userId, revokedAt: null, endsAt: { gt: now }, refreshExpiresAt: { gt: now } },
+    select: { sessionVersion: true, user: { select: { sessionVersion: true } } },
+    take: 20,
+  });
+  return grants.some((grant) => grant.sessionVersion === grant.user.sessionVersion);
 }
 
 /** An organisation the member may connect an assistant to: MCP is on, and what their role allows there. */
@@ -444,12 +502,20 @@ export async function approveMcpAuthorization(ctx: ConsentContext, input: unknow
   return { ok: true, redirectTo: buildAuthorizationRedirect(request.redirectUri, { code, state: request.state, iss: ctx.origin }) };
 }
 
-/** The member declines: the client is told `access_denied`. Nothing is stored. */
-export async function denyMcpAuthorization(input: unknown, origin: string): Promise<ConsentResult> {
+/**
+ * The member declines: the client is told `access_denied`. Nothing is
+ * stored. A request with another error goes back to the client only under
+ * the consent page's rule (a working grant of this member).
+ */
+export async function denyMcpAuthorization(input: unknown, origin: string, userId: string): Promise<ConsentResult> {
   const parsed = authorizationRequestSchema.safeParse(input);
   const check = await checkAuthorizationRequest(parsed.success ? parsed.data : null, origin);
   if (check.kind === "invalid") return { ok: false, error: check.message };
-  if (check.kind === "redirect") return { ok: true, redirectTo: check.redirectTo };
+  if (check.kind === "redirect") {
+    return (await memberHasLiveMcpGrant(check.clientRecordId, userId))
+      ? { ok: true, redirectTo: check.redirectTo }
+      : { ok: false, error: "This sign-in link is not valid. Start connecting again from your assistant." };
+  }
   return {
     ok: true,
     redirectTo: buildAuthorizationRedirect(check.request.redirectUri, { error: "access_denied", error_description: "The person declined the request.", state: check.request.state, iss: origin }),

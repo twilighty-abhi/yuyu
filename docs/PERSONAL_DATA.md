@@ -155,15 +155,20 @@ crew flag), so event counts, analytics and history stay correct.
   waiting to be sent, sent or failed, so nothing is sent afterwards and no
   copy waits for the outbox clean-up (`deleteOutboxMessagesForRegistrations`).
   No foreign key reaches a queued message, so the handler matches its
-  payload (`matchedBy`): the registration id, its ticket token (also in a
-  parent's `children` list), its crew card id, an anonymised booking's
-  booking email, and messages to the person's address that name the
-  registration's event, team, submission or booking. It runs before the
-  other registration handlers, while the registration still holds the
-  address. A message a worker is sending at that moment is left to finish,
-  as account deletion does, and goes with the outbox clean-up. Account mail
-  to the address (password reset, verification) is not about the
-  registration and stays.
+  payload (`matchedBy`): the registration id (a team decline notice carries
+  it too), its ticket token (also in a parent's `children` list), its crew
+  card id, an anonymised booking's booking email, and messages to the
+  person's address that name the registration's event, team or submission.
+  Only the guest-facing kinds about a registration are looked at
+  (`OUTBOX_KINDS_ABOUT_REGISTRATIONS`), in the registrations' organisations
+  or rows without one, so the delete uses the outbox's organisation index.
+  It runs before the other registration handlers, while the registration
+  still holds the address. A message a worker is sending at that moment is
+  left to finish, as account deletion does, and goes with the outbox
+  clean-up. Account mail to the address (password reset, verification),
+  staff mail the same account got about the event (a test broadcast, a crew
+  notice) and a booking's mail while the booking itself is not anonymised
+  stay.
 
 ## Classification
 

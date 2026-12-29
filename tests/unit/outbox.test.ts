@@ -250,8 +250,8 @@ describe("outbox delivery", () => {
     expect(mocks.deleteMany).toHaveBeenCalled();
   });
 
-  it("fails a message whose every attempt ended with the worker stopping, without sending it", async () => {
-    // Eight claims, each returned to the queue by stale-claim recovery: the claim counted each attempt.
+  it("fails a message with no attempts left after the worker stopped while sending it, without sending it", async () => {
+    // Eight claims; the last was returned to the queue by stale-claim recovery (each claim counted an attempt).
     mocks.eventFindFirst.mockResolvedValue({ id: "evt_1", slug: "event", organisationId: "org_1", organisation: { slug: "org" } });
     mocks.findMany.mockResolvedValue([message({
       attempts: 8,
@@ -261,7 +261,7 @@ describe("outbox delivery", () => {
     expect(mocks.eventInvite).not.toHaveBeenCalled();
     expect(mocks.updateMany).toHaveBeenLastCalledWith({
       where: { id: "msg_1", status: OutboxStatus.PROCESSING, lockedAt: expect.any(Date) },
-      data: { status: OutboxStatus.FAILED, lockedAt: null, lastError: "Worker stopped while sending" },
+      data: { status: OutboxStatus.FAILED, lockedAt: null, lastError: "Worker stopped while sending; no attempts left" },
     });
   });
 

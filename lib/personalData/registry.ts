@@ -646,8 +646,8 @@ export const personalDataRegistry = {
     anonymise: {
       target: "registration",
       run: deleteOutboxMessagesForRegistrations,
-      note: "Deleted, pending or not (never sent afterwards): messages naming the registration, its ticket or crew card, an anonymised booking's booking email, and messages to the person's address about its event, team, submission or booking. One a worker is sending is left to finish.",
-      matchedBy: "The payload: registration id, ticket token, crew card id, booking id, and the address with the event, team, submission or booking id.",
+      note: "Deleted, pending or not (never sent afterwards), among the guest-facing kinds about a registration: messages naming the registration, its ticket or crew card, an anonymised booking's booking email, and messages to the person's address about its event, team or submission. One a worker is sending is left to finish; staff mail to the same account stays.",
+      matchedBy: "The payload: registration id, ticket token, crew card id, an anonymised booking's id, and the address with the event, team or submission id; narrowed by kind and organisation.",
     },
     retention: { action: "expires", note: "Sent and failed messages are purged after OUTBOX_RETENTION_DAYS (default 30, lib/retention.ts); a retention policy that anonymises guests deletes their messages at once." },
   },

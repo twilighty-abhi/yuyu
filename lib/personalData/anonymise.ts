@@ -141,16 +141,41 @@ export const anonymiseCrewMembers: AnonymiseHandler = async (client, rsvpIds) =>
 };
 
 /**
+ * Outbox kinds a guest receives about one of their registrations, the only
+ * ones deleteOutboxMessagesForRegistrations looks at. Staff mail the same
+ * account may get about the event (a test broadcast, a crew removal notice)
+ * is not about the registration and is left. Checked against the outbox's
+ * kinds in tests/unit/personal-data-registry.test.ts.
+ */
+export const OUTBOX_KINDS_ABOUT_REGISTRATIONS = [
+  "event-broadcast",
+  "rsvp-confirmation",
+  "rsvp-status",
+  "team-member-added",
+  "team-created",
+  "submission-link",
+  "submission-received",
+  "results-published",
+  "attendance-check",
+  "feedback-certificate",
+  "crew-shift-schedule",
+  "crew-shift-change",
+  "group-booking",
+  "event-invite",
+] as const;
+
+/**
  * Queued and logged email about the registrations (OutboxMessage, keyed by
- * its payload, not a foreign key): every message that names a registration
- * (`rsvpId`), its ticket (`checkInToken`, or among a parent's `children`) or
- * its crew card (`crewMemberId`); an anonymised booking's booking email; and
- * any message to the person's address about the registration's event, team,
- * submission or booking. Pending ones are never sent; sent and failed ones do
- * not wait for the outbox clean-up. A message a worker holds right now
- * (PROCESSING) is left to finish, as account deletion does, and goes with
- * that clean-up. Reads the addresses, so it runs before the registration
- * rows are anonymised (`matchedBy` in the registry).
+ * its payload, not a foreign key), among the kinds above and the
+ * registrations' organisations (or rows without one): every message that
+ * names a registration (`rsvpId`), its ticket (`checkInToken`, or among a
+ * parent's `children`) or its crew card (`crewMemberId`); an anonymised
+ * booking's booking email; and messages to the person's address about the
+ * registration's event, team or submission. Pending ones are never sent;
+ * sent and failed ones do not wait for the outbox clean-up. A message a
+ * worker holds right now (PROCESSING) is left to finish, as account deletion
+ * does, and goes with that clean-up. Reads the addresses, so it runs before
+ * the registration rows are anonymised (`matchedBy` in the registry).
  */
 export const deleteOutboxMessagesForRegistrations: AnonymiseHandler = async (client, rsvpIds) => {
   const list = ids(rsvpIds);
@@ -164,14 +189,18 @@ export const deleteOutboxMessagesForRegistrations: AnonymiseHandler = async (cli
       guestEmail: true,
       guardianEmail: true,
       user: { select: { email: true } },
+      event: { select: { organisationId: true } },
+      eventInstance: { select: { series: { select: { organisationId: true } } } },
       crewMember: { select: { id: true } },
       submission: { select: { id: true } },
       team: { select: { submission: { select: { id: true } } } },
-      pass: { select: { booking: { select: { id: true, dataRemovedAt: true } } } },
+      pass: { select: { booking: { select: { id: true, dataRemovedAt: true, eventGroup: { select: { organisationId: true } } } } } },
     },
   });
   if (rows.length === 0) return 0;
   const present = (values: Array<string | null | undefined>) => [...new Set(values.filter((value): value is string => Boolean(value)))];
+  // Narrows the scan through the organisation index; enqueue helpers set it, older rows may not.
+  const organisationIds = present(rows.flatMap((row) => [row.event?.organisationId, row.eventInstance?.series.organisationId, row.pass?.booking.eventGroup.organisationId]));
   const tokens = present(rows.map((row) => row.checkInToken));
   const crewIds = present(rows.map((row) => row.crewMember?.id));
   const addresses = present(rows.flatMap((row) => [row.guestEmail, row.guardianEmail, row.user?.email].map((email) => email?.trim().toLowerCase())))
@@ -179,27 +208,28 @@ export const deleteOutboxMessagesForRegistrations: AnonymiseHandler = async (cli
   const eventIds = present(rows.map((row) => row.eventId));
   const teamIds = present(rows.map((row) => row.teamId));
   const submissionIds = present(rows.flatMap((row) => [row.submission?.id, row.team?.submission?.id]));
-  const bookingIds = present(rows.map((row) => row.pass?.booking.id));
-  // A booking email holds the booking's manage link: it goes once the booking itself is anonymised.
+  // A booking email holds the booking's manage link: it goes only once the booking itself is anonymised.
   const removedBookingIds = present(rows.map((row) => (row.pass?.booking.dataRemovedAt ? row.pass.booking.id : null)));
   return client.$executeRaw`
     DELETE FROM "OutboxMessage"
-    WHERE "status" <> 'PROCESSING' AND (
-      "payload"->>'rsvpId' = ANY(${list}::text[])
-      OR "payload"->>'checkInToken' = ANY(${tokens}::text[])
-      OR EXISTS (
-        SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof("payload"->'children') = 'array' THEN "payload"->'children' ELSE '[]'::jsonb END) AS "child"("token")
-        WHERE "child"."token" = ANY(${tokens}::text[])
+    WHERE "status" <> 'PROCESSING'
+      AND "kind" = ANY(${[...OUTBOX_KINDS_ABOUT_REGISTRATIONS]}::text[])
+      AND ("organisationId" = ANY(${organisationIds}::text[]) OR "organisationId" IS NULL)
+      AND (
+        "payload"->>'rsvpId' = ANY(${list}::text[])
+        OR "payload"->>'checkInToken' = ANY(${tokens}::text[])
+        OR EXISTS (
+          SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof("payload"->'children') = 'array' THEN "payload"->'children' ELSE '[]'::jsonb END) AS "child"("token")
+          WHERE "child"."token" = ANY(${tokens}::text[])
+        )
+        OR "payload"->>'crewMemberId' = ANY(${crewIds}::text[])
+        OR ("kind" = 'group-booking' AND "payload"->>'bookingId' = ANY(${removedBookingIds}::text[]))
+        OR (lower("payload"->>'to') = ANY(${addresses}::text[]) AND (
+          "payload"->>'eventId' = ANY(${eventIds}::text[])
+          OR "payload"->>'teamId' = ANY(${teamIds}::text[])
+          OR "payload"->>'submissionId' = ANY(${submissionIds}::text[])
+        ))
       )
-      OR "payload"->>'crewMemberId' = ANY(${crewIds}::text[])
-      OR ("kind" = 'group-booking' AND "payload"->>'bookingId' = ANY(${removedBookingIds}::text[]))
-      OR (lower("payload"->>'to') = ANY(${addresses}::text[]) AND (
-        "payload"->>'eventId' = ANY(${eventIds}::text[])
-        OR "payload"->>'teamId' = ANY(${teamIds}::text[])
-        OR "payload"->>'submissionId' = ANY(${submissionIds}::text[])
-        OR "payload"->>'bookingId' = ANY(${bookingIds}::text[])
-      ))
-    )
   `;
 };
 

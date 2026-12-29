@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { buildAccountDataExport, loadAccountExportSource } from "@/lib/accountDataExport";
 import { ANONYMISED_NAME, anonymisedEmail, isAnonymisedEmail } from "@/lib/personalData/anonymise";
 import { anonymiseBookings, anonymiseRegistrations, countRetention, deleteForUser } from "@/lib/personalData/run";
+import { setTeamStatusTx } from "@/lib/teamUnits";
 
 /*
  * The personal data registry's handlers on PostgreSQL (docs/PERSONAL_DATA.md):
@@ -274,6 +275,13 @@ describe("anonymising registrations deletes their queued and sent email", () => 
     await queue("family", "rsvp-status", { to: daveEmail, eventTitle: "Event", approved: true, children: [carol.checkInToken] });
     await queue("results", "results-published", { to: carolEmail.toUpperCase(), eventId: ids.crewEvent }, { status: OutboxStatus.FAILED });
     await queue("teamLink", "team-created", { to: carolEmail, teamId: team.id, manageToken: token() });
+    // The team decline notice, queued by the real path (it carries no ticket token).
+    await prisma.$transaction((tx) => setTeamStatusTx(tx, { teamId: team.id, eventId: ids.crewEvent, eventTitle: "Event", from: [RsvpStatus.CONFIRMED], to: RsvpStatus.REJECTED }));
+    const decline = await prisma.outboxMessage.findFirstOrThrow({ where: { kind: "rsvp-status", payload: { path: ["to"], equals: carolEmail } } });
+    expect(decline.payload).toMatchObject({ approved: false, rsvpId: carol.id, eventId: ids.crewEvent });
+    expect(decline.organisationId).toBe(ids.org);
+    mailIds.push(decline.id);
+    rows.decline = decline.id;
     // Kept: another person's, another event's, account mail, one being sent right now, and payloads of other shapes.
     await queue("daveBroadcast", "event-broadcast", { to: daveEmail, broadcastId: `b-${suffix}`, rsvpId: dave.id });
     await queue("otherEvent", "results-published", { to: carolEmail, eventId: otherEvent.id });
@@ -282,14 +290,18 @@ describe("anonymising registrations deletes their queued and sent email", () => 
     await queue("arrayPayload", "unknown-kind", [carolEmail]);
     await queue("textPayload", "unknown-kind", carolEmail);
     await queue("objectChildren", "rsvp-status", { to: daveEmail, children: { token: carol.checkInToken } });
+    // Staff mail the same address got about the event, and a row of another organisation.
+    await queue("staffTest", "event-broadcast-test", { to: carolEmail, eventId: ids.crewEvent, subject: "x", body: "<p>x</p>" });
+    await queue("staffCrew", "crew-removed-notice", { to: carolEmail, userId: ids.staff, organisationId: ids.org, eventId: ids.crewEvent, role: "Helper" });
+    await queue("otherOrganisation", "event-broadcast", { to: carolEmail, broadcastId: `b3-${suffix}`, rsvpId: carol.id }, { organisationId: `other-org-${suffix}` });
   });
 
   it("deletes the messages about the registrations, pending or not, and nothing else", async () => {
     const counts = await prisma.$transaction((tx) => anonymiseRegistrations(tx, [rows.carol!]));
-    expect(counts.OutboxMessage).toBe(5);
+    expect(counts.OutboxMessage).toBe(6);
     const left = new Set((await prisma.outboxMessage.findMany({ where: { id: { in: Object.values(rows) } }, select: { id: true } })).map((row) => row.id));
-    for (const name of ["broadcast", "ticket", "family", "results", "teamLink"]) expect(left.has(rows[name]!), name).toBe(false);
-    for (const name of ["daveBroadcast", "otherEvent", "reset", "sending", "arrayPayload", "textPayload", "objectChildren"]) expect(left.has(rows[name]!), name).toBe(true);
+    for (const name of ["broadcast", "ticket", "family", "results", "teamLink", "decline"]) expect(left.has(rows[name]!), name).toBe(false);
+    for (const name of ["daveBroadcast", "otherEvent", "reset", "sending", "arrayPayload", "textPayload", "objectChildren", "staffTest", "staffCrew", "otherOrganisation"]) expect(left.has(rows[name]!), name).toBe(true);
     // Run again (the address is gone now): nothing more, no error.
     expect((await prisma.$transaction((tx) => anonymiseRegistrations(tx, [rows.carol!]))).OutboxMessage).toBe(0);
   });
@@ -303,6 +315,9 @@ describe("anonymising registrations deletes their queued and sent email", () => 
     }
     const mail = await Promise.all([booking, other].map((item) => prisma.outboxMessage.create({ data: { kind: "group-booking", payload: { to: item.contactEmail, bookingId: item.id, manageToken: token(), reason: "booked" } } })));
     mailIds.push(...mail.map((row) => row.id));
+    // Anonymising one pass registration of a booking that stays leaves the booking's manage-link email.
+    const otherPassRsvp = await prisma.rSVP.findFirstOrThrow({ where: { pass: { bookingId: other.id } }, select: { id: true } });
+    await prisma.$transaction((tx) => anonymiseRegistrations(tx, [otherPassRsvp.id]));
     await prisma.$transaction((tx) => anonymiseBookings(tx, [booking.id]));
     expect((await prisma.outboxMessage.findMany({ where: { id: { in: mail.map((row) => row.id) } }, select: { id: true } })).map((row) => row.id)).toEqual([mail[1]!.id]);
   });

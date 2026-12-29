@@ -33,6 +33,11 @@ import {
 import { archiveRoleAction, createPresetAction, createRoleAction, updateRoleAction } from "@/app/actions/organisation-roles";
 import { removeMember, updateMemberRole } from "@/app/actions/membership";
 import { updateEvent } from "@/app/actions/event";
+import { updateEventSeriesMeta } from "@/app/actions/series";
+import { issueAttendanceLinkForUser, RELEASE_PERMISSION_ERROR, sendAttendanceChecksForUser, setAttendanceReleaseOnDeclineForUser } from "@/lib/core/attendanceCheck";
+import { addEventToGroupAction, removeGroupPersonalDataAction } from "@/app/actions/event-groups";
+import { LIVE_GROUP_AUDIENCE_ERROR } from "@/lib/core/eventGroups";
+import { updateEventRetentionAction } from "@/app/actions/retention";
 import { createOrgInvite } from "@/app/actions/org-invites";
 import { updateOrganisation } from "@/app/actions/org";
 import { acceptOrganisationInviteToken } from "@/lib/inviteAcceptance";
@@ -375,6 +380,148 @@ describe("checks repeated under the row lock", () => {
     await held.done;
     expect(await save).toEqual({ ok: false, error: "You do not have permission to change visibility." });
     await expect(prisma.event.findUniqueOrThrow({ where: { id: event.id }, include: { page: true } })).resolves.toMatchObject({ status: EventStatus.PUBLISHED, title: "Late publish", page: { isPublished: true } });
+  });
+});
+
+describe("powers kept above a custom role's permissions", () => {
+  async function liveEvent(org: Org, label: string, privacyType: EventPrivacyType = EventPrivacyType.PUBLIC, status: EventStatus = EventStatus.PUBLISHED) {
+    const start = new Date(Date.now() + 7 * 86_400_000);
+    return prisma.event.create({
+      data: {
+        organisationId: org.id,
+        title: `Audience ${label}`,
+        slug: `audience-${label}-${suffix}`,
+        startDateTime: start,
+        endDateTime: new Date(start.getTime() + 2 * 3_600_000),
+        timezone: "UTC",
+        location: "Main hall",
+        status,
+        privacyType,
+        page: { create: { isPublished: status === EventStatus.PUBLISHED } },
+      },
+    });
+  }
+
+  const save = (org: Org, event: { id: string; startDateTime: Date; endDateTime: Date; status: EventStatus }, privacyType: EventPrivacyType, listedPublicly = false) =>
+    updateEvent({
+      organisationSlug: org.slug,
+      eventId: event.id,
+      title: "Audience",
+      startDateTime: event.startDateTime.toISOString(),
+      endDateTime: event.endDateTime.toISOString(),
+      timezone: "UTC",
+      location: "Main hall",
+      status: event.status,
+      privacyType,
+      listedPublicly,
+    });
+
+  it("needs events.publish to change who can see or register for a live event, not for a draft", async () => {
+    const editors = await role(orgA, "Audience editors", ["events.manage"]);
+    const editor = await addMember(orgA, "a-audience-editor", editors.id);
+    const publishers = await role(orgA, "Audience publishers", ["events.manage", "events.publish"]);
+    const publisher = await addMember(orgA, "a-audience-publisher", publishers.id);
+    const live = await liveEvent(orgA, "live", EventPrivacyType.INVITE_ONLY);
+    const refusal = { ok: false, error: "Only people who can publish events can change who can see or register for a live event." };
+
+    identity.id = editor;
+    expect(await save(orgA, live, EventPrivacyType.PUBLIC)).toEqual(refusal);
+    expect(await save(orgA, live, EventPrivacyType.APPROVAL_REQUIRED, true)).toEqual(refusal);
+    // Saving other details with the same audience still works.
+    expect(await save(orgA, live, EventPrivacyType.INVITE_ONLY)).toEqual({ ok: true });
+    expect((await prisma.event.findUniqueOrThrow({ where: { id: live.id } })).privacyType).toBe(EventPrivacyType.INVITE_ONLY);
+    // A draft's audience is editing.
+    const draft = await liveEvent(orgA, "draft", EventPrivacyType.INVITE_ONLY, EventStatus.DRAFT);
+    expect(await save(orgA, draft, EventPrivacyType.PUBLIC)).toEqual({ ok: true });
+
+    identity.id = publisher;
+    expect(await save(orgA, live, EventPrivacyType.APPROVAL_REQUIRED, true)).toEqual({ ok: true });
+    expect(await prisma.event.findUniqueOrThrow({ where: { id: live.id } })).toMatchObject({ privacyType: EventPrivacyType.APPROVAL_REQUIRED, listedPublicly: true });
+    // The listing alone is the audience too.
+    identity.id = editor;
+    expect(await save(orgA, { ...live, status: EventStatus.PUBLISHED }, EventPrivacyType.APPROVAL_REQUIRED, false)).toEqual(refusal);
+  });
+
+  it("needs events.publish to add a live link-only event to a published group", async () => {
+    const editors = await role(orgA, "Group editors", ["events.manage"]);
+    const editor = await addMember(orgA, "a-group-editor", editors.id);
+    const start = new Date(Date.now() + 7 * 86_400_000);
+    const group = (published: boolean, label: string) => prisma.eventGroup.create({ data: { organisationId: orgA.id, title: `Fest ${label}`, slug: `fest-${label}-${suffix}`, startDateTime: start, endDateTime: new Date(start.getTime() + 86_400_000), timezone: "UTC", isPublished: published } });
+    const live = await group(true, "live");
+    const hidden = await liveEvent(orgA, "group-hidden", EventPrivacyType.HIDDEN_LINK);
+    const add = (groupId: string, eventId: string) => addEventToGroupAction({ organisationSlug: orgA.slug, groupId, eventId, role: "ACTIVITY" });
+
+    identity.id = editor;
+    expect(await add(live.id, hidden.id)).toEqual({ ok: false, error: LIVE_GROUP_AUDIENCE_ERROR });
+    expect((await prisma.event.findUniqueOrThrow({ where: { id: hidden.id } })).eventGroupId).toBeNull();
+    // A public event, a draft, or a group that isn't published yet changes nobody's view.
+    const open = await liveEvent(orgA, "group-public", EventPrivacyType.PUBLIC);
+    expect(await add(live.id, open.id)).toMatchObject({ ok: true });
+    const draft = await liveEvent(orgA, "group-draft", EventPrivacyType.HIDDEN_LINK, EventStatus.DRAFT);
+    expect(await add(live.id, draft.id)).toMatchObject({ ok: true });
+    const preview = await group(false, "preview");
+    expect(await add(preview.id, hidden.id)).toMatchObject({ ok: true });
+    // Someone who can publish may add it to the live group.
+    const other = await liveEvent(orgA, "group-hidden-2", EventPrivacyType.HIDDEN_LINK);
+    identity.id = orgA.admin;
+    expect(await add(live.id, other.id)).toMatchObject({ ok: true });
+  });
+
+  it("needs events.publish to change a live series' privacy", async () => {
+    const editors = await role(orgA, "Series editors", ["events.manage"]);
+    const editor = await addMember(orgA, "a-series-editor", editors.id);
+    const series = await prisma.eventSeries.create({
+      data: { organisationId: orgA.id, title: "Weekly", slug: `weekly-${suffix}`, timezone: "UTC", status: EventStatus.PUBLISHED, privacyType: EventPrivacyType.INVITE_ONLY, recurrenceRule: "FREQ=WEEKLY;COUNT=2" },
+    });
+    identity.id = editor;
+    const meta = (privacyType: EventPrivacyType) => updateEventSeriesMeta({ organisationSlug: orgA.slug, eventSeriesId: series.id, title: "Weekly", description: "", timezone: "UTC", status: EventStatus.PUBLISHED, privacyType });
+    expect(await meta(EventPrivacyType.PUBLIC)).toEqual({ ok: false, error: "Only people who can publish events can change who can see or register for a live series." });
+    expect(await meta(EventPrivacyType.INVITE_ONLY)).toEqual({ ok: true });
+    identity.id = orgA.admin;
+    expect(await meta(EventPrivacyType.PUBLIC)).toEqual({ ok: true });
+  });
+
+  it("keeps releasing places on a No to people who manage registrations", async () => {
+    const mailers = await role(orgA, "Mailers", ["guests.email"]);
+    const mailer = await addMember(orgA, "a-mailer", mailers.id);
+    const registrars = await role(orgA, "Mailing registrars", ["guests.email", "guests.manage"]);
+    const registrar = await addMember(orgA, "a-mailing-registrar", registrars.id);
+    const event = await liveEvent(orgA, "attendance");
+    const guestEmail = `attend-guest-${suffix}@example.test`;
+    const rsvp = await prisma.rSVP.create({ data: { eventId: event.id, attendeeKey: `guest:${guestEmail}`, guestEmail, guestName: "Guest", status: "CONFIRMED" } });
+    const ref = { organisationSlug: orgA.slug, eventId: event.id };
+    const refused = { ok: false, error: RELEASE_PERMISSION_ERROR };
+
+    expect(await setAttendanceReleaseOnDeclineForUser(mailer, { ...ref, releaseOnDecline: true })).toEqual(refused);
+    expect(await issueAttendanceLinkForUser(mailer, { ...ref, rsvpId: rsvp.id })).toEqual(refused);
+    expect((await prisma.event.findUniqueOrThrow({ where: { id: event.id } })).attendanceCheckReleaseOnDecline).toBe(false);
+    expect(await prisma.attendanceCheck.count({ where: { eventId: event.id } })).toBe(0);
+    // Asking everyone stays with guests.email: a No is then recorded only.
+    expect(await sendAttendanceChecksForUser(mailer, ref)).toMatchObject({ ok: true, data: { queued: 1 } });
+
+    expect(await setAttendanceReleaseOnDeclineForUser(registrar, { ...ref, releaseOnDecline: true })).toEqual({ ok: true, data: { releaseOnDecline: true } });
+    expect(await issueAttendanceLinkForUser(registrar, { ...ref, rsvpId: rsvp.id })).toMatchObject({ ok: true });
+    // A member with guests.email and the event's own registrations grant may too.
+    const grantee = await addMember(orgA, "a-mailing-grantee", mailers.id);
+    await prisma.eventCollaborator.create({ data: { eventId: event.id, userId: grantee, permissions: [EventPermission.MANAGE_REGISTRATIONS] } });
+    expect(await setAttendanceReleaseOnDeclineForUser(grantee, { ...ref, releaseOnDecline: false })).toEqual({ ok: true, data: { releaseOnDecline: false } });
+  });
+
+  it("keeps removing guests' details for good to owners and admins", async () => {
+    const managers = await role(orgA, "Event managers", ["events.manage"]);
+    const manager = await addMember(orgA, "a-event-manager", managers.id);
+    const event = await liveEvent(orgA, "retention");
+    identity.id = manager;
+    expect(await updateEventRetentionAction({ organisationSlug: orgA.slug, eventId: event.id, months: 1 })).toEqual({ ok: false, error: "Only organisation owners and admins can change an event's retention period." });
+    expect(await removeGroupPersonalDataAction({ organisationSlug: orgA.slug, groupId: `missing-${suffix}` })).toEqual({ ok: false, error: "You do not have permission to manage event groups." });
+    identity.id = orgA.admin;
+    expect(await updateEventRetentionAction({ organisationSlug: orgA.slug, eventId: event.id, months: 1 })).toMatchObject({ ok: true });
+    identity.recent = false;
+    try {
+      expect(await removeGroupPersonalDataAction({ organisationSlug: orgA.slug, groupId: `missing-${suffix}` })).toEqual({ ok: false, error: "For security, sign in again before removing personal details.", reauthRequired: true });
+    } finally {
+      identity.recent = true;
+    }
   });
 });
 

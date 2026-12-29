@@ -63,8 +63,10 @@ export function EditEventForm(props: {
   } | null;
   /** Existing registrations lock the registration mode; the largest team bounds the maximum size. */
   registrations?: { total: number; largestTeam: number };
+  /** Holds `events.publish`. Without it, a live event's privacy and listing are read-only. */
+  canPublish?: boolean;
 }) {
-  const { organisationSlug, event, page, registrations } = props;
+  const { organisationSlug, event, page, registrations, canPublish = true } = props;
   const router = useRouter();
   const { showToast } = useToast();
   const [error, setError] = useState<string | null>(null);
@@ -408,6 +410,7 @@ export function EditEventForm(props: {
             onStatusChange={setStatus}
             privacyType={privacyType}
             listedPublicly={listedPublicly}
+            audienceLocked={!canPublish && event.status === "PUBLISHED"}
             onAudienceChange={(audience) => {
               setPrivacyType(audience.privacyType);
               setListedPublicly(audience.listedPublicly);

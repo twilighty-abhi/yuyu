@@ -134,7 +134,14 @@ export const ORG_PERMISSION_CATALOGUE = {
     group: "guests",
     grantable: true,
   },
-  "analytics.view": {
+  "guests.removeData": {
+    label: "Remove guests' personal details",
+    description: "Set a shorter retention period for one event, and remove an ended event group's guardian details and answers. Removed details can't be restored.",
+    group: "guests",
+    grantable: false,
+    notGrantableReason: "Owners and admins only: it removes guests' details for good.",
+  },
+    "analytics.view": {
     label: "View analytics",
     description: "Open organisation analytics and its CSV, compare events, and download event report PDFs.",
     group: "insights",
@@ -163,7 +170,8 @@ export const ORG_PERMISSION_CATALOGUE = {
     label: "Manage webhooks",
     description: "Add, edit, test and delete outgoing webhooks and read their delivery log.",
     group: "integrations",
-    grantable: true,
+    grantable: false,
+    notGrantableReason: "Owners and admins only: it sends registration events to an address its holder chooses.",
   },
   "api.manage": {
     label: "Manage API access",
@@ -209,6 +217,7 @@ const ADMIN_PERMISSIONS: readonly OrgPermission[] = [
   "guests.email",
   "followers.email",
   "exports.attendees",
+  "guests.removeData",
   "analytics.view",
   "members.invite",
   "members.remove",

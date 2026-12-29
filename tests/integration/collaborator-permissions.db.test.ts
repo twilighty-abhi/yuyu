@@ -11,6 +11,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const identity = vi.hoisted(() => ({ id: "" }));
 vi.mock("@/lib/auth", () => ({ auth: async () => (identity.id ? { user: { id: identity.id } } : null) }));
+const reauth = vi.hoisted(() => ({ recent: true }));
+vi.mock("@/lib/reauth", () => ({ hasRecentAuthentication: async () => reauth.recent }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, isUserRateLimited: async () => false, isRegistrationRateLimited: async () => false }));
 vi.mock("@/lib/outboxWorker", () => ({ startOutboxWorker: vi.fn() }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));

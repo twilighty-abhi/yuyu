@@ -26,8 +26,8 @@ export async function SettingsPanel({ ctx, judgingInUse = false }: { ctx: EventD
     delete: permissions.canDeleteEvent,
   };
   const anySetting = settings.changeAddress || settings.clone || settings.embed || settings.delete;
-  // An event's shorter retention period (docs/RETENTION.md): events.manage (owners, admins, or a custom role with it); grouped events follow their group.
-  const retention = permissions.canEditEventDetails && !event.eventGroupId ? await loadRetentionSettings(organisation.id) : null;
+  // An event's shorter retention period (docs/RETENTION.md): owners and admins (events.manage and guests.removeData); grouped events follow their group.
+  const retention = permissions.canSetEventRetention && !event.eventGroupId ? await loadRetentionSettings(organisation.id) : null;
   const [collaborators, pending, presets, needReview] = permissions.canManageCollaborators
     ? await Promise.all([
         prisma.eventCollaborator.findMany({ where: { eventId: event.id }, include: { user: { select: { name: true, email: true } } }, orderBy: { createdAt: "asc" } }),

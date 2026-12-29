@@ -61,6 +61,7 @@ export function PublishingSection({
   largestTeam = 0,
   inEventGroup = false,
   initialChildren = { allowChildren: false, maxChildrenPerRegistration: DEFAULT_MAX_CHILDREN },
+  audienceLocked = false,
 }: {
   status: EventStatus;
   onStatusChange: (status: EventStatus) => void;
@@ -89,6 +90,12 @@ export function PublishingSection({
   inEventGroup?: boolean;
   /** Parents registering their own children (docs/FEATURES.md, "Registering children"). */
   initialChildren?: { allowChildren: boolean; maxChildrenPerRegistration: number };
+  /**
+   * The event is live and the viewer lacks `events.publish`: who can find it
+   * and whether sign-ups are approved are read-only (the server refuses a
+   * change too, lib/core/events.ts).
+   */
+  audienceLocked?: boolean;
 }) {
   const [limitSpots, setLimitSpots] = useState(initialCapacity != null);
   const [capacity, setCapacity] = useState(initialCapacity != null ? String(initialCapacity) : "");
@@ -147,10 +154,14 @@ export function PublishingSection({
         </RadioGroupPrimitive.Root>
       </Question>
 
-      <Question title="Who can find it?" note={live ? undefined : "Takes effect when the event is live."}>
+      <Question
+        title="Who can find it?"
+        note={audienceLocked ? "Only people who can publish events can change this while the event is live." : live ? undefined : "Takes effect when the event is live."}
+      >
         <RadioGroupPrimitive.Root
           value={audience.reach}
           onValueChange={(value) => setAudience({ reach: value as Reach })}
+          disabled={audienceLocked}
           aria-label="Who can find it"
           className="grid gap-2.5 sm:grid-cols-3"
         >
@@ -176,7 +187,7 @@ export function PublishingSection({
                 : "Off: people get their place straight away."
           }
           checked={audience.approve}
-          disabled={audience.reach === "invite" || (inEventGroup && !audience.approve)}
+          disabled={audienceLocked || audience.reach === "invite" || (inEventGroup && !audience.approve)}
           onCheckedChange={(approve) => setAudience({ approve })}
           className="rounded-xl border border-line p-4"
         />

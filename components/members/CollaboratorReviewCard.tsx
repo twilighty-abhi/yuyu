@@ -7,6 +7,7 @@ import { confirmEventCollaborator, revokeEventCollaborator } from "@/app/actions
 import { permissionChipLabels } from "@/components/event-dashboard/settings/helpers";
 import { ConfirmationDialog } from "@/components/feedback/ConfirmationDialog";
 import { useToast } from "@/components/feedback/ToastProvider";
+import { useActionErrorToast } from "@/components/auth/useActionErrorToast";
 import { HelpLink } from "@/components/help/HelpLink";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/display";
@@ -33,6 +34,7 @@ export function CollaboratorReviewCard({ organisationSlug, rows }: { organisatio
   const [pending, startTransition] = useTransition();
   const [removeTarget, setRemoveTarget] = useState<CollaboratorReviewRow | null>(null);
   const { showToast } = useToast();
+  const showActionError = useActionErrorToast();
   const router = useRouter();
   if (rows.length === 0) return null;
 
@@ -51,7 +53,7 @@ export function CollaboratorReviewCard({ organisationSlug, rows }: { organisatio
   const remove = (row: CollaboratorReviewRow) =>
     startTransition(async () => {
       const result = await revokeEventCollaborator(target(row));
-      if (!result.ok) return showToast(result.error, "error");
+      if (!result.ok) return showActionError(result);
       setRemoveTarget(null);
       showToast("Co-organiser access removed", "success");
       router.refresh();

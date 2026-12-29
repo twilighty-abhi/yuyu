@@ -195,9 +195,13 @@ email's domain; the person signs in with their password or existing Google
 account instead).
 `UNAUTHENTICATED` when the token fails verification or has already been
 used: each ID token signs in once, so request a new one from Google for
-every attempt (Credential Manager does). `RATE_LIMITED` past the per-address
+every attempt. An attempt that ends without a session (a refusal or a
+server error) gives the token back, so retrying with it is fine; once a
+session was issued the token is spent. `RATE_LIMITED` past the per-address
 sign-in limit, the same bucket as `POST /auth/login`. No nonce is checked
-yet; an app that sends none keeps working.
+yet; an app that sends none keeps working. The one-use `jti` record is the
+only replay protection until the apps send a nonce, which is the stronger
+fix if Credential Manager can return a cached token.
 
 ### `POST /auth/refresh`
 

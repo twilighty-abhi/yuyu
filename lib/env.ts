@@ -106,16 +106,26 @@ export const env = envSchema.safeParse(environmentValues()).data;
 
 /**
  * The build-only value `next build` stored as `encryptionKey` in the server
- * reference manifest (the Dockerfile's `next_build_action_salt`), or null when
- * there is no readable manifest, as in tests and development.
+ * reference manifest, for an image built by the Dockerfile (which leaves
+ * `.next/BUILD_ACTION_SALT` beside it, meaning the value came from the
+ * `next_build_action_salt` secret). Null otherwise: no marker (a plain local
+ * `npm run build`, which stores whatever key the shell or `.env` held), or no
+ * readable manifest, as in tests and development.
  */
 export function storedBuildActionKey(directory = process.cwd()): string | null {
   try {
+    readFileSync(path.join(directory, ".next", "BUILD_ACTION_SALT"));
     const manifest = JSON.parse(readFileSync(path.join(directory, ".next", "server", "server-reference-manifest.json"), "utf8")) as { encryptionKey?: unknown };
     return typeof manifest.encryptionKey === "string" && manifest.encryptionKey.trim() ? manifest.encryptionKey : null;
   } catch {
     return null;
   }
+}
+
+function sameBase64Bytes(left: string, right: string) {
+  const a = Buffer.from(left.trim(), "base64");
+  const b = Buffer.from(right.trim(), "base64");
+  return a.length > 0 && a.equals(b);
 }
 
 function issueMessages(error: z.ZodError) {
@@ -159,11 +169,14 @@ export function runtimeEnvironmentProblems(): { problems: string[]; warnings: st
   // deliberate, because a server that runs on a public AUTH_SECRET accepts
   // forged sessions.
   problems.push(...applicationSecretProblems(process.env, { allowPublishedTestValues: insecureCiTest }));
-  // The image holds the build-only value that salts the Server Action ids. The
-  // runtime key must be a different secret, or the image would contain it.
+  // An image built by the Dockerfile holds the build-only value that salts the
+  // Server Action ids. The runtime key must be a different secret, or the image
+  // would contain it. Compared as decoded bytes: base64 with and without its
+  // padding is the same key.
   const runtimeActionKey = process.env.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY?.trim();
-  if (runtimeActionKey && runtimeActionKey === storedBuildActionKey()?.trim()) {
-    problems.push("NEXT_SERVER_ACTIONS_ENCRYPTION_KEY has the same value as the build-only Server Action salt stored in this build (next_build_action_salt), so the image contains it. Generate a new runtime key; keep the build salt for builds only.");
+  const storedActionKey = storedBuildActionKey();
+  if (runtimeActionKey && storedActionKey && sameBase64Bytes(runtimeActionKey, storedActionKey)) {
+    problems.push("NEXT_SERVER_ACTIONS_ENCRYPTION_KEY equals the value stored in this image build (.next/server/server-reference-manifest.json), which came from the build-only NEXT_BUILD_ACTION_SALT (next_build_action_salt). The image therefore contains it. Give the runtime a newly generated key and keep the salt for builds only.");
   }
   const baseUrl = parsedUrl(process.env.NEXT_PUBLIC_BASE_URL);
   const authUrl = parsedUrl(process.env.AUTH_URL);

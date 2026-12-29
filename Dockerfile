@@ -124,8 +124,12 @@ COPY LICENSE ./LICENSE
 # COPY keeps root as the owner and the builder's 644/755 modes, so nothing
 # here is writable by `nextjs` except .next/cache. (A recursive chown would
 # copy every file into a new layer and double the image.)
+# The marker tells the startup check (lib/env.ts) that this build's stored
+# Server Action value is the build-only salt, so the runtime key must differ.
+# A plain `npm run build` outside Docker leaves no marker and is not checked.
 RUN rm -f .env .env.local .env.production .env.development && \
-    mkdir -p .next/cache && chown nextjs:nodejs .next/cache && chmod 0750 .next/cache
+    mkdir -p .next/cache && chown nextjs:nodejs .next/cache && chmod 0750 .next/cache && \
+    printf 'next_build_action_salt\n' > .next/BUILD_ACTION_SALT
 
 # The commit this image was built from, shown to operators on the authenticated
 # readiness probe and under Super admin -> Monitoring (lib/buildInfo.ts). The

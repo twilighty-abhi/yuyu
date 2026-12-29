@@ -108,10 +108,20 @@ Two values look alike here and must stay different:
   receives it and the image never contains it. The running server encrypts with
   it, because Next.js reads it from the environment before the manifest's
   value, and Yuyu refuses to start in production without it or when it equals
-  the salt stored in the image. Give every replica the same key, and do not
-  reuse a key between independent Yuyu instances. To rotate it, change it in
-  the runtime environment and restart every replica together; no rebuild is
-  needed. Server Action forms open in browsers then need a reload.
+  the salt stored in an image built by the Dockerfile (the image carries the
+  marker `.next/BUILD_ACTION_SALT`). Give every replica the same key, and do
+  not reuse a key between independent Yuyu instances. To rotate it, change it
+  in the runtime environment and restart the replicas; a rolling restart is
+  fine and no rebuild is needed. As long as
+  `tests/unit/server-action-key-coverage.test.ts` holds (no Edge routes and
+  no inline `"use server"` closures), nothing Yuyu sends to browsers is
+  encrypted with this key, so rotating it does not affect pages that are
+  already open.
+
+A plain `npm run build` outside Docker (local production tests, the
+performance setup) needs nothing extra: Next.js takes the key from the shell
+or `.env` for that build, and the startup check above does not apply without
+the marker.
 
 Images built before this change (with `--secret
 id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,...`) contain the runtime key in

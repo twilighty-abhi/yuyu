@@ -250,15 +250,19 @@ describe("refused production configuration", () => {
 });
 
 describe("the build-only Server Action salt", () => {
-  // The image holds the value `next build` stored in the server reference
-  // manifest (next_build_action_salt). The runtime key must be another secret.
-  async function withManifest(encryptionKey: string, run: () => void) {
+  // An image built by the Dockerfile holds the value `next build` stored in the
+  // server reference manifest (next_build_action_salt) and leaves the marker
+  // .next/BUILD_ACTION_SALT. The runtime key must be another secret there. A
+  // plain local `npm run build` leaves no marker: it stores whatever key the
+  // shell or .env held, which the local server then uses, and is not checked.
+  async function withBuild(encryptionKey: string, { marker }: { marker: boolean }, run: () => void) {
     const { mkdtemp, mkdir, writeFile, rm } = await import("node:fs/promises");
     const { tmpdir } = await import("node:os");
     const directory = await mkdtemp(path.join(tmpdir(), "yuyu-manifest-"));
     try {
       await mkdir(path.join(directory, ".next", "server"), { recursive: true });
       await writeFile(path.join(directory, ".next", "server", "server-reference-manifest.json"), JSON.stringify({ node: {}, edge: {}, encryptionKey }));
+      if (marker) await writeFile(path.join(directory, ".next", "BUILD_ACTION_SALT"), "next_build_action_salt\n");
       vi.spyOn(process, "cwd").mockReturnValue(directory);
       run();
     } finally {
@@ -266,14 +270,23 @@ describe("the build-only Server Action salt", () => {
     }
   }
 
-  it("refuses a runtime key equal to the salt stored in this build", async () => {
-    await withManifest(secrets.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY, () => {
-      expect(validateRuntimeEnvironment).toThrow(/same value as the build-only Server Action salt/);
+  it("refuses, in an image build, a runtime key equal to the stored salt, also when only the padding differs", async () => {
+    await withBuild(secrets.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY, { marker: true }, () => {
+      expect(validateRuntimeEnvironment).toThrow(/equals the value stored in this image build[\s\S]*NEXT_BUILD_ACTION_SALT/);
+    });
+    await withBuild(secrets.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY.replace(/=+$/, ""), { marker: true }, () => {
+      expect(validateRuntimeEnvironment).toThrow(/equals the value stored in this image build/);
     });
   });
 
-  it("accepts a runtime key that differs from the stored salt, and a missing manifest", async () => {
-    await withManifest(generated(), () => {
+  it("accepts a different runtime key in an image build", async () => {
+    await withBuild(generated(), { marker: true }, () => {
+      expect(validateRuntimeEnvironment).not.toThrow();
+    });
+  });
+
+  it("does not check a local build without the marker, or a missing manifest", async () => {
+    await withBuild(secrets.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY, { marker: false }, () => {
       expect(validateRuntimeEnvironment).not.toThrow();
     });
     vi.spyOn(process, "cwd").mockReturnValue(path.join(process.env.TMPDIR ?? "/tmp", "no-such-yuyu-build"));

@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 /*
@@ -11,12 +12,18 @@ import { describe, expect, it } from "vitest";
  * Two things would quietly use the build's salt instead of the runtime key:
  *
  * - an Edge route: the edge sandbox puts the build's value over process.env;
- * - bound Server Action arguments (an inline "use server" closure, or
- *   `.bind()` on an imported action) on a page prerendered by `next build`,
- *   which encrypts them with the build's salt at build time.
+ * - an inline "use server" closure: Next.js encrypts the values it captures
+ *   (encryptActionBoundArgs), with the build's salt when the page is
+ *   prerendered by `next build`.
  *
- * Yuyu has neither, so the runtime key covers every encrypted value. Keep it
- * that way, or revisit the build salt first (docs/DEPLOYMENT_DOCKER.md).
+ * Yuyu has neither, so nothing is encrypted with the build's value, and the
+ * runtime key can be rotated without affecting open pages. Keep it that way,
+ * or revisit the build salt first (docs/DEPLOYMENT_DOCKER.md).
+ *
+ * `.bind()` on an imported action is a different matter: React's server
+ * reference bind sends the bound values to the browser as plain text, where
+ * they can be read and changed. It is ruled out for that reason; every action
+ * takes its arguments from the client and checks them on the server.
  */
 
 const root = process.cwd();
@@ -32,13 +39,39 @@ function sourceFiles(directory: string): string[] {
   return files;
 }
 
-/** Source without comments, so prose that mentions "use server" or `.bind(` does not count. */
-function withoutComments(source: string) {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
+/**
+ * Source without comments, so prose that mentions "use server" or `.bind(`
+ * does not count. TypeScript's scanner tells comments from strings, template
+ * literals and regular expressions (a `"image/*"` string is not a comment).
+ */
+function withoutComments(source: string, jsx = true) {
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, jsx ? ts.LanguageVariant.JSX : ts.LanguageVariant.Standard, source);
+  const valueEnds = new Set([ts.SyntaxKind.Identifier, ts.SyntaxKind.CloseParenToken, ts.SyntaxKind.CloseBracketToken, ts.SyntaxKind.NumericLiteral, ts.SyntaxKind.StringLiteral, ts.SyntaxKind.NoSubstitutionTemplateLiteral, ts.SyntaxKind.TemplateTail, ts.SyntaxKind.RegularExpressionLiteral, ts.SyntaxKind.ThisKeyword]);
+  const templates: number[] = [];
+  let previous = ts.SyntaxKind.Unknown;
+  let output = "";
+  for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan()) {
+    if (token === ts.SyntaxKind.SingleLineCommentTrivia || token === ts.SyntaxKind.MultiLineCommentTrivia) {
+      output += " ";
+      continue;
+    }
+    if ((token === ts.SyntaxKind.SlashToken || token === ts.SyntaxKind.SlashEqualsToken) && !valueEnds.has(previous)) token = scanner.reScanSlashToken();
+    if (token === ts.SyntaxKind.TemplateHead) templates.push(0);
+    else if (token === ts.SyntaxKind.OpenBraceToken && templates.length) templates[templates.length - 1] += 1;
+    else if (token === ts.SyntaxKind.CloseBraceToken && templates.length) {
+      if (templates[templates.length - 1] === 0) {
+        token = scanner.reScanTemplateToken(false);
+        if (token === ts.SyntaxKind.TemplateTail) templates.pop();
+      } else templates[templates.length - 1] -= 1;
+    }
+    output += scanner.getTokenText();
+    if (token !== ts.SyntaxKind.WhitespaceTrivia && token !== ts.SyntaxKind.NewLineTrivia) previous = token;
+  }
+  return output;
 }
 
 const files = sourceRoots.flatMap((directory) => sourceFiles(path.join(root, directory)));
-const code = new Map(files.map((file) => [file, withoutComments(readFileSync(file, "utf8"))]));
+const code = new Map(files.map((file) => [file, withoutComments(readFileSync(file, "utf8"), file.endsWith("x"))]));
 const directive = /["']use server["']/g;
 const isActionModule = (file: string) => /^\s*["']use server["']/.test(code.get(file) ?? "");
 const actionModules = new Set(files.filter(isActionModule));
@@ -101,12 +134,15 @@ describe("the runtime Server Actions key covers every encrypted value", () => {
         if (fallback && fallback !== "type" && new RegExp(`\\b${fallback}\\s*\\.\\s*bind\\s*\\(`).test(source)) offenders.push(`${path.relative(root, file)}: ${fallback}.bind`);
       }
     }
-    expect(offenders, "bound Server Action arguments are encrypted; see the comment at the top of this test").toEqual([]);
+    expect(offenders, "bound Server Action arguments reach the browser as plain text; see the comment at the top of this test").toEqual([]);
   });
 
   it("would catch each case", () => {
     expect(/["']use server["']/.test(withoutComments('async function save() { "use server"; }'))).toBe(true);
     expect(withoutComments('// a "use server" note\n/* "use server" */').match(directive)).toBeNull();
+    // A comment opener inside a string, template or regular expression is not a comment.
+    const tricky = 'const a = "image/*"; const b = `x/*${1}*/`; const c = /\\/*/; async function f() { "use server"; }';
+    expect(withoutComments(tricky).match(directive)?.length).toBe(1);
     expect(/\bsaveEvent\s*\.\s*bind\s*\(/.test("<form action={saveEvent.bind(null, id)}>")).toBe(true);
   });
 });

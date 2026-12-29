@@ -24,8 +24,8 @@ stores it. It is never the runtime key: `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`
 belongs in the runtime Secret only, with one stable value for every pod; the
 running server reads it before anything stored in the image, refuses to start
 when it equals the stored salt, and the image does not contain it. To rotate
-the runtime key, change it in the Secret and restart the Deployment; no
-rebuild is needed. See
+the runtime key, change it in the Secret and restart the Deployment (a rolling
+restart is fine; open pages are not affected); no rebuild is needed. See
 [Docker deployment](../../docs/DEPLOYMENT_DOCKER.md#build-immutable-images),
 also for images built with the earlier `--secret id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`
 step, which do contain the key and must stay private.

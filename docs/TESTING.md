@@ -318,7 +318,11 @@ CI=true ALLOW_INSECURE_PRODUCTION_TESTS=1 ALLOW_INSECURE_PRODUCTION_TESTS_LOCALL
   npm run test:e2e:production
 ```
 
-Without the third variable the server refuses to start and says so. Never put
+Without the third variable the server refuses to start and says so. The
+local `npm run build` needs no build-only salt: it takes
+`NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` from the shell or `.env`, and the startup
+check that the runtime key differs from the build's value applies only to
+images built by the Dockerfile ([Docker deployment](DEPLOYMENT_DOCKER.md#build-immutable-images)). Never put
 any of the three in an environment file that a server people can reach reads
 ([Configuration](CONFIGURATION.md#test-only-bypass)).
 

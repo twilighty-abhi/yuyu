@@ -437,18 +437,22 @@ export async function proxy(request: NextRequest) {
   // docs/HACKATHON.md), signed-in areas and any signed-in request must never
   // be stored by a browser or shared cache. This header replaces Next's own
   // `private, no-store` in production, so say it here.
-  // Every other page carries this request's CSP nonce, so it is never stored
-  // either: a stored copy would hand one nonce to every visitor. Pages also
-  // get `no-transform`: Cloudflare Email Address Obfuscation injects an
-  // unsigned decoder script after this CSP has been generated, and the
-  // per-request nonce policy blocks it, so intermediaries must not transform
-  // application HTML. Public files, generated share images and the
-  // `/.well-known/` files keep the caching Next and their route give them,
-  // except the service worker, which must never be cached after a deployment.
+  // Every other page carries this request's CSP nonce, so no shared cache may
+  // keep it (a stored copy would hand one nonce to every visitor): `private,
+  // no-cache` makes the browser revalidate and keeps its back-forward cache,
+  // which `no-store` would turn off. Pages also get `no-transform`:
+  // Cloudflare Email Address Obfuscation injects an unsigned decoder script
+  // after this CSP has been generated, and the per-request nonce policy
+  // blocks it, so intermediaries must not transform application HTML. Public
+  // files, generated share images and the `/.well-known/` files keep the
+  // caching Next and their route give them, except the service worker, which
+  // must never be cached after a deployment.
   if (pathname === "/sw.js") {
     response.headers.set("Cache-Control", "no-cache, no-store, must-revalidate, no-transform");
-  } else if (isNoStorePage(pathname) || hasSessionCookie(request) || (!isPublicFile(pathname) && !isMetadataImage(pathname) && !isWellKnownFile(pathname))) {
+  } else if (isNoStorePage(pathname) || hasSessionCookie(request)) {
     response.headers.set("Cache-Control", "private, no-cache, no-store, max-age=0, must-revalidate, no-transform");
+  } else if (!isPublicFile(pathname) && !isMetadataImage(pathname) && !isWellKnownFile(pathname)) {
+    response.headers.set("Cache-Control", "private, no-cache, no-transform");
   }
   if (!isEmbedPage) {
     response.headers.set("X-Frame-Options", "DENY");

@@ -25,8 +25,8 @@ import robots from "@/app/robots";
 import { RESERVED_EVENT_SLUGS, isReservedEventSlug } from "@/lib/slug";
 import { updateEventSlugSchema } from "@/lib/validators";
 
-/** Every page carries a per-request CSP nonce, so none is stored (proxy.ts). */
-const PAGE_CACHE_CONTROL = "private, no-cache, no-store, max-age=0, must-revalidate, no-transform";
+/** A signed-out page without a token: never in a shared cache (it carries a CSP nonce), but kept for the back-forward cache (proxy.ts). */
+const PAGE_CACHE_CONTROL = "private, no-cache, no-transform";
 
 const PASS_REQUIRED = { ok: false as const, error: "This event is part of an event group. Register on the group page: /acme/g/science-weekend", code: "PASS_REQUIRED" as const };
 

@@ -7,8 +7,8 @@ vi.mock("@/lib/rateLimit", () => ({ checkRateLimit: mocks.checkRateLimit }));
 
 import { proxy } from "@/proxy";
 
-/** Every page carries a per-request CSP nonce, so none is stored (proxy.ts). */
-const PAGE_CACHE_CONTROL = "private, no-cache, no-store, max-age=0, must-revalidate, no-transform";
+/** A signed-out page without a token: never in a shared cache (it carries a CSP nonce), but kept for the back-forward cache (proxy.ts). */
+const PAGE_CACHE_CONTROL = "private, no-cache, no-transform";
 
 beforeEach(() => {
   mocks.checkRateLimit.mockResolvedValue(true);
@@ -125,10 +125,9 @@ describe("capability page caching", () => {
     }
   });
 
-  it("marks any response no-store for a signed-in request, share images included", async () => {
-    // Pages are never stored anyway; a share image is stored only without a session.
+  it("marks any page no-store for a signed-in request", async () => {
     const noStore = async (cookie: string) =>
-      (await proxy(new NextRequest("https://events.example.test/acme/launch/opengraph-image", { headers: { cookie } }))).headers.get("cache-control")?.includes("no-store") ?? false;
+      (await proxy(new NextRequest("https://events.example.test/acme/launch", { headers: { cookie } }))).headers.get("cache-control")?.includes("no-store") ?? false;
     vi.stubEnv("AUTH_URL", "http://localhost:3000");
     for (const cookie of ["yuyu.session-token.v2=abc", "yuyu.session-token.v2.0=abc"]) expect(await noStore(cookie), cookie).toBe(true);
     // HTTPS deployments use only the __Host- name; a leftover unprefixed cookie is not a session.
@@ -136,13 +135,13 @@ describe("capability page caching", () => {
     for (const cookie of ["__Host-yuyu.session-token.v2=abc", "__Host-yuyu.session-token.v2.1=abc"]) expect(await noStore(cookie), cookie).toBe(true);
     for (const cookie of ["yuyu.session-token.v2=abc", "__Secure-yuyu.session-token.v2.0=abc", "__Host-yuyu.session-token.v2.x=abc"]) expect(await noStore(cookie), cookie).toBe(false);
     vi.unstubAllEnvs();
-    const other = await proxy(new NextRequest("https://events.example.test/acme/launch/opengraph-image", { headers: { cookie: "theme=dark" } }));
-    expect(other.headers.get("cache-control")).toBeNull();
+    const other = await proxy(new NextRequest("https://events.example.test/acme/launch", { headers: { cookie: "theme=dark" } }));
+    expect(other.headers.get("cache-control")).toBe(PAGE_CACHE_CONTROL);
   });
 });
 
 describe("public page caching", () => {
-  it("never stores a page that carries a CSP nonce: landing, discovery, help, event pages and not-found paths", async () => {
+  it("keeps every signed-out page that carries a CSP nonce out of shared caches: landing, discovery, help, event pages and not-found paths", async () => {
     for (const path of ["/", "/discover", "/help", "/help/check-in/door-station", "/acme", "/acme/launch", "/acme/g/science-weekend", "/no-such-page", "/acme/launch/nothing-here"]) {
       const response = await proxy(new NextRequest(`https://events.example.test${path}`));
       expect(response.headers.get("content-security-policy"), path).toMatch(/'nonce-[^']+'/);

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAuth: vi.fn(), recent: vi.fn(), createEnrollment: vi.fn(), decrypt: vi.fn(), encrypt: vi.fn(), generateCodes: vi.fn(), hashCode: vi.fn(), verify: vi.fn(),
-  rateLimit: vi.fn(), attempt: vi.fn(),
+  rateLimit: vi.fn(), attempt: vi.fn(), consume: vi.fn(), proof: vi.fn(),
   pending: vi.fn(), userFind: vi.fn(), userUpdate: vi.fn(), sessionDelete: vi.fn(), tokenDelete: vi.fn(), tokenCreate: vi.fn(), auditCreate: vi.fn(), transaction: vi.fn(), mobileRevoke: vi.fn(),
   feedFind: vi.fn(), feedDelete: vi.fn(), mcpGrantRevoke: vi.fn(async () => ({ count: 0 })), mcpCodeDelete: vi.fn(async () => ({ count: 0 })),
 }));
@@ -10,10 +10,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/permissions", () => ({ requireAuth: mocks.requireAuth }));
 vi.mock("@/lib/reauth", () => ({ hasRecentAuthentication: mocks.recent }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.rateLimit }));
+vi.mock("@/lib/accountProof", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/accountProof")>()), verifyAccountProof: mocks.proof }));
 vi.mock("@/lib/mfaLockout", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/mfaLockout")>()), attemptSecondFactor: mocks.attempt }));
 vi.mock("@/lib/mfa", () => ({
   createMfaEnrollment: mocks.createEnrollment, decryptMfaSecret: mocks.decrypt, encryptMfaSecret: mocks.encrypt,
-  generateRecoveryCodes: mocks.generateCodes, hashRecoveryCode: mocks.hashCode, verifyMfaCode: mocks.verify, consumeMfaCode: mocks.verify,
+  generateRecoveryCodes: mocks.generateCodes, hashRecoveryCode: mocks.hashCode, verifyMfaCode: mocks.verify, consumeMfaCode: mocks.consume,
   recoveryCodeHashCandidates: (userId: string, code: string) => [`hash:${userId}:${code}`, `legacy:${code}`],
 }));
 
@@ -43,6 +44,9 @@ beforeEach(() => {
   mocks.encrypt.mockReturnValue("encrypted");
   mocks.decrypt.mockReturnValue(JSON.stringify({ secret: "SECRET", sessionVersion: 0 }));
   mocks.verify.mockReturnValue(true);
+  // consumeMfaCode follows verify unless a test says otherwise.
+  mocks.consume.mockImplementation(async (...args: unknown[]) => mocks.verify(...args));
+  mocks.proof.mockResolvedValue({ ok: true });
   mocks.generateCodes.mockReturnValue(["ABCD-EF12-3456"]);
   mocks.hashCode.mockImplementation((userId: string, value: string) => `hash:${userId}:${value}`);
   mocks.pending.mockResolvedValue({ token: "pending" });
@@ -64,6 +68,28 @@ describe("account security actions", () => {
     expect(mocks.encrypt.mock.calls.map(([, binding]) => binding)).toEqual([{ userId: "user_1", purpose: "enrolment" }, { userId: "user_1", purpose: "seed" }]);
     expect(mocks.decrypt).toHaveBeenCalledWith("pending", { userId: "user_1", purpose: "enrolment" });
     expect(mocks.userUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ recoveryCodeHashes: ["hash:user_1:ABCD-EF12-3456"] }) }));
+  });
+
+  it("asks for the current password before setup starts, and starts nothing when it is wrong", async () => {
+    mocks.userFind.mockResolvedValue({ mfaSecretEncrypted: null, sessionVersion: 0 });
+    await expect(beginMfaEnrollment({ currentPassword: "correct horse" })).resolves.toMatchObject({ ok: true });
+    expect(mocks.proof).toHaveBeenCalledWith("user_1", "enable_mfa", { currentPassword: "correct horse" });
+    mocks.tokenCreate.mockClear();
+    mocks.proof.mockResolvedValue({ ok: false, error: "Current password is incorrect." });
+    await expect(beginMfaEnrollment({ currentPassword: "wrong" })).resolves.toEqual({ ok: false, error: "Current password is incorrect." });
+    expect(mocks.tokenCreate).not.toHaveBeenCalled();
+    expect(mocks.createEnrollment).toHaveBeenCalledTimes(1);
+    // Unknown fields are refused.
+    expect((await beginMfaEnrollment({ currentPassword: "x", userId: "user_2" })).ok).toBe(false);
+  });
+
+  it("claims the enrolment code like any authenticator code, so it can't be used again", async () => {
+    mocks.userFind.mockResolvedValue({ mfaSecretEncrypted: null, sessionVersion: 0 });
+    // A code that is valid but already claimed (for example used a moment ago) is refused.
+    mocks.consume.mockResolvedValue(false);
+    await expect(confirmMfaEnrollment({ code: "123456" })).resolves.toEqual({ ok: false, error: "Invalid authenticator code." });
+    expect(mocks.consume).toHaveBeenCalledWith("SECRET", "person@example.com", "123456");
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
   });
 
   it("disables MFA with a recovery code stored in the current or the legacy form", async () => {
@@ -192,6 +218,9 @@ describe("recovery codes", () => {
     expect(mocks.userUpdate).not.toHaveBeenCalled();
 
     mocks.verify.mockReturnValue(true);
+  // consumeMfaCode follows verify unless a test says otherwise.
+  mocks.consume.mockImplementation(async (...args: unknown[]) => mocks.verify(...args));
+  mocks.proof.mockResolvedValue({ ok: true });
     mocks.userFind.mockResolvedValue({ mfaSecretEncrypted: null, sessionVersion: 3 });
     await expect(regenerateRecoveryCodes({ code: "123456" })).resolves.toEqual({ ok: false, error: "MFA is not enabled." });
 
@@ -212,6 +241,9 @@ describe("recovery codes", () => {
 
     mocks.auditCreate.mockClear();
     mocks.verify.mockReturnValue(true);
+  // consumeMfaCode follows verify unless a test says otherwise.
+  mocks.consume.mockImplementation(async (...args: unknown[]) => mocks.verify(...args));
+  mocks.proof.mockResolvedValue({ ok: true });
     await expect(disableMfa({ code: "123456" })).resolves.toEqual({ ok: true });
     expect(mocks.auditCreate.mock.calls.map(([call]) => call.data.action)).toEqual(["MFA_DISABLED"]);
   });

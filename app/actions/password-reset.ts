@@ -7,7 +7,7 @@ import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
 import type { ActionResult } from "./org";
 import { flattenZodErrors } from "./utils";
-import { isActionRateLimited } from "@/lib/actionRateLimit";
+import { isActionRateLimited, isMailboxEmailRateLimited, recordMailboxEmail } from "@/lib/actionRateLimit";
 import { mailboxKey } from "@/lib/mailboxKey";
 import { enqueuePasswordReset } from "@/lib/outbox";
 import { revokeUserMobileSessions } from "@/lib/mobileAuth";
@@ -15,6 +15,15 @@ import { revokePersonalCalendarFeed } from "@/lib/core/calendarFeeds";
 import { revokeMcpGrantsForUser } from "@/lib/core/mcpConnections";
 
 const TOKEN_EXPIRY_MS = 60 * 60 * 1000; // 1 hour
+/**
+ * Unexpired reset links kept per address. A new request never removes a live
+ * link, because anyone can ask for one for any address: each request used to
+ * replace the last, so a stranger could keep killing the link in the owner's
+ * inbox. While this many are live a request sends nothing new (the owner
+ * already holds working links); a completed reset or a password change
+ * removes them all.
+ */
+const MAX_LIVE_RESET_LINKS = 3;
 
 function hashToken(token: string) {
   return crypto.createHash("sha256").update(token).digest("hex");
@@ -43,7 +52,9 @@ export async function requestPasswordReset(
   }
 
   const { email } = parsed.data;
-  if (await isActionRateLimited("passwordReset", mailboxKey(email))) {
+  // Counted per client address on every request, and per mailbox only when a
+  // link is sent, so requests that send nothing never use up the owner's budget.
+  if (await isMailboxEmailRateLimited("passwordReset", mailboxKey(email))) {
     // Keep this indistinguishable from the usual non-enumerating response.
     return { ok: true, data: { sent: true } };
   }
@@ -69,11 +80,14 @@ export async function requestPasswordReset(
 
   // Persist the one-time hash and its expiring mail in one transaction. The
   // request path must never wait for SMTP or commit a token without delivery.
-  await prisma.$transaction(async (tx) => {
+  const sent = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "User" WHERE "email" = ${email} FOR UPDATE`;
+    // Only expired links go; live ones stay usable (MAX_LIVE_RESET_LINKS).
     await tx.verificationToken.deleteMany({
-      where: { identifier: `reset:${email}` },
+      where: { identifier: `reset:${email}`, expires: { lte: new Date() } },
     });
+    const live = await tx.verificationToken.count({ where: { identifier: `reset:${email}` } });
+    if (live >= MAX_LIVE_RESET_LINKS) return false;
     await tx.verificationToken.create({
       data: { identifier: `reset:${email}`, token: tokenHash, expires },
     });
@@ -82,7 +96,9 @@ export async function requestPasswordReset(
       resetUrl,
       expiresAt: expires.toISOString(),
     });
+    return true;
   });
+  if (sent) await recordMailboxEmail("passwordReset", mailboxKey(email));
 
   return { ok: true, data: { sent: true } };
 }
@@ -136,8 +152,9 @@ export async function confirmPasswordReset(
     if (consumed.count !== 1) return false;
     const user = await tx.user.update({
       where: { email },
-      // The owner proved control of the mailbox: give back the second-factor attempts too (lib/mfaLockout.ts).
-      data: { passwordHash, emailVerified: new Date(), sessionVersion: { increment: 1 }, mfaFailedAttempts: 0, mfaLastFailedAt: null },
+      // The second-factor count (lib/mfaLockout.ts) is left alone: a mailbox
+      // is not a second factor, so a reset must not hand a guesser a fresh run.
+      data: { passwordHash, emailVerified: new Date(), sessionVersion: { increment: 1 } },
       select: { id: true },
     });
     await tx.session.deleteMany({ where: { userId: user.id } });

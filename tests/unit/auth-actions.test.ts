@@ -8,10 +8,12 @@ const mocks = vi.hoisted(() => ({
   userCreate: vi.fn(),
   transaction: vi.fn(),
   issueVerification: vi.fn(),
+  mailboxLimited: vi.fn(),
+  recordMailbox: vi.fn(),
 }));
 
 vi.mock("bcryptjs", () => ({ default: { hash: mocks.hash } }));
-vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.rateLimit }));
+vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.rateLimit, isMailboxEmailRateLimited: mocks.mailboxLimited, recordMailboxEmail: mocks.recordMailbox }));
 vi.mock("@/lib/instanceSettings", () => ({ isNewUserRegistrationEnabled: mocks.registrationEnabled }));
 vi.mock("@/lib/emailVerification", () => ({
   issueEmailVerification: mocks.issueVerification,
@@ -30,6 +32,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.registrationEnabled.mockResolvedValue(true);
   mocks.rateLimit.mockResolvedValue(false);
+  mocks.mailboxLimited.mockResolvedValue(false);
+  mocks.issueVerification.mockResolvedValue(true);
   mocks.hash.mockResolvedValue("password-hash");
   mocks.userFind.mockResolvedValue(null);
   mocks.userCreate.mockResolvedValue({ id: "user_1", email: "person@example.test" });
@@ -95,7 +99,25 @@ describe("password account creation", () => {
 
   it("uses a verification-specific rate limit for resend requests", async () => {
     await resendEmailVerification({ email: "missing@example.test" });
-    expect(mocks.rateLimit).toHaveBeenCalledWith("emailVerification", "missing@example.test");
+    expect(mocks.mailboxLimited).toHaveBeenCalledWith("emailVerification", "missing@example.test");
+    // Nothing was sent, so the mailbox's budget is untouched.
+    expect(mocks.recordMailbox).not.toHaveBeenCalled();
+  });
+
+  it("counts the mailbox's resend budget only when a link was actually queued", async () => {
+    mocks.userFind.mockResolvedValue({ id: "user_1", email: "person@example.test", emailVerified: null, passwordHash: "hash" });
+    await expect(resendEmailVerification({ email: "person@example.test" })).resolves.toEqual({ ok: true, data: { sent: true } });
+    expect(mocks.recordMailbox).toHaveBeenCalledExactlyOnceWith("emailVerification", "person@example.test");
+    // Three links still live: nothing new is queued, nothing is counted, and the answer is the same.
+    mocks.recordMailbox.mockClear();
+    mocks.issueVerification.mockResolvedValue(false);
+    await expect(resendEmailVerification({ email: "person@example.test" })).resolves.toEqual({ ok: true, data: { sent: true } });
+    expect(mocks.recordMailbox).not.toHaveBeenCalled();
+    // Over the budget: the same answer, and no link.
+    mocks.issueVerification.mockClear();
+    mocks.mailboxLimited.mockResolvedValue(true);
+    await expect(resendEmailVerification({ email: "person@example.test" })).resolves.toEqual({ ok: true, data: { sent: true } });
+    expect(mocks.issueVerification).not.toHaveBeenCalled();
   });
 
   it("limits sign-up and resend per mailbox, however the address is tagged", async () => {
@@ -105,6 +127,6 @@ describe("password account creation", () => {
       .resolves.toEqual({ ok: true, data: { email: "person+one@example.test" } });
     expect(mocks.rateLimit).toHaveBeenCalledWith("signup", "person@example.test");
     await resendEmailVerification({ email: "person+two@example.test" });
-    expect(mocks.rateLimit).toHaveBeenCalledWith("emailVerification", "person@example.test");
+    expect(mocks.mailboxLimited).toHaveBeenCalledWith("emailVerification", "person@example.test");
   });
 });

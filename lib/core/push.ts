@@ -237,7 +237,10 @@ export async function registerAppPushDevice(userId: string, mobileSessionId: str
     failureCount: 0,
   };
   const device = await prisma.$transaction(async (tx) => {
-    // The phone now belongs to this account.
+    // The phone now belongs to this account. Kept on purpose rather than
+    // refused (docs/PUSH_NOTIFICATIONS.md, "Ownership"): the token belongs to
+    // the install, and a phone someone else now uses must stop showing the
+    // earlier account's notices. Only the phone holds the token.
     await tx.pushSubscription.deleteMany({ where: { endpointHash, userId: { not: null, notIn: [userId] } } });
     const saved = await tx.pushSubscription.upsert({
       where: { endpointHash_userId: { endpointHash, userId } },

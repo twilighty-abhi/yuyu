@@ -5,7 +5,8 @@ import { cookies } from "next/headers";
 import { z } from "@/lib/zod";
 import { checkSignInRateLimit } from "@/lib/actionRateLimit";
 import { prisma } from "@/lib/db";
-import { knownDeviceCookieName, knownDeviceUserId, readMobileDeviceToken } from "@/lib/knownDevice";
+import { recordRateLimitHit } from "@/lib/rateLimit";
+import { knownDeviceCookieName, knownDeviceEntry, readMobileDeviceToken } from "@/lib/knownDevice";
 import { consumeMfaCode, consumeRecoveryCode, decryptMfaSecret } from "@/lib/mfa";
 import { attemptSecondFactor } from "@/lib/mfaLockout";
 
@@ -92,7 +93,10 @@ export async function verifyPasswordCredentials(raw: unknown, options: Credentia
     },
   });
   const ok = await bcrypt.compare(password, user?.passwordHash ?? DUMMY_HASH);
-  if (!user?.passwordHash || !ok) return { ok: false, reason: "invalid" };
+  if (!user?.passwordHash || !ok) {
+    if (user) noteFailedPasswordSignIn(user.id);
+    return { ok: false, reason: "invalid" };
+  }
   if (!user.emailVerified) return { ok: false, reason: "email_verification_required" };
 
   if (user.mfaSecretEncrypted) {
@@ -127,9 +131,9 @@ export async function verifyPasswordCredentials(raw: unknown, options: Credentia
 
 /**
  * True when this browser carries a valid known-device cookie, or this app sent
- * a valid device token, for this email (lib/knownDevice.ts), and the user id
- * it names still owns the email. A device token must also carry the user's
- * current `sessionVersion`. Both only choose which rate-limit keys apply.
+ * a valid device token, for this email (lib/knownDevice.ts), the user id it
+ * names still owns the email, and it carries the user's current
+ * `sessionVersion`. Both only choose which rate-limit keys apply.
  */
 async function isKnownDevice(email: string, deviceToken: string | null | undefined) {
   const fromToken = readMobileDeviceToken(deviceToken, email);
@@ -139,12 +143,14 @@ async function isKnownDevice(email: string, deviceToken: string | null | undefin
   } catch {
     value = undefined; // Not inside a request.
   }
-  const fromCookie = value ? knownDeviceUserId(value, email) : null;
+  const fromCookie = value ? knownDeviceEntry(value, email) : null;
   if (!fromToken && !fromCookie) return false;
   const owner = await prisma.user.findUnique({ where: { email }, select: { id: true, sessionVersion: true } });
   if (!owner) return false;
-  if (fromToken && fromToken.userId === owner.id && fromToken.sessionVersion === owner.sessionVersion) return true;
-  return fromCookie === owner.id;
+  // Both proofs name the sessionVersion they were issued for, so a password
+  // change or reset, MFA on or off, or "sign out everywhere" retires them.
+  const current = (proof: { userId: string; sessionVersion: number } | null) => Boolean(proof && proof.userId === owner.id && proof.sessionVersion === owner.sessionVersion);
+  return current(fromToken) || current(fromCookie);
 }
 
 /**
@@ -162,4 +168,25 @@ async function recordAccountSignInLimit(email: string) {
   } catch {
     console.warn("[auth] Could not record the account sign-in limit event");
   }
+}
+
+/**
+ * A wrong password for an existing account (web or app). Audited as
+ * `SIGN_IN_PASSWORD_FAILED` at most once per account every 15 minutes
+ * (`signInFailureAudit`), so a guesser can't flood the audit table: the row
+ * says "wrong passwords were tried on this account in this window". It names
+ * the account as the target only (whoever typed it is not known), and holds no
+ * address, email or password. An unknown address writes nothing. Not awaited,
+ * so the answer takes the same time whether or not the account exists; best
+ * effort, and nothing is written when the limiter can't count (production
+ * without Redis).
+ */
+export function noteFailedPasswordSignIn(userId: string): Promise<void> {
+  return (async () => {
+    const hit = await recordRateLimitHit("signInFailureAudit", `user:${userId}`);
+    if (!hit || hit.count !== 1) return;
+    await prisma.auditEvent.create({ data: { action: "SIGN_IN_PASSWORD_FAILED", targetType: "User", targetId: userId } });
+  })().catch(() => {
+    console.warn("[auth] Could not record a failed sign-in");
+  });
 }

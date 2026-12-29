@@ -83,7 +83,8 @@ async function keepTokenFor(userId: string) {
   return url.searchParams.get("token")!;
 }
 
-const confirm = (extra: Record<string, unknown> = {}) => ({ acknowledge: true, ...extra });
+// A password account confirms with its current password (lib/accountProof.ts).
+const confirm = (extra: Record<string, unknown> = {}) => ({ acknowledge: true, currentPassword: PASSWORD, ...extra });
 
 beforeAll(() => {
   process.env.AUTH_SECRET = "integration-auth-secret-with-at-least-32-characters";
@@ -167,6 +168,17 @@ describe.sequential("account deletion", () => {
     expect(await verifyPasswordCredentials({ email: person.email, password: "wrong password" })).toEqual({ ok: false, reason: "invalid" });
     expect(await issueMobileSession({ userId: person.id, verifiedSessionVersion: after.sessionVersion, method: "password" })).toBeNull();
     expect((await requestAccountDeletion(person.id, confirm())).ok).toBe(false);
+  });
+
+  it("asks a password account without MFA for its current password, and a Google-only account for nothing more", async () => {
+    const person = await makeUser("password-proof");
+    expect(await requestAccountDeletion(person.id, confirm({ currentPassword: undefined }))).toEqual({ ok: false, error: "Enter your current password." });
+    expect(await requestAccountDeletion(person.id, confirm({ currentPassword: "not the password" }))).toEqual({ ok: false, error: "Current password is incorrect." });
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: person.id }, select: { deleteScheduledAt: true } })).deleteScheduledAt).toBeNull();
+    expect((await requestAccountDeletion(person.id, confirm())).ok).toBe(true);
+
+    const google = await makeUser("google-only", { passwordHash: null });
+    expect((await requestAccountDeletion(google.id, { acknowledge: true })).ok).toBe(true);
   });
 
   it("asks for a second-factor code when MFA is on and accepts a recovery code", async () => {

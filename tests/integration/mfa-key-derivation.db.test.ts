@@ -94,9 +94,16 @@ describe.sequential("MFA key derivation keeps stored values working", () => {
     expect(await stored(users.legacy.id)).toEqual({ mfaSecretEncrypted: null, mfaEnabledAt: null, recoveryCodeHashes: [] });
   });
 
+  it("asks a password account for its current password before an enrolment starts", async () => {
+    actAs(users.other);
+    await expect(beginMfaEnrollment()).resolves.toEqual({ ok: false, error: "Enter your current password." });
+    await expect(beginMfaEnrollment({ currentPassword: "not the password" })).resolves.toEqual({ ok: false, error: "Current password is incorrect." });
+    expect(await prisma.verificationToken.count({ where: { identifier: `mfa:${users.other.id}` } })).toBe(0);
+  });
+
   it("writes versioned, account-bound values on a new enrolment, and they work", async () => {
     actAs(users.other);
-    const begun = await beginMfaEnrollment();
+    const begun = await beginMfaEnrollment({ currentPassword: PASSWORD });
     if (!begun.ok || !begun.data) throw new Error("Expected an enrolment.");
     const pending = await prisma.verificationToken.findFirstOrThrow({ where: { identifier: `mfa:${users.other.id}` } });
     expect(pending.token.startsWith("v2.")).toBe(true);
@@ -109,6 +116,8 @@ describe.sequential("MFA key derivation keeps stored values working", () => {
     expect(row.recoveryCodeHashes).toHaveLength(10);
     for (const hash of row.recoveryCodeHashes) expect(hash).toMatch(/^v2:[0-9a-f]{64}$/);
 
+    // The code that turned MFA on was claimed: it can't be used again to sign in.
+    await expect(signIn(users.other.email, current!)).resolves.toEqual({ ok: false, reason: "invalid" });
     await expect(signIn(users.other.email, previous!)).resolves.toMatchObject({ ok: true, user: { id: users.other.id } });
     await expect(signIn(users.other.email, confirmed.data.recoveryCodes[0]!)).resolves.toMatchObject({ ok: true });
     await expect(signIn(users.other.email, confirmed.data.recoveryCodes[0]!)).resolves.toEqual({ ok: false, reason: "invalid" });
@@ -127,7 +136,7 @@ describe.sequential("MFA key derivation keeps stored values working", () => {
 
   it("does not accept a new seed ciphertext or recovery hash moved to another account", async () => {
     actAs(users.other);
-    const begun = await beginMfaEnrollment();
+    const begun = await beginMfaEnrollment({ currentPassword: PASSWORD });
     if (!begun.ok || !begun.data) throw new Error("Expected an enrolment.");
     const pending = await prisma.verificationToken.findFirstOrThrow({ where: { identifier: `mfa:${users.other.id}` } });
     const [previous, current, next] = validCodes(begun.data.secret);
@@ -161,7 +170,7 @@ describe.sequential("MFA key derivation keeps stored values working", () => {
     const baseline = unreadableSeeds();
 
     actAs(users.other);
-    const begun = await beginMfaEnrollment();
+    const begun = await beginMfaEnrollment({ currentPassword: PASSWORD });
     if (!begun.ok || !begun.data) throw new Error("Expected an enrolment.");
     expect((await confirmMfaEnrollment({ code: validCodes(begun.data.secret)[1]! })).ok).toBe(true);
     await prisma.user.update({ where: { id: users.legacy.id }, data: { mfaSecretEncrypted: MAIN_V1_SEED } });

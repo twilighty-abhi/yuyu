@@ -21,6 +21,8 @@ type Values = {
     ttlSecondsAfterFinished: number | null;
     resources: { limits: Record<string, string> };
     podSecurityContext: { runAsNonRoot: boolean; runAsUser: number };
+    readOnlyRootFilesystem: { enabled: boolean; writablePaths: Array<{ mountPath: string }> };
+    serviceAccount: { create: boolean; name: string };
   };
   networkPolicy: {
     enabled: boolean;
@@ -64,6 +66,17 @@ describe("Helm chart hardening", () => {
     expect(values.migration.ttlSecondsAfterFinished).toBeGreaterThan(0);
     expect(values.migration.resources.limits.memory).toBeTruthy();
     expect(values.migration.podSecurityContext).toMatchObject({ runAsNonRoot: true, runAsUser: 1000 });
+  });
+
+  it("runs the migration Job read-only under its own ServiceAccount", () => {
+    expect(values.migration.readOnlyRootFilesystem.enabled).toBe(true);
+    expect(values.migration.readOnlyRootFilesystem.writablePaths.map((entry) => entry.mountPath).sort()).toEqual(["/home/node", "/tmp"]);
+    expect(job).toMatch(/"readOnlyRootFilesystem" \(eq \$readOnly\.enabled true\)/);
+    expect(values.migration.serviceAccount).toEqual({ create: true, name: "" });
+    expect(job).toMatch(/serviceAccountName: \{\{ include "yuyu\.migrationServiceAccountName" \. \}\}/);
+    const account = read("templates/migration-serviceaccount.yaml");
+    expect(account).toMatch(/"helm\.sh\/hook": pre-install,pre-upgrade/);
+    expect(account).toMatch(/automountServiceAccountToken: false/);
   });
 
   it("ships a NetworkPolicy that is on by default, and image digest support", () => {
@@ -285,6 +298,33 @@ describe.skipIf(!helmAvailable)("Helm chart network policy (rendered)", () => {
     expect(app?.spec.egress?.[1].to).toBeUndefined();
     // The public rule keeps its exclusions.
     expect(app?.spec.egress?.[2].to?.[0]).toMatchObject({ ipBlock: { except: expect.arrayContaining(["169.254.0.0/16"]) } });
+  });
+
+  it("renders the migration Job read-only under a hook ServiceAccount created before it", () => {
+    const rendered = helmTemplate(...ciValues("network-policy"));
+    expect(rendered.status, rendered.stderr).toBe(0);
+    type Hooked = { kind: string; metadata: { name: string; annotations?: Record<string, string> }; automountServiceAccountToken?: boolean; spec?: { template: { spec: { serviceAccountName: string; automountServiceAccountToken: boolean; containers: Array<{ securityContext: Record<string, unknown>; volumeMounts: Array<{ mountPath: string }> }>; volumes: Array<{ emptyDir?: unknown }> } } } };
+    const documents = rendered.documents as unknown as Hooked[];
+    const account = documents.find((document) => document.kind === "ServiceAccount" && document.metadata.name === "yuyu-yuyu-migrate");
+    const migration = documents.find((document) => document.kind === "Job");
+    expect(account?.automountServiceAccountToken).toBe(false);
+    expect(Number(account?.metadata.annotations?.["helm.sh/hook-weight"])).toBeLessThan(Number(migration?.metadata.annotations?.["helm.sh/hook-weight"]));
+    expect(account?.metadata.annotations?.["helm.sh/hook"]).toBe(migration?.metadata.annotations?.["helm.sh/hook"]);
+    const pod = migration?.spec?.template.spec;
+    expect(pod?.serviceAccountName).toBe("yuyu-yuyu-migrate");
+    expect(pod?.automountServiceAccountToken).toBe(false);
+    expect(pod?.containers[0].securityContext.readOnlyRootFilesystem).toBe(true);
+    expect(pod?.containers[0].volumeMounts.map((mount) => mount.mountPath).sort()).toEqual(["/home/node", "/tmp"]);
+    expect(pod?.volumes.every((volume) => volume.emptyDir)).toBe(true);
+
+    // The opt-outs: the namespace's default account, and a writable root.
+    const optOut = helmTemplate(...ciValues("network-policy"), "--set", "migration.serviceAccount.create=false", "--set", "migration.readOnlyRootFilesystem.enabled=false");
+    expect(optOut.status, optOut.stderr).toBe(0);
+    const optOutDocuments = optOut.documents as unknown as Hooked[];
+    expect(optOutDocuments.some((document) => document.kind === "ServiceAccount" && document.metadata.name === "yuyu-yuyu-migrate")).toBe(false);
+    const optOutPod = optOutDocuments.find((document) => document.kind === "Job")?.spec?.template.spec;
+    expect(optOutPod?.serviceAccountName).toBe("default");
+    expect(optOutPod?.containers[0].securityContext.readOnlyRootFilesystem).toBe(false);
   });
 
   it("creates no policy when disabled, and adds extra rules and DNS peers when given", () => {

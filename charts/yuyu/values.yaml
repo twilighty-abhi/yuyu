@@ -27,8 +27,8 @@ fullnameOverride: ""
 # Application pods run under their own ServiceAccount instead of the namespace's
 # `default` one. Set create=false and name="" to keep using `default`, or
 # create=false and a name to use an account you manage yourself. The migration
-# Job always uses `default`: it is a pre-install hook and runs before the chart
-# creates anything.
+# Job has its own account (`migration.serviceAccount`), because it is a
+# pre-install hook and runs before the chart creates this one.
 serviceAccount:
   create: true
   name: ""
@@ -187,10 +187,31 @@ migration:
     runAsGroup: 1000
     seccompProfile:
       type: RuntimeDefault
+  # `readOnlyRootFilesystem` is added from the block below; do not set it here.
   securityContext:
     allowPrivilegeEscalation: false
     capabilities:
       drop: ["ALL"]
+  # The Job's root filesystem is read-only too. `npx prisma migrate deploy`
+  # writes only npm's cache and logs under the home directory and temporary
+  # files under /tmp; both are emptyDir volumes.
+  readOnlyRootFilesystem:
+    enabled: true
+    writablePaths:
+      - name: tmp
+        mountPath: /tmp
+        sizeLimit: 64Mi
+      - name: home
+        mountPath: /home/node
+        sizeLimit: 64Mi
+  # The Job's own ServiceAccount, created as a pre-install/pre-upgrade hook
+  # just before the Job and deleted with it when the migration succeeds. No
+  # API token is mounted (automountServiceAccountToken). create=false with an
+  # empty name uses the namespace's `default` account, as charts before 0.3.1
+  # did; create=false with a name uses an account you manage yourself.
+  serviceAccount:
+    create: true
+    name: ""
   resources:
     requests:
       cpu: 100m

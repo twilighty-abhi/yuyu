@@ -28,9 +28,11 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    # Checkout only. This job holds the Docker Hub token and the Server Actions
-    # key, so every action below is pinned to a full commit SHA (the comment
-    # names the release). Update SHA and comment together.
+    # Checkout only. This job holds the Docker Hub token, so every action below
+    # is pinned to a full commit SHA (the comment names the release). Update SHA
+    # and comment together. The only application value it needs is the
+    # build-only Server Action salt; the runtime Server Actions key is read by
+    # the running server and never built into the image.
     permissions:
       contents: read
     env:
@@ -48,10 +50,10 @@ jobs:
       - name: Validate publishing settings
         env:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-          NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: ${{ secrets.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY }}
+          NEXT_BUILD_ACTION_SALT: ${{ secrets.NEXT_BUILD_ACTION_SALT }}
         run: |
           node <<'NODE'
-          for (const key of ['DOCKERHUB_USERNAME', 'DOCKERHUB_NAMESPACE', 'DOCKERHUB_TOKEN', 'NEXT_PUBLIC_BASE_URL', 'NEXT_SERVER_ACTIONS_ENCRYPTION_KEY']) {
+          for (const key of ['DOCKERHUB_USERNAME', 'DOCKERHUB_NAMESPACE', 'DOCKERHUB_TOKEN', 'NEXT_PUBLIC_BASE_URL', 'NEXT_BUILD_ACTION_SALT']) {
             if (!process.env[key]?.trim()) throw new Error(`Missing GitHub Actions setting: ${key}`);
           }
           if (!/^[a-z0-9][a-z0-9_-]*$/.test(process.env.DOCKERHUB_NAMESPACE)) {
@@ -61,10 +63,10 @@ jobs:
           if (url.protocol !== 'https:' || url.origin !== process.env.NEXT_PUBLIC_BASE_URL) {
             throw new Error('NEXT_PUBLIC_BASE_URL must be an HTTPS origin without a trailing slash or path.');
           }
-          const key = process.env.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY;
-          const decoded = Buffer.from(key, 'base64');
-          if (![16, 24, 32].includes(decoded.length) || decoded.toString('base64').replace(/=+$/, '') !== key.replace(/=+$/, '')) {
-            throw new Error('NEXT_SERVER_ACTIONS_ENCRYPTION_KEY must be a valid base64 AES key.');
+          const salt = process.env.NEXT_BUILD_ACTION_SALT;
+          const decoded = Buffer.from(salt, 'base64');
+          if (![16, 24, 32].includes(decoded.length) || decoded.toString('base64').replace(/=+$/, '') !== salt.replace(/=+$/, '')) {
+            throw new Error('NEXT_BUILD_ACTION_SALT must be a base64 value of 16, 24 or 32 bytes (openssl rand -base64 32).');
           }
           NODE
 
@@ -93,7 +95,7 @@ jobs:
         id: app
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         env:
-          NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: ${{ secrets.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY }}
+          NEXT_BUILD_ACTION_SALT: ${{ secrets.NEXT_BUILD_ACTION_SALT }}
         with:
           context: .
           target: runner
@@ -105,8 +107,10 @@ jobs:
           build-args: |
             NEXT_PUBLIC_BASE_URL=${{ env.NEXT_PUBLIC_BASE_URL }}
             YUYU_BUILD_SHA=${{ github.event.workflow_run.head_sha }}
+          # Build-only salt for the Server Action ids, the same for both
+          # platforms and every release (Dockerfile). Not the runtime key.
           secret-envs: |
-            NEXT_SERVER_ACTIONS_ENCRYPTION_KEY=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY
+            next_build_action_salt=NEXT_BUILD_ACTION_SALT
           # Secret changes do not invalidate Docker's build cache.
           no-cache-filters: builder
 

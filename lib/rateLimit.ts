@@ -4,6 +4,7 @@ import Redis from "ioredis";
 import { REDIS_FAIL_FAST_OPTIONS } from "@/lib/redisOptions";
 import { looksLikeEmailAddress, mailboxKey } from "@/lib/mailboxKey";
 import { rateLimitAddress, resolveClientIp } from "@/lib/clientIp";
+import { insecureTestModeEnabled } from "@/scripts/transport-relaxations.mjs";
 
 export type Bucket =
   | "global"
@@ -456,7 +457,7 @@ let redisClient: Redis | null = null;
 let isRedisDisabled = false;
 
 function allowTestMemoryFallback() {
-  return process.env.CI === "true" && process.env.ALLOW_INSECURE_PRODUCTION_TESTS === "1";
+  return insecureTestModeEnabled();
 }
 
 function getRedisClient(): Redis | null {

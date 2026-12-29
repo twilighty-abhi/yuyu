@@ -21,7 +21,10 @@ npm run db:migrate
 npm run dev
 ```
 
-Open `http://localhost:3000`. The Compose database defaults are already reflected in `.env.example`. `AUTH_SECRET` is blank in the template and sign-in does not work until you set it.
+Open `http://localhost:3000`. The development server listens on `127.0.0.1`
+only, so other machines on the network cannot reach it; to test from a phone
+on the LAN, start it with `npm run dev -- -H 0.0.0.0` and add the computer's
+LAN address to `NEXT_DEV_ALLOWED_ORIGINS` (see `.env.example`). The Compose database defaults are already reflected in `.env.example`. `AUTH_SECRET` is blank in the template and sign-in does not work until you set it.
 
 Generate development secrets when needed:
 
@@ -87,7 +90,8 @@ the config refuses to start without it. See [Testing](TESTING.md) for creating
 `yuyu_test` and the list of suites.
 
 Run `npm run test:e2e` (development server) or `npm run test:e2e:production`
-(after building) when changes affect routing, security headers,
+(after building; on your own machine it needs the three test-mode variables
+in [Testing → Browser tests](TESTING.md#browser-tests)) when changes affect routing, security headers,
 authentication, tickets, or public workflows. Every browser spec seeds its own
 fixtures through Prisma, so they need the migrated database in `DATABASE_URL`;
 `tests/e2e/redesign-journeys.spec.ts` walks the full organiser and attendee

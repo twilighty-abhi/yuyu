@@ -104,7 +104,7 @@ export function parseOptions(argv) {
     if (!argument.startsWith("--")) fail("Invalid command option.");
     const key = argument.slice(2);
     if (!key || key in options) fail("Invalid command option.");
-    if (key === "production" || key === "s3-force-path-style" || key === "via-local-tunnel") {
+    if (key === "production" || key === "s3-force-path-style" || key === "via-local-tunnel" || key === "allow-unencrypted") {
       options[key] = true;
       continue;
     }
@@ -246,7 +246,9 @@ export async function sha256(file) {
  * and the S3 object are `*.dump.age`. Only the public key is needed on the
  * backup host. Restoring an encrypted archive needs the matching private key in
  * the file named by `BACKUP_AGE_IDENTITY_FILE`. Without `BACKUP_AGE_RECIPIENT`
- * archives stay plaintext `*.dump`, as before.
+ * archives are plaintext `*.dump`: `npm run db:backup` refuses to upload one
+ * and warns about a local one, unless the operator asks for plaintext on
+ * purpose (`unencryptedBackupCheck`).
  *
  * @param {Record<string, string | undefined>} [environment]
  * @returns {string[]}
@@ -259,6 +261,37 @@ export function ageRecipients(environment = process.env) {
     }
   }
   return recipients;
+}
+
+/**
+ * What to do about a backup without an age recipient. Availability comes
+ * first: the local archive is always written (under a 077 umask, on host
+ * storage that must be encrypted), with a loud warning, because a refused
+ * backup job that nobody watches means no backup at all. Only the upload of an
+ * unencrypted archive (`--s3-bucket`) is refused, after the local archive is
+ * kept, so the job still fails visibly. `--allow-unencrypted` or
+ * `BACKUP_ALLOW_UNENCRYPTED=1` says plaintext is intended: no warning, and the
+ * upload goes ahead. The safety backup that `npm run db:restore` takes first is
+ * never refused or warned about, so a restore works as before.
+ *
+ * @param {{ recipients: string[], options?: Record<string, unknown>, purpose?: string }} details
+ * @param {Record<string, string | undefined>} [environment]
+ * @returns {{ uploadRefusal: string | null, warning: string | null }}
+ */
+export function unencryptedBackupCheck({ recipients, options = {}, purpose = "manual" }, environment = process.env) {
+  if (recipients.length > 0 || purpose === "pre-restore-safety") return { uploadRefusal: null, warning: null };
+  if (options["allow-unencrypted"] === true || environment.BACKUP_ALLOW_UNENCRYPTED === "1") return { uploadRefusal: null, warning: null };
+  const uploading = options.upload === true;
+  return {
+    uploadRefusal: uploading
+      ? "Refusing to upload an unencrypted backup to S3. Set BACKUP_AGE_RECIPIENT to an age public key (docs/production-operations.md, \"Encrypt archives with age\"), or pass --allow-unencrypted (or set BACKUP_ALLOW_UNENCRYPTED=1) to upload a plaintext archive on purpose."
+      : null,
+    warning: [
+      "WARNING: this backup is NOT encrypted. The archive is a complete, readable copy of the database, protected only by file permissions and the disk.",
+      `Set BACKUP_AGE_RECIPIENT to an age public key (docs/production-operations.md, "Encrypt archives with age")${uploading ? "; until then it is not uploaded" : ""}; a later release may refuse unencrypted backups.`,
+      "Pass --allow-unencrypted (or set BACKUP_ALLOW_UNENCRYPTED=1) to keep plaintext archives on purpose and silence this warning.",
+    ].join("\n"),
+  };
 }
 
 /** @param {Record<string, string | undefined>} [environment] */
@@ -333,19 +366,19 @@ export function commandLineSecretWarning(options, environment = process.env) {
 }
 
 /**
- * Optional provider-side encryption for uploaded objects:
- * `--s3-server-side-encryption AES256` or `aws:kms` (with an optional
- * `--s3-kms-key-id`). Off by default because some S3-compatible stores reject
- * the header.
+ * Provider-side encryption for uploaded objects. `AES256` (SSE-S3) unless
+ * `--s3-server-side-encryption` says otherwise: `aws:kms` (with an optional
+ * `--s3-kms-key-id`), or `none` for an S3-compatible store that rejects the
+ * header (enable default encryption on that bucket instead).
  */
 export function s3EncryptionParameters(options) {
-  const mode = options["s3-server-side-encryption"];
+  const mode = options["s3-server-side-encryption"] ?? "AES256";
   const keyId = options["s3-kms-key-id"];
-  if (mode === undefined) {
+  if (mode !== "AES256" && mode !== "aws:kms" && mode !== "none") fail("--s3-server-side-encryption must be AES256, aws:kms or none.");
+  if (mode === "none") {
     if (keyId !== undefined) fail("--s3-kms-key-id needs --s3-server-side-encryption aws:kms.");
     return {};
   }
-  if (mode !== "AES256" && mode !== "aws:kms") fail("--s3-server-side-encryption must be AES256 or aws:kms.");
   if (keyId !== undefined && mode !== "aws:kms") fail("--s3-kms-key-id needs --s3-server-side-encryption aws:kms.");
   return { ServerSideEncryption: mode, ...(keyId ? { SSEKMSKeyId: keyId } : {}) };
 }
@@ -364,11 +397,33 @@ export function s3Options(options) {
   };
 }
 
+/** Error codes with which S3 and S3-compatible stores reject a server-side encryption header. */
+const SSE_REJECTION_CODES = new Set(["NotImplemented", "InvalidArgument", "InvalidRequest", "InvalidEncryptionAlgorithmError", "KMSNotConfigured", "XMinioKMSNotConfigured", "ServerSideEncryptionConfigurationNotFoundError"]);
+
+/** The SDK's error code (`AccessDenied`, `NoSuchBucket`, ...) when it is a plain code, else null. */
+export function s3ErrorCode(error) {
+  const code = error && typeof error === "object" ? (error.Code ?? error.name) : undefined;
+  return typeof code === "string" && /^[A-Za-z][A-Za-z0-9.]{0,63}$/.test(code) && code !== "Error" ? code : null;
+}
+
 export async function uploadBackup(archive, metadata, options) {
   const s3 = s3Options(options);
   const key = `${s3.prefix}/${path.basename(archive)}`;
-  await s3.client.send(new PutObjectCommand({ Bucket: s3.bucket, Key: key, Body: createReadStream(archive), ContentType: "application/octet-stream", ...s3.encryption }));
-  await s3.client.send(new PutObjectCommand({ Bucket: s3.bucket, Key: `${key}.json`, Body: createReadStream(metadata), ContentType: "application/json", ...s3.encryption }));
+  try {
+    await s3.client.send(new PutObjectCommand({ Bucket: s3.bucket, Key: key, Body: createReadStream(archive), ContentType: "application/octet-stream", ...s3.encryption }));
+    await s3.client.send(new PutObjectCommand({ Bucket: s3.bucket, Key: `${key}.json`, Body: createReadStream(metadata), ContentType: "application/json", ...s3.encryption }));
+  } catch (error) {
+    // The provider's message can carry request details, so only the SDK's
+    // error code is shown, and only when it looks like a plain code. The
+    // local archive is kept either way.
+    const code = s3ErrorCode(error);
+    const kept = `the local archive ${path.basename(archive)} was kept`;
+    // AES256 is requested by default; some S3-compatible stores reject the header.
+    if (options["s3-server-side-encryption"] === undefined && code && SSE_REJECTION_CODES.has(code)) {
+      fail(`S3 upload failed (${code}); ${kept}. Uploads ask for AES256 server-side encryption by default and this store appears to reject it: pass --s3-server-side-encryption none (and enable default encryption on the bucket).`);
+    }
+    fail(`S3 upload failed${code ? ` (${code})` : ""}; ${kept}. Check the bucket, the endpoint and the credential.`);
+  }
   return key;
 }
 
@@ -387,13 +442,19 @@ async function pruneBackups() {
   await Promise.all(complete.slice(7).flatMap(({ archive, metadata }) => [rm(archive), rm(metadata)]));
 }
 
-export async function createBackup({ options = {}, purpose = "manual" } = {}) {
+/**
+ * @param {{ options?: Record<string, unknown>, purpose?: string, onWarning?: (text: string) => void }} [details]
+ *   `onWarning` receives the unencrypted-backup warning as soon as the local
+ *   archive exists, before any upload, so it is shown also when the upload fails.
+ */
+export async function createBackup({ options = {}, purpose = "manual", onWarning } = {}) {
   const database = databaseDetails();
+  const recipients = ageRecipients();
+  const { uploadRefusal, warning } = unencryptedBackupCheck({ recipients, options, purpose });
   await ensureBackupDirectory();
   await removeStaleTemporaryFiles();
   const connection = await createDatabaseEnvironment(database);
   try {
-    const recipients = ageRecipients();
     const clientVersion = await commandOutput("pg_dump", ["--version"]);
     await ensureBackupDirectory(await requiredBackupSpace(connection.environment) * (recipients.length > 0 ? 2 : 1));
     const { archive, metadata } = archivePaths(new Date(), { encrypted: recipients.length > 0 });
@@ -418,9 +479,14 @@ export async function createBackup({ options = {}, purpose = "manual" } = {}) {
       await writeFile(metadataPartial, `${JSON.stringify(details, null, 2)}\n`, { mode: 0o600 });
       await rename(metadataPartial, metadata);
       await chmod(metadata, 0o600).catch(() => undefined);
+      if (warning) onWarning?.(warning);
+      if (options.upload && uploadRefusal) {
+        await pruneBackups();
+        fail(`${uploadRefusal} The local archive ${path.basename(archive)} was kept.`);
+      }
       if (options.upload) await uploadBackup(archive, metadata, options);
       await pruneBackups();
-      return { archive, metadata, s3Key: options.upload ? `${validS3Prefix(options["s3-prefix"])}/${path.basename(archive)}` : null };
+      return { archive, metadata, s3Key: options.upload ? `${validS3Prefix(options["s3-prefix"])}/${path.basename(archive)}` : null, warning };
     } finally {
       await removeTemporaryFile(plaintextPartial);
       await removeTemporaryFile(encryptedPartial);

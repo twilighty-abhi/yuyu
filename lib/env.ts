@@ -1,9 +1,11 @@
 import "server-only";
 
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { z } from "@/lib/zod";
 import { applicationSecretProblems } from "../scripts/production-secret-rules.mjs";
 import { databaseTlsStatus } from "../scripts/database-tls-rules.mjs";
-import { insecureTestModeEnabled, isLocalServiceHost, plaintextLocalServicesEnabled, relaxedTransportNotice } from "../scripts/transport-relaxations.mjs";
+import { insecureTestModeEnabled, insecureTestModeRefusal, isLocalServiceHost, plaintextLocalServicesEnabled, relaxedTransportNotice } from "../scripts/transport-relaxations.mjs";
 import { parseSourceCodeUrl } from "@/lib/openSource";
 
 const secret = z.string().min(32, "must be at least 32 characters");
@@ -64,6 +66,8 @@ export const envSchema = z.object({
   S3_SECRET_ACCESS_KEY: z.string().min(1).optional(),
   S3_FORCE_PATH_STYLE: z.enum(["0", "1"]).optional(),
   ALLOW_INSECURE_PRODUCTION_TESTS: z.enum(["0", "1"]).optional(),
+  // Lets the pair above apply outside a GitHub Actions runner, for a local run of the production-build tests.
+  ALLOW_INSECURE_PRODUCTION_TESTS_LOCALLY: z.enum(["0", "1"]).optional(),
   // Single-host staging stacks only: plaintext to backing services on the same host or container network (scripts/transport-relaxations.mjs).
   ALLOW_PLAINTEXT_LOCAL_SERVICES: z.enum(["0", "1"]).optional(),
   // Development/test only; ignored by a production server outside CI test mode (lib/webhooks/urlSafety.ts).
@@ -102,6 +106,30 @@ function environmentValues(source: NodeJS.ProcessEnv = process.env) {
 // Runtime startup validation is handled explicitly by validateRuntimeEnvironment.
 export const env = envSchema.safeParse(environmentValues()).data;
 
+/**
+ * The build-only value `next build` stored as `encryptionKey` in the server
+ * reference manifest, for an image built by the Dockerfile (which leaves
+ * `.next/BUILD_ACTION_SALT` beside it, meaning the value came from the
+ * `next_build_action_salt` secret). Null otherwise: no marker (a plain local
+ * `npm run build`, which stores whatever key the shell or `.env` held), or no
+ * readable manifest, as in tests and development.
+ */
+export function storedBuildActionKey(directory = process.cwd()): string | null {
+  try {
+    readFileSync(path.join(directory, ".next", "BUILD_ACTION_SALT"));
+    const manifest = JSON.parse(readFileSync(path.join(directory, ".next", "server", "server-reference-manifest.json"), "utf8")) as { encryptionKey?: unknown };
+    return typeof manifest.encryptionKey === "string" && manifest.encryptionKey.trim() ? manifest.encryptionKey : null;
+  } catch {
+    return null;
+  }
+}
+
+function sameBase64Bytes(left: string, right: string) {
+  const a = Buffer.from(left.trim(), "base64");
+  const b = Buffer.from(right.trim(), "base64");
+  return a.length > 0 && a.equals(b);
+}
+
 function issueMessages(error: z.ZodError) {
   return error.issues.map((issue) => `${issue.path.join(".") || "environment"}: ${issue.message}`);
 }
@@ -133,12 +161,25 @@ export function runtimeEnvironmentProblems(): { problems: string[]; warnings: st
   if (Boolean(process.env.S3_ACCESS_KEY_ID) !== Boolean(process.env.S3_SECRET_ACCESS_KEY)) {
     problems.push("both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY, or neither when using an IAM role: required in production");
   }
-  const insecureCiTest = process.env.CI === "true" && process.env.ALLOW_INSECURE_PRODUCTION_TESTS === "1";
+  // The test-mode pair outside a CI runner (and without the local-testing
+  // switch) is refused, and then switches nothing off below.
+  const insecureTestRefusal = insecureTestModeRefusal();
+  if (insecureTestRefusal) problems.push(insecureTestRefusal);
+  const insecureCiTest = insecureTestModeEnabled();
   // Same rules as `npm run production:check`: no published placeholder, no
   // hand-typed value, no value shared by two secrets. Refusing to start is
   // deliberate, because a server that runs on a public AUTH_SECRET accepts
   // forged sessions.
   problems.push(...applicationSecretProblems(process.env, { allowPublishedTestValues: insecureCiTest }));
+  // An image built by the Dockerfile holds the build-only value that salts the
+  // Server Action ids. The runtime key must be a different secret, or the image
+  // would contain it. Compared as decoded bytes: base64 with and without its
+  // padding is the same key.
+  const runtimeActionKey = process.env.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY?.trim();
+  const storedActionKey = storedBuildActionKey();
+  if (runtimeActionKey && storedActionKey && sameBase64Bytes(runtimeActionKey, storedActionKey)) {
+    problems.push("NEXT_SERVER_ACTIONS_ENCRYPTION_KEY equals the value stored in this image build (.next/server/server-reference-manifest.json), which came from the build-only NEXT_BUILD_ACTION_SALT (next_build_action_salt). The image therefore contains it. Give the runtime a newly generated key and keep the salt for builds only.");
+  }
   const baseUrl = parsedUrl(process.env.NEXT_PUBLIC_BASE_URL);
   const authUrl = parsedUrl(process.env.AUTH_URL);
   if (baseUrl && authUrl && ((!insecureCiTest && (baseUrl.protocol !== "https:" || authUrl.protocol !== "https:")) || baseUrl.origin !== authUrl.origin)) {

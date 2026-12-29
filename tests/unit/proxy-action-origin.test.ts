@@ -16,6 +16,8 @@ beforeEach(() => {
   vi.stubEnv("ALLOWED_ACTION_ORIGINS", "");
   vi.stubEnv("CI", "");
   vi.stubEnv("ALLOW_INSECURE_PRODUCTION_TESTS", "");
+  vi.stubEnv("GITHUB_ACTIONS", "");
+  vi.stubEnv("ALLOW_INSECURE_PRODUCTION_TESTS_LOCALLY", "");
 });
 
 afterEach(() => vi.unstubAllEnvs());
@@ -79,6 +81,9 @@ describe("Server Action origin", () => {
     expect((await action(loopback)).status).toBe(403);
     vi.stubEnv("CI", "true");
     vi.stubEnv("ALLOW_INSECURE_PRODUCTION_TESTS", "1");
+    // The pair alone, off a CI runner, is not the test mode.
+    expect((await action(loopback)).status).toBe(403);
+    vi.stubEnv("GITHUB_ACTIONS", "true");
     expect((await action(loopback)).status).toBe(200);
     expect((await action({ origin: "https://evil.example", host: "127.0.0.1:3000" })).status).toBe(403);
   });

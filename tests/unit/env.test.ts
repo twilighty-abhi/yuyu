@@ -24,6 +24,8 @@ beforeEach(() => {
   });
   delete process.env.CI;
   delete process.env.ALLOW_INSECURE_PRODUCTION_TESTS;
+  delete process.env.GITHUB_ACTIONS;
+  delete process.env.ALLOW_INSECURE_PRODUCTION_TESTS_LOCALLY;
 });
 
 afterEach(() => {
@@ -127,7 +129,7 @@ describe("production secret rules at startup", () => {
     expect(validateRuntimeEnvironment).toThrow(/CRON_SECRET has the same value as SMTP_PASSWORD/);
   });
   it("relaxes the placeholder rules in CI test mode, but not the reuse rule", () => {
-    Object.assign(process.env, { CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1", AUTH_SECRET: "ci-only-not-a-production-secret-0123456789" });
+    Object.assign(process.env, { CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1", GITHUB_ACTIONS: "true", AUTH_SECRET: "ci-only-not-a-production-secret-0123456789" });
     expect(validateRuntimeEnvironment).not.toThrow();
     process.env.CRON_SECRET = process.env.AUTH_SECRET;
     expect(validateRuntimeEnvironment).toThrow(/have the same value/);
@@ -143,10 +145,10 @@ describe("production secret rules at startup", () => {
     const names = [
       "NODE_ENV", "PATH", "DATABASE_URL", "AUTH_URL", "NEXT_PUBLIC_BASE_URL", "REDIS_URL", "EMAIL_FROM", "SMTP_SERVICE",
       "SMTP_ALLOW_UNAUTHENTICATED", "TRUSTED_PROXY_IP_HEADER", "S3_BUCKET", "S3_REGION", "CI", "ALLOW_INSECURE_PRODUCTION_TESTS",
-      ...Object.keys(secrets),
+      "GITHUB_ACTIONS", ...Object.keys(secrets),
     ];
     const shared = generated();
-    const testMode = { CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1" };
+    const testMode = { CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1", GITHUB_ACTIONS: "true" };
     const cases: Array<{ change: Record<string, string>; accepted: boolean }> = [
       { change: {}, accepted: true },
       { change: { AUTH_SECRET: randomBytes(32).toString("hex") }, accepted: true },
@@ -172,6 +174,7 @@ describe("production secret rules at startup", () => {
       expect(preflight.status === 0, `preflight: ${label}`).toBe(accepted);
       delete process.env.CI;
       delete process.env.ALLOW_INSECURE_PRODUCTION_TESTS;
+      delete process.env.GITHUB_ACTIONS;
     }
   });
 });
@@ -239,9 +242,54 @@ describe("refused production configuration", () => {
   });
 
   it("keeps the thrown error in CI's insecure production-build test mode", () => {
-    Object.assign(process.env, { CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1", CRON_SECRET: secrets.AUTH_SECRET });
+    Object.assign(process.env, { CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1", GITHUB_ACTIONS: "true", CRON_SECRET: secrets.AUTH_SECRET });
     const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
     expect(enforceRuntimeEnvironment).toThrow(InvalidRuntimeEnvironmentError);
     expect(exit).not.toHaveBeenCalled();
+  });
+});
+
+describe("the build-only Server Action salt", () => {
+  // An image built by the Dockerfile holds the value `next build` stored in the
+  // server reference manifest (next_build_action_salt) and leaves the marker
+  // .next/BUILD_ACTION_SALT. The runtime key must be another secret there. A
+  // plain local `npm run build` leaves no marker: it stores whatever key the
+  // shell or .env held, which the local server then uses, and is not checked.
+  async function withBuild(encryptionKey: string, { marker }: { marker: boolean }, run: () => void) {
+    const { mkdtemp, mkdir, writeFile, rm } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const directory = await mkdtemp(path.join(tmpdir(), "yuyu-manifest-"));
+    try {
+      await mkdir(path.join(directory, ".next", "server"), { recursive: true });
+      await writeFile(path.join(directory, ".next", "server", "server-reference-manifest.json"), JSON.stringify({ node: {}, edge: {}, encryptionKey }));
+      if (marker) await writeFile(path.join(directory, ".next", "BUILD_ACTION_SALT"), "next_build_action_salt\n");
+      vi.spyOn(process, "cwd").mockReturnValue(directory);
+      run();
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+
+  it("refuses, in an image build, a runtime key equal to the stored salt, also when only the padding differs", async () => {
+    await withBuild(secrets.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY, { marker: true }, () => {
+      expect(validateRuntimeEnvironment).toThrow(/equals the value stored in this image build[\s\S]*NEXT_BUILD_ACTION_SALT/);
+    });
+    await withBuild(secrets.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY.replace(/=+$/, ""), { marker: true }, () => {
+      expect(validateRuntimeEnvironment).toThrow(/equals the value stored in this image build/);
+    });
+  });
+
+  it("accepts a different runtime key in an image build", async () => {
+    await withBuild(generated(), { marker: true }, () => {
+      expect(validateRuntimeEnvironment).not.toThrow();
+    });
+  });
+
+  it("does not check a local build without the marker, or a missing manifest", async () => {
+    await withBuild(secrets.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY, { marker: false }, () => {
+      expect(validateRuntimeEnvironment).not.toThrow();
+    });
+    vi.spyOn(process, "cwd").mockReturnValue(path.join(process.env.TMPDIR ?? "/tmp", "no-such-yuyu-build"));
+    expect(validateRuntimeEnvironment).not.toThrow();
   });
 });

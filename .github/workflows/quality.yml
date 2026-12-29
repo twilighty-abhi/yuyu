@@ -60,6 +60,9 @@ jobs:
       # Third-party actions are pinned to a full commit SHA; the comment names
       # the release the SHA belongs to. Update both together.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The job only reads the repository; no token is left in .git/config.
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -76,12 +79,42 @@ jobs:
       - run: npm run test:coverage
       - run: npm run test:integration
       - run: npm run production:check -- --allow-insecure-test-mode
-      - run: npm run build
-      - run: docker build --secret id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,env=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY --build-arg NEXT_PUBLIC_BASE_URL="$NEXT_PUBLIC_BASE_URL" --build-arg YUYU_BUILD_SHA="$GITHUB_SHA" -t yuyu:ci .
+      # The build-only Server Action salt (Dockerfile, next_build_action_salt):
+      # stable for this repository and different from the runtime key above. It
+      # is not a secret; the image stores it.
+      - name: Derive the build-only Server Action salt
+        run: |
+          salt="$(printf 'yuyu-ci-build-action-salt:%s' "$GITHUB_REPOSITORY" | sha256sum | cut -c1-64 | xxd -r -p | base64)"
+          echo "NEXT_BUILD_ACTION_SALT=${salt}" >> "$GITHUB_ENV"
+      # Built like the image: with the build-only salt, never the runtime key,
+      # which the production browser tests below give the server at runtime only.
+      - run: NEXT_SERVER_ACTIONS_ENCRYPTION_KEY="$NEXT_BUILD_ACTION_SALT" npm run build
+      # A canary runtime key in the env files of the checkout must not reach
+      # any image layer. `next build` loads them, and its standalone output
+      # copies .env and .env.production; .dockerignore keeps them out of the
+      # build context. A file a later layer deletes still ships in its own layer,
+      # so the check below reads every layer, not the flattened filesystem.
+      - name: Build the application image
+        run: |
+          canary="$(openssl rand -base64 32)"
+          echo "::add-mask::${canary}"
+          trap 'rm -f .env .env.production .env.production.local' EXIT
+          for file in .env .env.production .env.production.local; do
+            printf 'NEXT_SERVER_ACTIONS_ENCRYPTION_KEY="%s"\n' "$canary" > "$file"
+          done
+          NEXT_SERVER_ACTIONS_ENCRYPTION_KEY="$canary" docker build --secret id=next_build_action_salt,env=NEXT_BUILD_ACTION_SALT \
+            --build-arg NEXT_PUBLIC_BASE_URL="$NEXT_PUBLIC_BASE_URL" --build-arg YUYU_BUILD_SHA="$GITHUB_SHA" -t yuyu:ci .
+          printf '%s' "$canary" > "${RUNNER_TEMP}/runtime-key-canary"
+      # Started with the hardening the deployment guides use (read-only root,
+      # tmpfs for the cache, no capabilities), so a new write path shows here.
       - name: Smoke-test standalone container
         run: |
           docker run -d --name yuyu-ci --network host \
-            -e CI=true -e ALLOW_INSECURE_PRODUCTION_TESTS=1 \
+            --read-only \
+            --tmpfs /tmp:size=256m,mode=1777,noexec,nosuid,nodev \
+            --tmpfs /app/.next/cache:size=1g,uid=1001,gid=1001,mode=0750,noexec,nosuid,nodev \
+            --cap-drop ALL --security-opt no-new-privileges:true --memory 4g --pids-limit 512 \
+            -e CI=true -e ALLOW_INSECURE_PRODUCTION_TESTS=1 -e GITHUB_ACTIONS \
             -e DATABASE_URL -e AUTH_SECRET -e AUTH_URL -e NEXT_PUBLIC_BASE_URL \
             -e REDIS_URL -e CRON_SECRET -e HEALTHCHECK_SECRET \
             -e NEXT_SERVER_ACTIONS_ENCRYPTION_KEY -e MFA_ENCRYPTION_KEY \
@@ -94,6 +127,27 @@ jobs:
             exit 1
           fi
           docker exec yuyu-ci node -e "require('sharp'); console.log('sharp loads in the image')"
+          # The runtime user cannot change the application, and the image has no Server Actions key.
+          docker run --rm --entrypoint sh yuyu:ci -c 'for path in server.js .next .next/server .next/static public node_modules; do if [ -w "$path" ]; then echo "writable by the runtime user: $path"; exit 1; fi; done; test -w .next/cache'
+          # The manifest holds the stable build-only salt, not the runtime key.
+          docker run --rm --entrypoint node -e NEXT_SERVER_ACTIONS_ENCRYPTION_KEY -e NEXT_BUILD_ACTION_SALT yuyu:ci -e "
+            const { encryptionKey } = require('./.next/server/server-reference-manifest.json');
+            if (encryptionKey !== process.env.NEXT_BUILD_ACTION_SALT) { console.error('the server reference manifest does not hold the build-only salt'); process.exit(1); }
+            if (encryptionKey === process.env.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY) { console.error('the image contains the Server Actions key'); process.exit(1); }
+            console.log('the manifest holds the build-only salt');"
+          # Every layer of the image (gzip -dcf passes uncompressed files through):
+          # the canary runtime key from the build step must appear nowhere.
+          docker save yuyu:ci -o "${RUNNER_TEMP}/image.tar"
+          mkdir -p "${RUNNER_TEMP}/image" && tar -xf "${RUNNER_TEMP}/image.tar" -C "${RUNNER_TEMP}/image"
+          leaks="$(find "${RUNNER_TEMP}/image" -type f -exec sh -c 'gzip -dcf "$1" | grep -aqF -- "$2"' _ {} "$(cat "${RUNNER_TEMP}/runtime-key-canary")" \; -print)"
+          rm -rf "${RUNNER_TEMP}/image" "${RUNNER_TEMP}/image.tar"
+          if [ -n "$leaks" ]; then
+            echo "an image layer contains the Server Actions key:"
+            echo "${leaks//${RUNNER_TEMP}\/image\//}"
+            docker rm -f yuyu-ci
+            exit 1
+          fi
+          echo "the image does not contain the Server Actions key"
           docker rm -f yuyu-ci
       # The migration image is published as well, and no other step builds it.
       # It must contain production dependencies only, which is the set that

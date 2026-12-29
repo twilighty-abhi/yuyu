@@ -6,6 +6,7 @@ import { verifiedRateLimitIdentity } from "@/lib/rateLimitIdentity";
 import { isSessionCookieName } from "@/lib/sessionCookieName";
 import { CHECK_IN_STATION_COOKIE } from "@/lib/stationProofSignature";
 import { calendarFeedRewrite } from "@/lib/calendarPaths";
+import { insecureTestModeEnabled } from "@/scripts/transport-relaxations.mjs";
 
 function tooMany(apiV1 = false, mobile = false) {
   return NextResponse.json(
@@ -83,7 +84,7 @@ function isAllowedActionOrigin(request: NextRequest): boolean {
   if (parsed.origin !== origin) return false;
   const host = parsed.host.toLowerCase();
   if (parsed.protocol === canonical.protocol && allowedActionHosts().some((pattern) => hostMatches(host, pattern))) return true;
-  const insecureCiTest = process.env.CI === "true" && process.env.ALLOW_INSECURE_PRODUCTION_TESTS === "1";
+  const insecureCiTest = insecureTestModeEnabled();
   return insecureCiTest && host === (request.headers.get("host") ?? "").toLowerCase();
 }
 

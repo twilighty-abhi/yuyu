@@ -483,7 +483,7 @@ a follow-up.
 ## Deployment-sensitive changes
 
 - Production requires TLS-backed PostgreSQL, `rediss://`, private S3 storage,
-  authenticated SMTP, stable build/runtime Server Action encryption keys, and
+  authenticated SMTP, a stable runtime Server Action encryption key, and
   matching HTTPS `AUTH_URL`/`NEXT_PUBLIC_BASE_URL` values. Multiple replicas
   need a shared `REDIS_URL` for live ticket check-in; without Redis the
   in-process fallback only reaches tickets on the same instance.
@@ -493,9 +493,17 @@ a follow-up.
 - A hostname change also needs OAuth callback/origin, DNS/TLS/CDN, scheduler,
   monitoring, and trusted-host review; retain an HTTPS redirect for shared
   event, invitation, ticket, and certificate links.
-- Keep `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` stable across all replicas and the
-  build. Rotate it only deliberately because outstanding Server Action forms
-  will no longer be valid. Never rotate MFA encryption without a seed
+- Keep `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` stable across all replicas. It is
+  a runtime secret only: never pass it to the image build, which gets the
+  separate, stable build-only `NEXT_BUILD_ACTION_SALT` (BuildKit secret
+  `next_build_action_salt`) to keep Server Action ids the same across releases
+  and platforms; CI checks the image never holds the runtime key, and the
+  server refuses to start when the two are equal. The runtime key wins only on
+  the Node.js runtime for values encrypted at request time, so add no Edge
+  routes, inline `"use server"` closures or `.bind()` on actions
+  (`tests/unit/server-action-key-coverage.test.ts`). Rotate it only
+  deliberately because outstanding Server Action forms will no longer be
+  valid. Never rotate MFA encryption without a seed
   re-encryption plan.
 
 <!-- BEGIN:nextjs-agent-upgrade -->

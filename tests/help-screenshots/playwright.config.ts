@@ -41,7 +41,7 @@ export default defineConfig({
     timezoneId: "Europe/London",
   },
   webServer: {
-    command: `npx next dev -p ${port}`,
+    command: `npx next dev -H 127.0.0.1 -p ${port}`,
     cwd: path.resolve(__dirname, "../.."),
     url: `${baseURL}/api/health`,
     reuseExistingServer: true,

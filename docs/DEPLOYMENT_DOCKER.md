@@ -70,7 +70,8 @@ docker build \
 
 docker build \
   --target runner \
-  --secret id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,env=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY --build-arg NEXT_PUBLIC_BASE_URL="$NEXT_PUBLIC_BASE_URL" \
+  --secret id=next_build_action_salt,env=NEXT_BUILD_ACTION_SALT \
+  --build-arg NEXT_PUBLIC_BASE_URL="$NEXT_PUBLIC_BASE_URL" \
   --build-arg YUYU_BUILD_SHA="$(git rev-parse HEAD)" \
   --tag registry.example.com/yuyu:${YUYU_VERSION} \
   .
@@ -91,11 +92,46 @@ set both for the build and at runtime). SMTP, Google SSO, backup posture, and al
 saved in Super admin → Settings are read from the database at runtime and never
 require a rebuild or restart.
 
-The Server Actions key is passed through a BuildKit secret mount and is required
-only by the application build. Supply the
-same stable value to the running application. Build it in trusted CI without
-printing it, and do not publish or reuse the key between independent Yuyu
-instances. Rotating it invalidates outstanding Server Action forms.
+Two values look alike here and must stay different:
+
+- `NEXT_BUILD_ACTION_SALT`, given to the build only as the BuildKit secret
+  `next_build_action_salt` (the build fails without it). Next.js uses it to
+  derive the Server Action ids and stores it in the image's server reference
+  manifest, so treat it as known to anyone with the image. Keep it stable for
+  the instance: with the same salt, an unchanged action keeps its id across
+  releases and across the `linux/amd64` and `linux/arm64` builds, so pages that
+  are already open, such as a check-in desk, keep working through a rolling
+  update. A new salt changes every id once; open pages then get "Failed to find
+  Server Action" and need a reload. Generate it once with
+  `openssl rand -base64 32` and keep it with the build settings.
+- `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, the runtime key. The build never
+  receives it and the image never contains it. The running server encrypts with
+  it, because Next.js reads it from the environment before the manifest's
+  value, and Yuyu refuses to start in production without it or when it equals
+  the salt stored in an image built by the Dockerfile (the image carries the
+  marker `.next/BUILD_ACTION_SALT`). Give every replica the same key, and do
+  not reuse a key between independent Yuyu instances. To rotate it, change it
+  in the runtime environment and restart the replicas; a rolling restart is
+  fine and no rebuild is needed. As long as
+  `tests/unit/server-action-key-coverage.test.ts` holds (no Edge routes and
+  no inline `"use server"` closures), nothing Yuyu sends to browsers is
+  encrypted with this key, so rotating it does not affect pages that are
+  already open.
+
+A plain `npm run build` outside Docker (local production tests, the
+performance setup) needs nothing extra: Next.js takes the key from the shell
+or `.env` for that build, and the startup check above does not apply without
+the marker.
+
+Images built before this change (with `--secret
+id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,...`) contain the runtime key in
+`.next/server/server-reference-manifest.json`. Treat any copy of such an image
+as holding the key: keep those images in a private registry and delete old
+tags you no longer need. When moving to this build, the simplest path is to
+use the old key's value as `NEXT_BUILD_ACTION_SALT` (action ids stay the same,
+so nothing needs a reload) and give the runtime a newly generated
+`NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`; the server refuses to start until the
+two differ.
 
 Push immutable version tags to a private registry. Do not deploy a mutable
 `latest` tag.
@@ -135,8 +171,9 @@ At minimum, verify that:
   `TRUSTED_PROXY_HOPS=1`; with a CDN or second proxy in front, follow
   [Client address behind proxies](CONFIGURATION.md#client-address-behind-proxies)
   and run its forged-header check after deploying; and
-- `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` is exactly the value used for the
-  application image build.
+- `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` is set (a stable base64 AES key, the
+  same for every replica) and differs from the build's
+  `NEXT_BUILD_ACTION_SALT`. The image does not contain it.
 
 Run the preflight from a trusted release checkout before deploying:
 
@@ -181,12 +218,31 @@ docker run -d \
   --restart unless-stopped \
   --env-file /secure/path/yuyu.env \
   --publish 127.0.0.1:3000:3000 \
+  --read-only \
+  --tmpfs /tmp:size=256m,mode=1777,noexec,nosuid,nodev \
+  --tmpfs /app/.next/cache:size=1g,uid=1001,gid=1001,mode=0750,noexec,nosuid,nodev \
+  --cap-drop ALL \
+  --security-opt no-new-privileges:true \
+  --memory 4g \
+  --pids-limit 512 \
   registry.example.com/yuyu:${YUYU_VERSION}
 ```
 
 If the proxy is another container, use a private Docker network instead of a
 published host port. Do not publish PostgreSQL, Redis, or object-storage
 administration ports to the internet.
+
+The hardening options mirror the Helm chart's pod settings. The root filesystem
+is read-only; Next.js writes only its fetch cache under `/app/.next/cache`, and
+`/tmp` is scratch space, both kept in memory and emptied on restart. In the
+image the application files belong to root, so the server process cannot
+change them even without `--read-only`. When Next.js regenerates a prerendered
+metadata route (`/sitemap.xml`, `/robots.txt` and similar) it logs
+`Failed to update prerender cache` and serves the fresh result; that line is
+expected. `--cap-drop ALL` and `no-new-privileges` remove Linux capabilities
+and setuid privilege gains, and the memory and process limits stop one runaway
+container from taking the host down (4 GB is the Helm chart's limit; see the
+memory note in [Production release](PRODUCTION_RELEASE.md)).
 
 Verify liveness locally and through the public HTTPS origin:
 
@@ -238,6 +294,13 @@ docker run -d \
   --restart unless-stopped \
   --env-file /secure/path/yuyu.env \
   --publish 127.0.0.1:3000:3000 \
+  --read-only \
+  --tmpfs /tmp:size=256m,mode=1777,noexec,nosuid,nodev \
+  --tmpfs /app/.next/cache:size=1g,uid=1001,gid=1001,mode=0750,noexec,nosuid,nodev \
+  --cap-drop ALL \
+  --security-opt no-new-privileges:true \
+  --memory 4g \
+  --pids-limit 512 \
   registry.example.com/yuyu:${YUYU_VERSION}
 ```
 

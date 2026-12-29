@@ -12,6 +12,8 @@ describe("production SMTP configuration", () => {
     // CI itself sets the TLS bypass pair; tests opt in to it explicitly.
     vi.stubEnv("CI", "");
     vi.stubEnv("ALLOW_INSECURE_PRODUCTION_TESTS", "");
+    vi.stubEnv("GITHUB_ACTIONS", "");
+    vi.stubEnv("ALLOW_INSECURE_PRODUCTION_TESTS_LOCALLY", "");
     vi.spyOn(nodemailer, "createTransport");
   });
   afterEach(() => {
@@ -77,6 +79,7 @@ describe("production SMTP configuration", () => {
   it("relaxes TLS only for the explicit CI/staging bypass", async () => {
     vi.stubEnv("CI", "true");
     vi.stubEnv("ALLOW_INSECURE_PRODUCTION_TESTS", "1");
+    vi.stubEnv("GITHUB_ACTIONS", "true");
     mocks.settings.mockResolvedValue({ host: "mailpit", port: 1025, secure: false, from: "a@example.test", allowUnauthenticated: true });
     const result = await getEmailTransport();
     expect(nodemailer.createTransport).toHaveBeenCalledWith(expect.objectContaining({ host: "mailpit", requireTLS: false, tls: undefined }));
@@ -86,6 +89,7 @@ describe("production SMTP configuration", () => {
   it("keeps TLS rules when only one bypass flag is set", async () => {
     vi.stubEnv("CI", "");
     vi.stubEnv("ALLOW_INSECURE_PRODUCTION_TESTS", "1");
+    vi.stubEnv("GITHUB_ACTIONS", "true");
     mocks.settings.mockResolvedValue({ host: "mailpit", port: 1025, secure: false, from: "a@example.test", allowUnauthenticated: true });
     const result = await getEmailTransport();
     expect(nodemailer.createTransport).toHaveBeenCalledWith(expect.objectContaining({ requireTLS: true, tls: { minVersion: "TLSv1.2", rejectUnauthorized: true } }));

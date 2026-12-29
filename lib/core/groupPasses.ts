@@ -875,7 +875,7 @@ async function bookingByManageToken(rawToken: unknown): Promise<ManagedBooking |
   if (!isPassTokenShape(rawToken)) return null;
   const hash = hashPassManageToken(rawToken);
   const current = await prisma.passBooking.findUnique({ where: { manageTokenHash: hash }, select: manageBookingSelect });
-  return current ?? usePendingManageLink(hash);
+  return current ?? claimPendingManageLink(hash);
 }
 
 /**
@@ -884,7 +884,7 @@ async function bookingByManageToken(rawToken: unknown): Promise<ManagedBooking |
  * Unknown, expired and already retired links are null. Two first uses at once
  * both succeed: the second waits for the first and then finds the link current.
  */
-async function usePendingManageLink(hash: string, now: Date = new Date()): Promise<ManagedBooking | null> {
+async function claimPendingManageLink(hash: string, now: Date = new Date()): Promise<ManagedBooking | null> {
   const pending = await prisma.verificationToken.findUnique({ where: { token: hash }, select: { identifier: true, expires: true } });
   if (!pending || !pending.identifier.startsWith(PENDING_PASS_MANAGE_PREFIX) || pending.expires <= now) return null;
   const bookingId = pending.identifier.slice(PENDING_PASS_MANAGE_PREFIX.length);

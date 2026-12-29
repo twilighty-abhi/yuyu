@@ -22,7 +22,10 @@ Code: `lib/core/accountDeletion.ts`, `lib/core/accountEmail.ts`,
    two-step verification on, an authenticator or recovery code is also
    required, counted with the account's other second-factor attempts
    (`lib/mfaLockout.ts`, surface `delete_account`). A used recovery code is
-   removed and audited as `MFA_RECOVERY_CODE_USED`.
+   removed and audited as `MFA_RECOVERY_CODE_USED`. Without two-step
+   verification, a password account gives its current password
+   (`lib/accountProof.ts`); an account that signs in with Google only needs
+   nothing beyond the recent sign-in.
 2. **Blockers** (`checkAccountDeletion`), listed with links:
    - **Sole owner of an organisation with other members.** Owners whose own
      deletion is pending do not count. Yuyu has no ownership hand-over screen
@@ -164,7 +167,11 @@ Both need the fresh super-admin step-up and are rate limited per admin.
 
 **Account → Profile → Email → Change email address.**
 
-1. Needs a sign-in within the last 10 minutes. The new address (trimmed,
+1. Needs a sign-in within the last 10 minutes and proof of the account
+   (`lib/accountProof.ts`): the current password, or with two-step
+   verification on a current authenticator code (not a recovery code;
+   counted by `lib/mfaLockout.ts`, surface `change_email`); a Google-only
+   account needs only the recent sign-in. The new address (trimmed,
    lower case) becomes `User.pendingEmail`; a one-hour link
    (`email-change:<userId>`, 256-bit, SHA-256 digest only) goes to it as
    `email-change-verification`, audited `ACCOUNT_EMAIL_CHANGE_REQUESTED`

@@ -16,11 +16,13 @@ const mocks = vi.hoisted(() => ({
   emailSuppressions: vi.fn(),
   follows: vi.fn(),
   connectedApps: vi.fn(),
+  recent: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/audit", () => ({ recordAuditEvent: mocks.audit }));
 vi.mock("@/lib/rateLimit", () => ({ checkRateLimitById: mocks.rateLimit }));
+vi.mock("@/lib/reauth", () => ({ hasRecentAuthentication: mocks.recent }));
 vi.mock("@/lib/db", () => ({ prisma: {
   user: { findUnique: mocks.user },
   account: { findMany: mocks.accounts },
@@ -267,6 +269,7 @@ describe("account data export route", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.auth.mockResolvedValue({ user: { id: "user_1" } });
+    mocks.recent.mockResolvedValue(true);
     mocks.rateLimit.mockResolvedValue(true);
     mocks.user.mockResolvedValue({ name: "Ada", email: "ada@example.test", emailVerified: null, createdAt: new Date("2030-01-01T00:00:00Z"), mfaEnabledAt: null });
     mocks.accounts.mockResolvedValue([]);
@@ -292,6 +295,18 @@ describe("account data export route", () => {
     expect(response.status).toBe(401);
     expect(response.headers.get("cache-control")).toContain("no-store");
     for (const query of [mocks.user, mocks.memberships, mocks.rsvps, mocks.responses, mocks.collaborators, mocks.passBookings]) expect(query).not.toHaveBeenCalled();
+    expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
+  it("needs a sign-in within the last 10 minutes and reads nothing otherwise", async () => {
+    mocks.recent.mockResolvedValue(false);
+    const response = await GET();
+    expect(response.status).toBe(403);
+    expect(response.headers.get("x-yuyu-reauth-required")).toBe("1");
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    expect(await response.text()).toBe("");
+    for (const query of [mocks.user, mocks.memberships, mocks.rsvps, mocks.responses, mocks.collaborators, mocks.passBookings]) expect(query).not.toHaveBeenCalled();
+    expect(mocks.rateLimit).not.toHaveBeenCalled();
     expect(mocks.audit).not.toHaveBeenCalled();
   });
 

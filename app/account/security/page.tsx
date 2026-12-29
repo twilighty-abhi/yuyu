@@ -33,7 +33,7 @@ export default async function AccountSecurityPage() {
   return (
     <div className="flex flex-col gap-6">
       <AccountPasswordForm hasPassword={hasPassword} />
-      <AccountSecurityClient mfaEnabled={Boolean(user.mfaEnabledAt)} recoveryCodesRemaining={user.recoveryCodeHashes.length} />
+      <AccountSecurityClient mfaEnabled={Boolean(user.mfaEnabledAt)} recoveryCodesRemaining={user.recoveryCodeHashes.length} hasPassword={hasPassword} />
       <SignInMethodsCard hasPassword={hasPassword} providers={providers} />
       <SecurityActivityCard
         items={activity.map((event) => ({ id: event.id, label: securityActivityLabel(event.action), at: event.createdAt.toISOString() }))}

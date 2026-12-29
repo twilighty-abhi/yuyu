@@ -4,7 +4,8 @@ import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/permissions";
 import { hasRecentAuthentication } from "@/lib/reauth";
-import { consumeMfaCode, createMfaEnrollment, decryptMfaSecret, encryptMfaSecret, generateRecoveryCodes, hashRecoveryCode, recoveryCodeHashCandidates, verifyMfaCode } from "@/lib/mfa";
+import { consumeMfaCode, createMfaEnrollment, decryptMfaSecret, encryptMfaSecret, generateRecoveryCodes, hashRecoveryCode, recoveryCodeHashCandidates } from "@/lib/mfa";
+import { accountProofFields, verifyAccountProof } from "@/lib/accountProof";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { attemptSecondFactor, mfaLockedMessage } from "@/lib/mfaLockout";
 import type { ActionResult } from "./org";
@@ -14,13 +15,24 @@ import { revokeMcpGrantsForUser } from "@/lib/core/mcpConnections";
 
 const codeSchema = z.object({ code: z.string().trim().min(6).max(32) });
 
-export async function beginMfaEnrollment(): Promise<ActionResult<{ secret: string; uri: string }>> {
+const beginSchema = z.object({ currentPassword: accountProofFields.currentPassword }).strict();
+
+/**
+ * Starts authenticator setup. Needs a recent sign-in and, for a password
+ * account, the current password (lib/accountProof.ts): otherwise a fresh
+ * session cookie alone could add an authenticator the owner doesn't hold.
+ */
+export async function beginMfaEnrollment(input: unknown = {}): Promise<ActionResult<{ secret: string; uri: string }>> {
   const session = await requireAuth();
   if (!(await hasRecentAuthentication())) return { ok: false, error: "Sign in again before enabling MFA." };
   if (!session.user.email) return { ok: false, error: "An email address is required to enable MFA." };
   if (await isActionRateLimited("auth", session.user.id)) return { ok: false, error: "Too many attempts. Please try again later." };
+  const parsed = beginSchema.safeParse(input ?? {});
+  if (!parsed.success) return { ok: false, error: "Invalid request." };
   const current = await prisma.user.findUnique({ where: { id: session.user.id }, select: { mfaSecretEncrypted: true, sessionVersion: true } });
   if (!current || current.mfaSecretEncrypted) return { ok: false, error: "Disable existing MFA before starting a new setup." };
+  const proven = await verifyAccountProof(session.user.id, "enable_mfa", parsed.data);
+  if (!proven.ok) return { ok: false, error: proven.error };
   const enrollment = createMfaEnrollment(session.user.email);
   await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${session.user.id} FOR UPDATE`;
@@ -55,7 +67,8 @@ export async function confirmMfaEnrollment(input: unknown): Promise<ActionResult
     if (typeof setup.secret !== "string" || !Number.isSafeInteger(setup.sessionVersion)) throw new Error("Invalid setup");
   } catch { return { ok: false, error: "MFA setup expired. Start again." }; }
   const { secret } = setup;
-  if (!verifyMfaCode(secret, session.user.email, parsed.data.code)) return { ok: false, error: "Invalid authenticator code." };
+  // Claimed like any other authenticator code, so the code that turned MFA on can't be used again (for example to sign in).
+  if (!(await consumeMfaCode(secret, session.user.email, parsed.data.code))) return { ok: false, error: "Invalid authenticator code." };
   const recoveryCodes = generateRecoveryCodes();
   const enabled = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${session.user.id} FOR UPDATE`;

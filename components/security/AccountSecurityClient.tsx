@@ -17,13 +17,16 @@ import { ConfirmationDialog } from "@/components/feedback/ConfirmationDialog";
 import { AccountCard } from "@/components/account/AccountCard";
 
 /** Two-step verification card: authenticator enrolment, recovery codes, and disabling. */
-export function AccountSecurityClient(props: { mfaEnabled: boolean; recoveryCodesRemaining: number }) {
+export function AccountSecurityClient(props: { mfaEnabled: boolean; recoveryCodesRemaining: number; hasPassword: boolean }) {
   const [enabled, setEnabled] = useState(props.mfaEnabled);
   const [enrollment, setEnrollment] = useState<{
     secret: string;
     uri: string;
   } | null>(null);
   const [code, setCode] = useState("");
+  // A password account confirms its current password before setup starts (lib/accountProof.ts).
+  const [askingPassword, setAskingPassword] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   // Codes from a first setup end the session; a replaced set does not.
   const [codesFromSetup, setCodesFromSetup] = useState(false);
@@ -41,12 +44,16 @@ export function AccountSecurityClient(props: { mfaEnabled: boolean; recoveryCode
 
   const startEnrollment = () =>
     run(async () => {
-      const result = await beginMfaEnrollment();
+      const result = await beginMfaEnrollment(props.hasPassword ? { currentPassword } : {});
       if (!result.ok || !result.data)
         setError(
           result.ok ? "Could not start MFA setup." : result.error,
         );
-      else setEnrollment(result.data);
+      else {
+        setEnrollment(result.data);
+        setAskingPassword(false);
+        setCurrentPassword("");
+      }
     });
 
   return (
@@ -67,18 +74,40 @@ export function AccountSecurityClient(props: { mfaEnabled: boolean; recoveryCode
           <div className="flex flex-col gap-4 rounded-xl bg-warning-bg p-4 text-warning-fg sm:flex-row sm:items-center sm:p-5">
             <ShieldAlert aria-hidden className="size-5 shrink-0" />
             <p className="min-w-0 flex-1 text-body-ui">Add an authenticator app so a stolen password isn’t enough. Google sign-in follows your Google security.</p>
-            {!enrollment ? (
-              <Button variant="primary" className="w-full shrink-0 sm:w-auto" disabled={pending} onClick={startEnrollment}>
+            {!enrollment && !askingPassword ? (
+              <Button variant="primary" className="w-full shrink-0 sm:w-auto" disabled={pending} onClick={() => (props.hasPassword ? setAskingPassword(true) : startEnrollment())}>
                 Set up authenticator
               </Button>
             ) : null}
           </div>
-        ) : (
+        ) : null}
+
+        {!enabled && !enrollment && askingPassword ? (
+          <form
+            className="flex flex-col gap-2 sm:flex-row sm:items-end"
+            onSubmit={(event) => {
+              event.preventDefault();
+              startEnrollment();
+            }}
+          >
+            <Field label="Current password" helperText="To confirm it's you before adding an authenticator." className="sm:w-72">
+              <Input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" maxLength={128} required />
+            </Field>
+            <Button type="submit" variant="primary" disabled={pending || !currentPassword}>
+              Continue
+            </Button>
+            <Button type="button" variant="quiet" disabled={pending} onClick={() => { setAskingPassword(false); setCurrentPassword(""); }}>
+              Cancel
+            </Button>
+          </form>
+        ) : null}
+
+        {enabled ? (
           <div className="flex items-start gap-3 rounded-xl bg-success-bg p-4 text-success-fg sm:p-5">
             <ShieldCheck aria-hidden className="mt-0.5 size-5 shrink-0" />
             <p className="min-w-0 flex-1 text-body-ui">Password sign-in needs a six-digit authenticator code. Google sign-in follows your Google security.</p>
           </div>
-        )}
+        ) : null}
 
         {recoveryCodes.length > 0 ? (
           <Callout tone="warning" title="Save these one-time recovery codes now.">

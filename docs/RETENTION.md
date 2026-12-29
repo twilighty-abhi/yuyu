@@ -11,10 +11,10 @@ no organisation, event or instance sees any change. Built on the
 
 | Where | Who | Setting | Values | Default |
 | --- | --- | --- | --- | --- |
-| Organisation → Settings → **Retention** | Owner (`org.retention`; admins read-only) | Guests' personal details | off, 3, 6, 12, 24, 36 months after an event ends | off |
+| Organisation → Settings → **Retention** | Owner (`org.retention`, after a sign-in within the last 10 minutes; admins read-only) | Guests' personal details | off, 3, 6, 12, 24, 36 months after an event ends | off |
 | | | Registration answers (may go sooner) | with the rest, 1, 3, 6, 12, 24, 36 months (never longer than the above) | with the rest |
 | | | Feedback free text | keep, 1, 3, 6, 12, 24, 36 months | keep |
-| Event → Settings → **Retention** | Owners and admins (`events.manage`) | A shorter period for this event | follow the organisation, 1 to 36 months (never longer than the organisation's) | follow |
+| Event → Settings → **Retention** | Owners and admins (`events.manage` and `guests.removeData`, which no custom role holds) | A shorter period for this event | follow the organisation, 1 to 36 months (never longer than the organisation's) | follow |
 | Super admin → Settings → **Retention** | Super-admin (MFA) | Longest any organisation may keep guests' details | no limit, 3 to 36 months | no limit |
 | | | Audit log | keep every entry, 12, 24, 36, 60, 84 months | keep |
 

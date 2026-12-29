@@ -16,6 +16,8 @@ import {
   MAX_SHIFTS_PER_EVENT,
   crewByDay,
   crewHoursReport,
+  DESK_SHIFT_ATTENDANCE_REFUSED,
+  deskMayChangeShiftAttendance,
   findClashes,
   isActiveStatus,
   recordedMinutes,
@@ -390,12 +392,31 @@ export type ShiftAttendanceAction = (typeof SHIFT_ATTENDANCE_ACTIONS)[number];
  * Check a crew member in to or out of a shift, or undo either. Conditional
  * updates make every action idempotent: a second check-in keeps the first
  * time, and a check-out needs a check-in (the CHECK constraint agrees).
+ *
+ * `surface: "desk"` is the check-in desk (CHECK_IN, resolved by the caller
+ * with `resolveVolunteerEvent(…, "desk")`): it may only check in or out of
+ * a shift happening now and undo a check-in it just made
+ * (`deskMayChangeShiftAttendance`); everything else needs the board's
+ * MANAGE_VOLUNTEERS. The default `"board"` must only be used after the
+ * `"manage"` check.
  */
-export async function setShiftAttendance(ctx: VolunteerContext, assignmentId: string, action: ShiftAttendanceAction, now: Date = new Date()): Promise<ShiftResult<{ name: string; shiftTitle: string; checkedInAt: string | null; checkedOutAt: string | null }>> {
+export async function setShiftAttendance(
+  ctx: VolunteerContext,
+  assignmentId: string,
+  action: ShiftAttendanceAction,
+  now: Date = new Date(),
+  surface: "board" | "desk" = "board",
+): Promise<ShiftResult<{ name: string; shiftTitle: string; checkedInAt: string | null; checkedOutAt: string | null }>> {
   const assignment = await findAssignment(ctx, assignmentId);
   if (!assignment) return fail("Assignment not found.", "NOT_FOUND");
   if (!isActiveStatus(assignment.status) && (action === "checkIn" || action === "checkOut")) return fail("This person is no longer on the shift.");
-  const where = { id: assignment.id, eventId: ctx.eventId };
+  if (surface === "desk" && !deskMayChangeShiftAttendance({ ...assignment, startsAt: assignment.shift.startsAt, endsAt: assignment.shift.endsAt }, action, now)) {
+    return fail(DESK_SHIFT_ATTENDANCE_REFUSED, "FORBIDDEN");
+  }
+  // The desk's undo only takes back the check-in it read, never a newer one.
+  const where = surface === "desk" && action === "undoCheckIn"
+    ? { id: assignment.id, eventId: ctx.eventId, checkedInAt: assignment.checkedInAt, checkedOutAt: null }
+    : { id: assignment.id, eventId: ctx.eventId };
   if (action === "checkIn") {
     await prisma.crewShiftAssignment.updateMany({ where: { ...where, checkedInAt: null }, data: { checkedInAt: now } });
   } else if (action === "checkOut") {

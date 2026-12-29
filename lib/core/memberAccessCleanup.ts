@@ -1,11 +1,12 @@
 import "server-only";
 
 import { ApiClientStatus, MembershipRole, WebhookDeliveryStatus, type Prisma } from "@prisma/client";
+import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
 import { enqueueMemberAccessNotices, type MemberAccessNoticePayload } from "@/lib/accountLifecycleMail";
 import { revokeMcpGrantsForMembership } from "@/lib/core/mcpConnections";
 import { deleteIntegrationConnection, INTEGRATION_DISCONNECT_TRANSACTION } from "@/lib/integrations/disconnect";
-import { removeCoOrganiserAccess, revokeInvitesCreatedBy, revokeInvitesForLostPermissions } from "@/lib/memberInviteCleanup";
+import { memberStillHolds, removeCoOrganiserAccess, revokeInvitesCreatedBy, revokeInvitesForLostPermissions } from "@/lib/memberInviteCleanup";
 import { CUSTOM_ROLE_GRANT_SELECT, hasOrgPermission, ORG_PERMISSIONS, type OrgPermission } from "@/lib/permissionCatalogue";
 import { WEBHOOK_CREATOR_LOST_ACCESS_REASON } from "@/lib/webhooks/eventTypes";
 import { webhookHostLabel } from "@/lib/webhooks/urlSafety";
@@ -219,6 +220,46 @@ export async function cleanUpLostPermissions(
   const lost = new Set(input.lost);
   const invitesRevoked = await revokeInvitesForLostPermissions(tx, input.organisationId, input.userIds, lost);
   return cleanUpConnections(tx, input, input.userIds, lost, invitesRevoked);
+}
+
+/**
+ * Permissions with a clean-up rule that a member can't hold through a custom
+ * role (`grantable: false`), so a diff of grantable permissions never shows
+ * them lost. `webhooks.manage` was grantable until 2026-12-29: a member who
+ * still answers for an endpoint from then (or from an earlier admin role
+ * whose clean-up predates it) loses it whenever a change leaves them without
+ * it. `after` is the person's effective set once the change is made.
+ */
+export function lostAfterChange(lost: Iterable<OrgPermission>, after: ReadonlySet<OrgPermission>): Set<OrgPermission> {
+  const result = new Set(lost);
+  if (!after.has("webhooks.manage")) result.add("webhooks.manage");
+  return result;
+}
+
+/**
+ * Send-time check (lib/webhooks/delivery.ts): an endpoint whose recorded
+ * creator no longer holds `webhooks.manage` in its organisation is paused
+ * through the same rule as a role change (`creator_lost_access`, audited,
+ * owners told) instead of delivering. Covers endpoints a custom-role holder
+ * created while the permission was grantable. True when the endpoint must
+ * not deliver now. Endpoints with no recorded creator are left alone.
+ */
+export async function pauseEndpointIfCreatorLostAccess(endpoint: { id: string; organisationId: string; createdByUserId: string | null }): Promise<boolean> {
+  const creatorId = endpoint.createdByUserId;
+  if (!creatorId) return false;
+  const key = { userId_organisationId: { userId: creatorId, organisationId: endpoint.organisationId } };
+  // The usual case answers from one read, without a transaction.
+  const current = await prisma.membership.findUnique({ where: key, include: { customRole: CUSTOM_ROLE_GRANT_SELECT } });
+  if (hasOrgPermission(current, "webhooks.manage")) return false;
+  return prisma.$transaction(async (tx) => {
+    // Under the creator's row lock, like role changes and removal.
+    if (await memberStillHolds(tx, creatorId, endpoint.organisationId, "webhooks.manage")) return false;
+    const stillTheirs = await tx.webhookEndpoint.findFirst({ where: { id: endpoint.id, organisationId: endpoint.organisationId, createdByUserId: creatorId }, select: { id: true } });
+    if (!stillTheirs) return false;
+    const member = await tx.membership.findUnique({ where: key, select: { id: true } });
+    await cleanUpLostPermissions(tx, { organisationId: endpoint.organisationId, userIds: [creatorId], lost: ["webhooks.manage"], reason: member ? "role_changed" : "removed", actorUserId: null });
+    return true;
+  }, MEMBERSHIP_CHANGE_TRANSACTION);
 }
 
 /**

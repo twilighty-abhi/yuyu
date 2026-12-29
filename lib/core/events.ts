@@ -208,6 +208,23 @@ export async function createEventForActor(
   }
 }
 
+const LIVE_AUDIENCE_ERROR = "Only people who can publish events can change who can see or register for a live event.";
+
+/**
+ * Whether a save changes the privacy or the public listing of a PUBLISHED
+ * event. Those decide who can find, open and register for it, so on a live
+ * event they need `events.publish` like the status itself
+ * (docs/PERMISSIONS.md); a draft's settings are editing.
+ */
+function changesLiveAudience(
+  current: { status: EventStatus; privacyType: EventPrivacyType; listedPublicly: boolean },
+  next: { privacyType: EventPrivacyType; listedPublicly?: boolean | null },
+): boolean {
+  if (current.status !== EventStatus.PUBLISHED) return false;
+  const listed = (privacyType: EventPrivacyType, value: boolean | null | undefined) => privacyType === EventPrivacyType.APPROVAL_REQUIRED && Boolean(value);
+  return next.privacyType !== current.privacyType || listed(next.privacyType, next.listedPublicly) !== listed(current.privacyType, current.listedPublicly);
+}
+
 export async function updateEventForUser(actorUserId: string | null, input: unknown): Promise<ActionResult> {
   return forSignedInUser(actorUserId, (actor) => updateEventForActor(actor, input));
 }
@@ -258,6 +275,11 @@ export async function updateEventForActor(actor: CoreActor, input: unknown): Pro
       error: "You do not have permission to change visibility.",
     };
   }
+  // On a live event, privacy and discovery decide who can see and register,
+  // so changing them is publishing too (events.publish). Drafts are unchanged.
+  if (actor.kind === "user" && changesLiveAudience(event, data) && !canPublishEvents(membership)) {
+    return { ok: false, error: LIVE_AUDIENCE_ERROR };
+  }
   // The form submits whole minutes. An unchanged time keeps the stored value
   // (seconds included); a changed start must not be in the past.
   const sameMinute = (a: Date, b: Date) => Math.floor(a.getTime() / 60_000) === Math.floor(b.getTime() / 60_000);
@@ -299,13 +321,14 @@ export async function updateEventForActor(actor: CoreActor, input: unknown): Pro
       // and per-day mode under FOR KEY SHARE (lib/checkInMutations.ts), which a
       // plain UPDATE doesn't block.
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${event.id} FOR UPDATE`;
-      const locked = await tx.event.findUnique({ where: { id: event.id }, select: { registrationMode: true, status: true, eventGroupId: true, capacity: true, entryMode: true, walkInPlaces: true, startDateTime: true, endDateTime: true, location: true, isOnline: true } });
+      const locked = await tx.event.findUnique({ where: { id: event.id }, select: { registrationMode: true, status: true, privacyType: true, listedPublicly: true, eventGroupId: true, capacity: true, entryMode: true, walkInPlaces: true, startDateTime: true, endDateTime: true, location: true, isOnline: true } });
       if (!locked) return "missing" as const;
       // An API client edits drafts only; re-checked here so a publish racing the edit wins.
       if (actor.kind === "apiClient" && locked.status !== EventStatus.DRAFT) return "notDraft" as const;
       // Re-checked against the locked status: a publish that landed after the
       // read above must not be undone by someone without events.publish.
       if (actor.kind === "user" && data.status !== locked.status && !canPublishEvents(membership)) return "visibility" as const;
+      if (actor.kind === "user" && changesLiveAudience(locked, data) && !canPublishEvents(membership)) return "audience" as const;
       // A grouped event stays individual, public or link-only (docs/EVENT_GROUPS.md).
       if (locked.eventGroupId && !isGroupCompatible({ privacyType: data.privacyType, registrationMode: teamSettings?.registrationMode ?? locked.registrationMode })) {
         return "grouped" as const;
@@ -420,6 +443,7 @@ export async function updateEventForActor(actor: CoreActor, input: unknown): Pro
     if (saved === "missing") return { ok: false, error: "Event not found." };
     if (saved === "notDraft") return { ok: false, error: API_DRAFT_ONLY_EDIT, code: "DRAFT_ONLY" };
     if (saved === "visibility") return { ok: false, error: "You do not have permission to change visibility." };
+    if (saved === "audience") return { ok: false, error: LIVE_AUDIENCE_ERROR };
     if (saved === "capacity")
       return {
         ok: false,

@@ -52,6 +52,8 @@ export type EventCapabilities = {
   canDownloadReports: boolean;
   /** "Compared with your other events" on the Analytics tab: organisation-wide numbers (`analytics.view`). */
   canCompareEvents: boolean;
+  /** Event → Settings → Retention: a shorter retention period (`events.manage` and `guests.removeData`, owners and admins). */
+  canSetEventRetention: boolean;
   /** Change the event address (`updateEventSlug`). */
   canChangeEventAddress: boolean;
   canCloneEvent: boolean;
@@ -155,6 +157,7 @@ export function eventCapabilities(
     canViewFeedbackResponses: isAdmin,
     canDownloadReports: org("analytics.view"),
     canCompareEvents: org("analytics.view"),
+    canSetEventRetention: isAdmin && org("guests.removeData"),
     canChangeEventAddress: isAdmin,
     // A clone is a new event, so it also needs events.create.
     canCloneEvent: isAdmin && org("events.create"),

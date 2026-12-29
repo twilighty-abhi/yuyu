@@ -29,7 +29,7 @@ import {
  * nothing. Nothing is removed sooner than 14 days after the owners were told.
  */
 
-export type RetentionResult<T = undefined> = { ok: true; data: T } | { ok: false; error: string; field?: RetentionSettingsError["field"] };
+export type RetentionResult<T = undefined> = { ok: true; data: T } | { ok: false; error: string; field?: RetentionSettingsError["field"]; reauthRequired?: boolean };
 
 class Refusal extends Error {
   constructor(message: string, readonly field?: RetentionSettingsError["field"]) {

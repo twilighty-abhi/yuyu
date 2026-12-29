@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Eraser } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/feedback/ToastProvider";
+import { useActionErrorToast } from "@/components/auth/useActionErrorToast";
 import { ConfirmationDialog } from "@/components/feedback/ConfirmationDialog";
 import { removeGroupPersonalDataAction } from "@/app/actions/event-groups";
 
@@ -24,11 +25,14 @@ export function describeRemoval(removed: { guardianDetails: number; consents: nu
 
 /**
  * Removes guardian details, minor flags, consent records and question answers
- * from every booking in an ended group, after a confirmation.
+ * from every booking in an ended group, after a confirmation. Owners and
+ * admins only, after a recent sign-in.
  */
 export function RemoveGroupPersonalDataButton({ organisationSlug, groupId, disabled }: { organisationSlug: string; groupId: string; disabled?: boolean }) {
   const router = useRouter();
   const { showToast } = useToast();
+  // A stale sign-in gets "Sign in again" (the action needs a recent one).
+  const showActionError = useActionErrorToast();
   const [open, setOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   return (
@@ -48,7 +52,7 @@ export function RemoveGroupPersonalDataButton({ organisationSlug, groupId, disab
             const res = await removeGroupPersonalDataAction({ organisationSlug, groupId });
             setOpen(false);
             if (!res.ok) {
-              showToast(res.error, "error");
+              showActionError(res);
               return;
             }
             showToast(describeRemoval(res.data), "success");

@@ -101,6 +101,8 @@ Both ways are always available in `TEAM` mode:
    are refused: the `attendeeKey` unique indexes, and under the event lock
    `findPersonRegistrationTx` (`lib/rsvpCore.ts`), so an address that already
    holds an account registration (in another team or solo) is refused too.
+   The refusal says the address is already registered: unlike the public
+   form, the leader's own roster would show it anyway (decided 2026-12-29).
    A team the organisers declined can't remove members or be disbanded from
    its team page: that would delete the declined registrations and let them
    register again. Organisers remove them from Guests if needed. On invite-only
@@ -220,6 +222,10 @@ to 30 characters).
   reject, promote from waitlist (all as one unit), rename, remove a member, move
   a member to another team (size rechecked, member takes the target team's
   status), and delete a team with the existing undo pattern where practical.
+  Once judging has started or results are published, deleting or renaming a
+  team whose project is in the competition, moving someone into it, and
+  removing or moving away its last member need `events.manage` as well
+  ([Hackathon judging](HACKATHON.md), [Permissions](PERMISSIONS.md)).
 - People view shows each RSVP's team. Filters gain "In a team" and "Solo".
   The People list is paged on the server (`ATTENDEES_PAGE_SIZE`, 50, newest
   first on a `createdAt, id` keyset, **Load more**) through

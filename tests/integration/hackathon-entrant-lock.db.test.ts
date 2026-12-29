@@ -10,12 +10,16 @@ import { prisma } from "@/lib/db";
 import { submitRsvpCore } from "@/lib/rsvpCore";
 import { hashTeamManageToken } from "@/lib/teamToken";
 import { cancelRsvpForUser } from "@/lib/core/rsvpCancel";
+import { deleteRsvpForUser } from "@/lib/core/rsvpAdmin";
+import { COMPETITION_ENTRY_NEEDS_JUDGING_MANAGER } from "@/lib/core/submissionLifecycle";
 import {
   addTeamMemberByLeader,
   disbandTeam,
   joinTeamByToken,
   joinTeamWithExistingRsvp,
   leaveTeam,
+  organiserDeleteTeam,
+  organiserMoveMember,
   organiserRenameTeam,
   renameTeam,
   resolveOrganiserEvent,
@@ -55,6 +59,7 @@ let organisationId = "";
 let organiserId = "";
 let judgeId = "";
 let soloUserId = "";
+let registrarId = "";
 let sequence = 0;
 
 async function createEvent(): Promise<Event> {
@@ -132,11 +137,13 @@ describe.sequential("hackathon entries lock when judging opens", () => {
     judgeId = judge.id;
     soloUserId = solo.id;
     await prisma.membership.create({ data: { userId: organiserId, organisationId, role: MembershipRole.ADMIN } });
+    // A co-organiser who runs the guest list but not judging (MANAGE_REGISTRATIONS on each event, below).
+    registrarId = (await prisma.user.create({ data: { name: "Lock registrar", email: `hack-lock-registrar-${suffix}@example.test`, emailVerified: new Date() } })).id;
   });
 
   afterAll(async () => {
     if (organisationId) await prisma.organisation.delete({ where: { id: organisationId } });
-    await prisma.user.deleteMany({ where: { id: { in: [organiserId, judgeId, soloUserId].filter(Boolean) } } });
+    await prisma.user.deleteMany({ where: { id: { in: [organiserId, judgeId, soloUserId, registrarId].filter(Boolean) } } });
     await prisma.$disconnect();
   });
 
@@ -220,6 +227,46 @@ describe.sequential("hackathon entries lock when judging opens", () => {
     if (!organiser) throw new Error("organiser context missing");
     expect(await organiserRenameTeam(organiser, teamId, "Renamed by organiser")).toMatchObject({ ok: true });
     expect((await prisma.team.findUniqueOrThrow({ where: { id: teamId } })).name).toBe("Renamed by organiser");
+  });
+
+  it("leaves an entry in the competition to judging managers: a registration manager can't delete, empty, move into or rename it", async () => {
+    const { event, teamId, submission } = await reviewedHackathon();
+    await prisma.eventCollaborator.create({ data: { eventId: event.id, userId: registrarId, permissions: [EventPermission.MANAGE_REGISTRATIONS] } });
+    const registrar = await resolveOrganiserEvent(registrarId, orgSlug, event.id);
+    const admin = await resolveOrganiserEvent(organiserId, orgSlug, event.id);
+    if (!registrar || !admin) throw new Error("organiser context missing");
+    const refused = { ok: false, error: COMPETITION_ENTRY_NEEDS_JUDGING_MANAGER };
+    const leader = await prisma.rSVP.findFirstOrThrow({ where: { teamId } });
+    const solo = await submitRsvpCore({ orgSlug, eventSlug: event.slug, guestEmail: `hack-lock-moved-${randomUUID().slice(0, 6)}@example.test`, name: "Moved", answers: {} }, { userId: null, team: { mode: "solo" } });
+    if (!solo.ok) throw new Error(solo.error);
+    const soloRsvp = await prisma.rSVP.findFirstOrThrow({ where: { eventId: event.id, teamId: null, guestName: "Moved" } });
+
+    expect(await organiserDeleteTeam(registrar, teamId)).toEqual(refused);
+    expect(await organiserRenameTeam(registrar, teamId, "Renamed by registrar")).toEqual(refused);
+    expect(await organiserMoveMember(registrar, { rsvpId: soloRsvp.id, targetTeamId: teamId })).toEqual(refused);
+    // Removing the team's only member would delete the team and its project.
+    expect(await deleteRsvpForUser(registrarId, { organisationSlug: orgSlug, eventId: event.id, rsvpId: leader.id })).toEqual(refused);
+    expect(await prisma.team.count({ where: { id: teamId } })).toBe(1);
+    expect(await prisma.judgeReview.count({ where: { submissionId: submission.id } })).toBe(1);
+
+    // Someone who manages judging can still do it, with the undo snapshot.
+    expect(await organiserRenameTeam(admin, teamId, "Renamed by admin")).toMatchObject({ ok: true });
+    expect(await organiserDeleteTeam(admin, teamId)).toMatchObject({ ok: true });
+    expect(await prisma.submission.count({ where: { id: submission.id } })).toBe(0);
+  });
+
+  it("lets a registration manager change a team before judging starts", async () => {
+    const event = await createEvent();
+    await prisma.eventCollaborator.create({ data: { eventId: event.id, userId: registrarId, permissions: [EventPermission.MANAGE_REGISTRATIONS] } });
+    const registered = await submitRsvpCore(
+      { orgSlug, eventSlug: event.slug, guestEmail: `hack-lock-early-${randomUUID().slice(0, 6)}@example.test`, name: "Early Leader", answers: {} },
+      { userId: null, team: { mode: "create", name: `Early ${randomUUID().slice(0, 6)}` } },
+    );
+    if (!registered.ok || !registered.data?.teamId) throw new Error("registration failed");
+    const registrar = await resolveOrganiserEvent(registrarId, orgSlug, event.id);
+    if (!registrar) throw new Error("organiser context missing");
+    expect(await organiserRenameTeam(registrar, registered.data.teamId, "Early renamed")).toMatchObject({ ok: true });
+    expect(await organiserDeleteTeam(registrar, registered.data.teamId)).toMatchObject({ ok: true });
   });
 
   it("refuses a solo entrant's cancellation once judging has started", async () => {

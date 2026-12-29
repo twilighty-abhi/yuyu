@@ -132,14 +132,16 @@ const AUDIT_FOR_ATTENDANCE: Record<ShiftAttendanceAction, string> = {
 
 /**
  * Check in, check out or undo either. `surface: "board"` needs
- * MANAGE_VOLUNTEERS; `surface: "desk"` needs CHECK_IN (the desk's rule).
+ * MANAGE_VOLUNTEERS; `surface: "desk"` needs CHECK_IN (the desk's rule) and
+ * reaches only a shift happening now, and the undo of a check-in it just
+ * made (`deskMayChangeShiftAttendance`, lib/crewShifts.ts).
  */
 export async function setCrewShiftAttendance(input: unknown): Promise<ActionResult<{ checkedInAt: string | null; checkedOutAt: string | null }>> {
   const schema = targetSchema.extend({ assignmentId: idSchema, action: z.enum(SHIFT_ATTENDANCE_ACTIONS), surface: z.enum(["board", "desk"]).default("board") });
   const surface = (typeof input === "object" && input && (input as { surface?: unknown }).surface === "desk") ? "desk" : "manage";
   const g = await gate(input, schema, surface);
   if (!g.ok) return g;
-  const result = await setShiftAttendance(g.ctx, g.data.assignmentId, g.data.action);
+  const result = await setShiftAttendance(g.ctx, g.data.assignmentId, g.data.action, new Date(), surface === "desk" ? "desk" : "board");
   if (!result.ok) return { ok: false, error: result.error };
   await audit(g.ctx, AUDIT_FOR_ATTENDANCE[g.data.action as ShiftAttendanceAction], { type: "CrewShiftAssignment", id: g.data.assignmentId }, { surface: g.data.surface });
   revalidateBoard(g.ctx);

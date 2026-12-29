@@ -250,6 +250,42 @@ describe("outbox delivery", () => {
     expect(mocks.deleteMany).toHaveBeenCalled();
   });
 
+  it("fails a message with no attempts left after the worker stopped while sending it, without sending it", async () => {
+    // Eight claims; the last was returned to the queue by stale-claim recovery (each claim counted an attempt).
+    mocks.eventFindFirst.mockResolvedValue({ id: "evt_1", slug: "event", organisationId: "org_1", organisation: { slug: "org" } });
+    mocks.findMany.mockResolvedValue([message({
+      attempts: 8,
+      payload: { to: "person@example.test", eventTitle: "Event", organisationName: "Org", orgSlug: "org", eventSlug: "event", expiresAt: "2035-01-01T00:00:00.000Z" },
+    })]);
+    await expect(deliverOutboxBatch()).resolves.toEqual({ sent: 0, failed: 1 });
+    expect(mocks.eventInvite).not.toHaveBeenCalled();
+    expect(mocks.updateMany).toHaveBeenLastCalledWith({
+      where: { id: "msg_1", status: OutboxStatus.PROCESSING, lockedAt: expect.any(Date) },
+      data: { status: OutboxStatus.FAILED, lockedAt: null, lastError: "Worker stopped while sending; no attempts left" },
+    });
+  });
+
+  it("deletes a ticket-bearing message instead when its attempts ran out the same way", async () => {
+    mocks.findMany.mockResolvedValue([message({
+      kind: "rsvp-confirmation",
+      attempts: 9,
+      payload: { to: "attendee@example.test", eventTitle: "Event", status: RsvpStatus.CONFIRMED, checkInToken: "ticket-secret" },
+    })]);
+    await expect(deliverOutboxBatch()).resolves.toEqual({ sent: 0, failed: 1 });
+    expect(mocks.rsvp).not.toHaveBeenCalled();
+    expect(mocks.deleteMany).toHaveBeenCalledWith({ where: { id: "msg_1", status: OutboxStatus.PROCESSING, lockedAt: expect.any(Date) } });
+  });
+
+  it("still sends a message on its last attempt after stale claims", async () => {
+    mocks.eventFindFirst.mockResolvedValue({ id: "evt_1", slug: "event", organisationId: "org_1", organisation: { slug: "org" } });
+    mocks.findMany.mockResolvedValue([message({
+      attempts: 7,
+      payload: { to: "person@example.test", eventTitle: "Event", organisationName: "Org", orgSlug: "org", eventSlug: "event", expiresAt: "2035-01-01T00:00:00.000Z" },
+    })]);
+    await expect(deliverOutboxBatch()).resolves.toEqual({ sent: 1, failed: 0 });
+    expect(mocks.eventInvite).toHaveBeenCalledTimes(1);
+  });
+
   it("quarantines a poison non-capability payload without retrying it eight times", async () => {
     mocks.findMany.mockResolvedValue([message({ kind: "event-invite", payload: { unexpected: "shape" } })]);
     await expect(deliverOutboxBatch()).resolves.toEqual({ sent: 0, failed: 1 });

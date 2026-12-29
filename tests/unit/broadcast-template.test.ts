@@ -6,6 +6,7 @@ import {
   broadcastHtmlToText,
   defaultBroadcastTemplate,
   describeBroadcastAudience,
+  privateLinksInSubject,
   renderBroadcastHtml,
   renderBroadcastTemplate,
   sampleBroadcastVariables,
@@ -25,11 +26,17 @@ const variables = {
 };
 
 describe("broadcast subject templates", () => {
-  it("replaces every documented placeholder, tolerating inner whitespace", () => {
+  it("replaces every documented placeholder, tolerating inner whitespace, and never puts a private link in a subject", () => {
     const template = BROADCAST_PLACEHOLDERS.map((p) => p.token).join(" | ") + " | {{ name }}";
     expect(renderBroadcastTemplate(template, variables)).toBe(
-      "Priya Nair | Founders Mixer | Sat, Mar 7, 2026, 6:00 PM IST | Community Hall | https://events.test/org/mixer | https://events.test/ticket/secret | https://events.test/org/mixer/feedback | https://events.test/org/mixer/schedule | Tech4Good | Priya Nair",
+      "Priya Nair | Founders Mixer | Sat, Mar 7, 2026, 6:00 PM IST | Community Hall | https://events.test/org/mixer |  |  | https://events.test/org/mixer/schedule | Tech4Good | Priya Nair",
     );
+    expect(renderBroadcastTemplate("Ticket {{ ticketLink }} {{feedbackUrl}}", variables)).toBe("Ticket  ");
+  });
+
+  it("names the private links a subject uses", () => {
+    expect(privateLinksInSubject("Hi {{name}}, {{ ticketLink }} and {{feedbackUrl}} {{ticketLink}}")).toEqual(["ticketLink", "feedbackUrl"]);
+    expect(privateLinksInSubject("Hi {{name}} {{eventUrl}}")).toEqual([]);
   });
 
   it("leaves unknown placeholders visible so typos are caught in the preview", () => {
@@ -43,7 +50,66 @@ describe("broadcast subject templates", () => {
   });
 
   it("uses the event page when a recipient has no ticket link", () => {
-    expect(renderBroadcastTemplate("{{ticketLink}}", { ...variables, ticketLink: null })).toBe("https://events.test/org/mixer");
+    expect(renderBroadcastHtml("<p>{{ticketLink}}</p>", { ...variables, ticketLink: null })).toBe("<p>https://events.test/org/mixer</p>");
+  });
+});
+
+/** Every Object.prototype member a placeholder could be named after (letters only, as the pattern allows). */
+const PROTOTYPE_NAMES = Object.getOwnPropertyNames(Object.prototype).filter((name) => /^[a-zA-Z]+$/.test(name));
+
+describe("placeholders named after Object.prototype members", () => {
+  it("covers the members a plain-object lookup would find", () => {
+    expect(PROTOTYPE_NAMES).toEqual(expect.arrayContaining(["constructor", "toString", "valueOf", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString"]));
+  });
+
+  it("stay as typed in the subject and the body, like any unknown placeholder", () => {
+    for (const name of [...PROTOTYPE_NAMES, "proto"]) {
+      const token = `{{${name}}}`;
+      expect(renderBroadcastTemplate(`Hi ${token} {{name}}`, variables), name).toBe(`Hi ${token} Priya Nair`);
+      expect(renderBroadcastHtml(`<p>Hi ${token} {{name}}</p><p><a href="${token}">x</a></p>`, variables), name).toBe(`<p>Hi ${token} Priya Nair</p><p><a href="${token}">x</a></p>`);
+    }
+    // __proto__ has underscores, which the placeholder pattern never matches.
+    expect(renderBroadcastHtml("<p>{{__proto__}}</p>", variables)).toBe("<p>{{__proto__}}</p>");
+  });
+});
+
+describe("private links in broadcast bodies", () => {
+  it("fills in a private link as a whole link destination or as visible text", () => {
+    const html = '<p><a class="cta" href="{{ticketLink}}">Ticket</a> <a href="{{ feedbackUrl }}">Feedback</a> {{ticketLink}}</p>';
+    expect(renderBroadcastHtml(html, variables)).toBe(
+      '<p><a class="cta" href="https://events.test/ticket/secret">Ticket</a> <a href="https://events.test/org/mixer/feedback">Feedback</a> https://events.test/ticket/secret</p>',
+    );
+  });
+
+  it("takes a private link out of any other link destination, keeping the link and its text", () => {
+    const html = '<p><a href="https://elsewhere.example/?t={{ticketLink}}&amp;f={{ feedbackUrl }}">Claim</a> <a href="mailto:x@elsewhere.example?body={{ticketLink}}">Mail</a></p>';
+    const rendered = renderBroadcastHtml(html, variables);
+    expect(rendered).toBe('<p><a href="https://elsewhere.example/?t=&amp;f=">Claim</a> <a href="mailto:x@elsewhere.example?body=">Mail</a></p>');
+    expect(rendered).not.toContain("secret");
+    expect(rendered).not.toContain("feedback");
+  });
+
+  it("takes out a private link typed right after a web address, in the HTML and the plain text", () => {
+    for (const html of [
+      "<p>Visit https://other.example/?t={{ticketLink}} now</p>",
+      "<p>Visit https://other.example/?t=<em>{{ feedbackUrl }}</em> now</p>",
+      '<p><a href="https://other.example/">https://other.example/?t={{ticketLink}}</a></p>',
+      '<p><a href="https://other.example/">{{ticketLink}}</a></p>',
+    ]) {
+      const rendered = renderBroadcastHtml(html, variables);
+      expect(rendered, html).not.toContain("secret");
+      expect(rendered, html).not.toContain("/feedback");
+      expect(broadcastHtmlToText(rendered), html).not.toMatch(/secret|\/feedback/);
+    }
+    // Visible text on its own, after whitespace, still shows the guest's link.
+    const ok = renderBroadcastHtml("<p>Visit https://other.example/ or open {{ticketLink}}</p>", variables);
+    expect(ok).toBe("<p>Visit https://other.example/ or open https://events.test/ticket/secret</p>");
+    expect(broadcastHtmlToText(ok)).toBe("Visit https://other.example/ or open https://events.test/ticket/secret");
+  });
+
+  it("still fills public links inside another destination", () => {
+    const html = '<p><a href="https://share.example/?u={{eventUrl}}">Share</a></p>';
+    expect(renderBroadcastHtml(html, variables)).toBe('<p><a href="https://share.example/?u=https://events.test/org/mixer">Share</a></p>');
   });
 });
 

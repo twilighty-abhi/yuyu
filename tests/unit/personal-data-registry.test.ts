@@ -8,6 +8,8 @@ import { personalEntries, policyRetentionHandlers } from "@/lib/personalData/run
 import { RETENTION_STAGES, type RetentionTargetKind } from "@/lib/retention/policy";
 import type { GroupRetentionCounter, ModelName, PersonalEntry, RegistryEntry } from "@/lib/personalData/types";
 import { API_PERSONAL_DATA_SCOPES, API_SCOPES } from "@/lib/api/v1/scopes";
+import { OUTBOX_KINDS_ABOUT_REGISTRATIONS } from "@/lib/personalData/anonymise";
+import { OUTBOX_KIND_CATEGORIES } from "@/lib/email/categories";
 
 /*
  * The personal data registry against the Prisma schema (DMMF): every model
@@ -125,9 +127,22 @@ describe("personal data registry: anonymise", () => {
     for (const [name, entry] of personal) {
       const rule = entry.anonymise;
       if (!("target" in rule)) continue;
+      // A model no foreign key reaches says how its rows are found instead (OutboxMessage, by its payload).
+      if (rule.matchedBy !== undefined) {
+        expect(rule.matchedBy.trim(), name).not.toBe("");
+        expect(relationsTo(name, "RSVP").length + relationsTo(name, "PassBooking").length, `${name} has a foreign key: drop matchedBy`).toBe(0);
+        continue;
+      }
       if (rule.target === "registration") expect(name === "RSVP" || relationsTo(name, "RSVP").length > 0, `${name} is not keyed by a registration`).toBe(true);
       if (rule.target === "booking") expect(name === "PassBooking" || relationsTo(name, "PassBooking").length > 0, `${name} is not keyed by a booking`).toBe(true);
     }
+  });
+
+  it("deletes only real, guest-facing outbox kinds when anonymising registrations", () => {
+    for (const kind of OUTBOX_KINDS_ABOUT_REGISTRATIONS) expect(Object.keys(OUTBOX_KIND_CATEGORIES), kind).toContain(kind);
+    // Staff mail the same account gets about the event is not about the registration.
+    expect(OUTBOX_KINDS_ABOUT_REGISTRATIONS).not.toContain("event-broadcast-test");
+    expect(OUTBOX_KINDS_ABOUT_REGISTRATIONS).not.toContain("crew-removed-notice");
   });
 
   it("gives every personal model that hangs off a registration or booking an explicit rule", () => {

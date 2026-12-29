@@ -85,7 +85,18 @@ export type AnonymiseTarget = "registration" | "booking";
 export type AnonymiseHandler = (client: PersonalDataClient, ids: readonly string[], now: Date) => Promise<number>;
 
 export type AnonymiseRule =
-  | { target: AnonymiseTarget; run: AnonymiseHandler; note: string }
+  | {
+      target: AnonymiseTarget;
+      run: AnonymiseHandler;
+      note: string;
+      /**
+       * Set for a model no foreign key ties to the registration or booking:
+       * how its rows are found instead. Such a handler runs before the
+       * target's other handlers, while the rows still hold the person's
+       * name and address.
+       */
+      matchedBy?: string;
+    }
   /** The rows stay as they are when their registration or booking is anonymised. */
   | { action: "keep"; reason: string }
   /** Not reached from a registration or booking. */

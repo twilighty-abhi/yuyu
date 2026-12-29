@@ -180,7 +180,7 @@ the contributing guide):
 - [Developer docs](https://yuyu-wiki.hi-480.workers.dev/): the developer wiki, which explains Yuyu's architecture, features, APIs, design system, deployment and testing
 - [Code of Conduct](CODE_OF_CONDUCT.md)
 
-Please report security issues privately to the maintainers, never in a public issue, discussion or pull request (see the [contributing guide](CONTRIBUTING.md#security-issues)).
+Please report security issues privately to the maintainers through GitHub's private vulnerability reporting ([report a vulnerability](https://github.com/twilighty-abhi/yuyu/security/advisories/new)), never in a public issue, discussion or pull request (see the [contributing guide](CONTRIBUTING.md#security-issues)).
 
 ## License
 

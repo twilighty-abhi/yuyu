@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { securityTxt, SECURITY_CONTACT_URL } from "@/lib/securityTxt";
+import { parseSecurityContact, securityTxt, SECURITY_CONTACT_URL } from "@/lib/securityTxt";
 import { GET } from "@/app/.well-known/security.txt/route";
 
 describe("/.well-known/security.txt", () => {
@@ -25,7 +25,19 @@ describe("/.well-known/security.txt", () => {
   });
 
   it("leaves Canonical out without a usable public address", () => {
-    for (const base of [undefined, "", "not a url", "javascript:alert(1)"]) expect(securityTxt(base, now)).not.toContain("Canonical:");
+    for (const base of [undefined, "", "not a url", "javascript:alert(1)", "http://events.example.test"]) expect(securityTxt(base, now)).not.toContain("Canonical:");
+  });
+
+  it("lets an operator publish their own contact, https or mailto only", () => {
+    const own = securityTxt("https://events.example.test", now, " https://security.example.org/report ");
+    expect(own).toContain("Contact: https://security.example.org/report\n");
+    expect(own).not.toContain(SECURITY_CONTACT_URL);
+    expect(own).not.toContain("Policy:");
+    expect(securityTxt(undefined, now, "mailto:security@example.org")).toContain("Contact: mailto:security@example.org\n");
+    for (const bad of ["", "   ", "http://security.example.org", "https://user:pw@example.org/", "javascript:alert(1)", "mailto:not an address", "security@example.org", "https://ex ample.org"]) {
+      expect(parseSecurityContact(bad), bad).toBeNull();
+      expect(securityTxt(undefined, now, bad)).toContain(`Contact: ${SECURITY_CONTACT_URL}\n`);
+    }
   });
 
   it("is served as plain text", async () => {

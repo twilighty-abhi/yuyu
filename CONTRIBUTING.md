@@ -28,8 +28,10 @@ discussion or pull request.
 ## Security issues
 
 Please **don't** report a vulnerability in a public issue, discussion or pull
-request. Report it privately to the maintainers, and give them time to fix it
-before you disclose it. Include the affected page, route or component, the
+request. Report it privately to the maintainers through GitHub's private
+vulnerability reporting: [report a vulnerability](https://github.com/twilighty-abhi/yuyu/security/advisories/new)
+(the repository's **Security** tab, **Report a vulnerability**). Give them
+time to fix it before you disclose it. Include the affected page, route or component, the
 steps to reproduce it and the impact, and never include real secrets, tokens or
 personal data. The security model is described in
 [docs/SECURITY.md](docs/SECURITY.md).

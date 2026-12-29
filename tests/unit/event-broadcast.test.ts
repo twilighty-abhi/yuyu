@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/db", () => ({ prisma: {} }));
 
-import { broadcastRecipientWhere, resolveBroadcastRecipients, rsvpMatchesBroadcastAudience, sanitizeBroadcastHtml } from "@/lib/eventBroadcast";
+import { broadcastRecipientWhere, resolveBroadcastRecipients, rsvpMatchesBroadcastAudience, sanitizeBroadcastHtml, sanitizeBroadcastHtmlWithIssues } from "@/lib/eventBroadcast";
 
 describe("broadcast audience selection", () => {
   it("builds a tenant-scoped predicate for each attendance filter", () => {
@@ -93,6 +93,15 @@ describe("broadcast HTML sanitising", () => {
     const html = '<p onclick="x()" style="color:red">Hi<script>alert(1)</script><img src="x" onerror="alert(1)"></p><p><a href="javascript:alert(1)">bad</a><a href="{{nope}}">unknown</a></p><iframe src="https://evil.test"></iframe>';
     const clean = sanitizeBroadcastHtml(html);
     expect(clean).toBe("<p>Hi</p><p><a>bad</a><a>unknown</a></p>");
+  });
+
+  it("takes a private link out of a longer link destination and reports it", () => {
+    const html = '<p><a href="https://elsewhere.example/?t={{ticketLink}}">Claim</a> <a href="mailto:x@elsewhere.example?body={{ feedbackUrl }}">Mail</a> <a href="https://share.example/?u={{eventUrl}}">Share</a> <a class="cta" href="{{ticketLink}}">Ticket</a></p>';
+    expect(sanitizeBroadcastHtmlWithIssues(html)).toEqual({
+      html: '<p><a href="https://elsewhere.example/?t=">Claim</a> <a href="mailto:x@elsewhere.example?body=">Mail</a> <a href="https://share.example/?u={{eventUrl}}">Share</a> <a class="cta" href="{{ticketLink}}">Ticket</a></p>',
+      removedPrivateLinks: ["ticketLink", "feedbackUrl"],
+    });
+    expect(sanitizeBroadcastHtmlWithIssues('<p><a href="{{ticketLink}}">Ticket</a> {{ticketLink}}</p>').removedPrivateLinks).toEqual([]);
   });
 
   it("keeps links whose scheme is written in capitals", () => {

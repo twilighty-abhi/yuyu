@@ -19,7 +19,7 @@ import type { ActionResult } from "@/app/actions/org";
 import { flattenZodErrors } from "@/app/actions/utils";
 import { recordAuditEvent } from "@/lib/audit";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
-import { broadcastBrandFor, broadcastBrandSelect, broadcastEventUrl, resolveBroadcastRecipients, sanitizeBroadcastHtml } from "@/lib/eventBroadcast";
+import { broadcastBrandFor, broadcastBrandSelect, broadcastEventUrl, resolveBroadcastRecipients, sanitizeBroadcastHtml, sanitizeBroadcastHtmlWithIssues } from "@/lib/eventBroadcast";
 import { broadcastHtmlToText, renderBroadcastHtml, renderBroadcastTemplate, sampleBroadcastVariables } from "@/lib/broadcastTemplate";
 import { buildBroadcastEmail } from "@/lib/email";
 import { enqueueEventBroadcastRecipients, enqueueEventBroadcastTest } from "@/lib/outbox";
@@ -44,9 +44,18 @@ async function requireBroadcastContext(userId: string, organisationSlug: string,
   return { ok: true, org, event };
 }
 
-/** Editor output is reduced to the supported subset; an empty result means the organiser only entered formatting. */
+/**
+ * Editor output is reduced to the supported subset; an empty result means the
+ * organiser only entered formatting. A private link placed inside another
+ * address is refused, so the organiser sees why rather than a changed link
+ * ("Check the …" reads as an invalid request on the mobile API).
+ */
 function cleanBody(body: string): { ok: true; body: string } | { ok: false; error: string } {
-  const sanitized = sanitizeBroadcastHtml(body);
+  const { html: sanitized, removedPrivateLinks } = sanitizeBroadcastHtmlWithIssues(body);
+  if (removedPrivateLinks.length > 0) {
+    const token = `{{${removedPrivateLinks[0]}}}`;
+    return { ok: false, error: `Check the links: ${token} is each guest's private link, so use it as a whole link (${token} on its own) or as text, not inside another address.` };
+  }
   if (!broadcastHtmlToText(sanitized).trim()) return { ok: false, error: "The message is empty." };
   return { ok: true, body: sanitized };
 }

@@ -61,6 +61,8 @@ The message toolbar has bold, italic, headings, bulleted and numbered lists, quo
 
 In the subject you can use `{{name}}`, `{{event}}`, `{{eventDate}}` and `{{organisation}}`.
 
+`{{ticketLink}}` and `{{feedbackUrl}}` are each guest's own private links. Use them as a whole link, such as a button or link whose address is just the placeholder, or as text. Yuyu won't preview, test or send an email that puts one inside another web address (for example `https://example.com/?ticket={{ticketLink}}`), because that would hand the guest's ticket to that site.
+
 ## Designs and preview
 
 **Design** frames the same message in one of five looks: **Classic**, **Minimal**, **Accent band** (in the event's colour), **Photo header** (using the event's cover photo, so it needs a cover) and **Letter**. The preview is the real email, filled in with sample details, and you can switch between **Phone** and **Desktop** widths.

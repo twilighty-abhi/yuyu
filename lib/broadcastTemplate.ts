@@ -30,6 +30,17 @@ export type BroadcastPlaceholder = (typeof BROADCAST_PLACEHOLDERS)[number]["toke
 /** Placeholders that may be used as a link or button destination. */
 export const BROADCAST_URL_PLACEHOLDERS = ["ticketLink", "eventUrl", "feedbackUrl", "scheduleUrl"] as const;
 
+/**
+ * Placeholders that can carry a recipient's own private link: the ticket or
+ * pass page, and the feedback link with the ticket token. As in organisation
+ * email templates (docs/EMAIL_TEMPLATES.md), one may only be a whole link
+ * destination (`href="{{ticketLink}}"`) or visible text, never part of
+ * another address, where it would hand the token to that site.
+ */
+export const BROADCAST_PRIVATE_PLACEHOLDERS = ["ticketLink", "feedbackUrl"] as const;
+
+const PRIVATE_PLACEHOLDER_NAMES: ReadonlySet<string> = new Set(BROADCAST_PRIVATE_PLACEHOLDERS);
+
 export type BroadcastVariables = {
   name?: string | null;
   event: string;
@@ -63,18 +74,23 @@ function cleanName(value?: string | null) {
   return emailSafePersonName(value?.replace(CONTROL_CHARACTERS, "")) ?? "there";
 }
 
-function resolveValues(variables: BroadcastVariables): Record<string, string> {
-  return {
-    name: cleanName(variables.name),
-    event: variables.event,
-    eventDate: variables.eventDate,
-    location: variables.location,
-    eventUrl: variables.eventUrl,
-    ticketLink: variables.ticketLink || variables.eventUrl,
-    feedbackUrl: variables.feedbackUrl,
-    scheduleUrl: variables.scheduleUrl,
-    organisation: variables.organisation,
-  };
+/**
+ * Each placeholder's value, by name. A Map, never a plain object: a token
+ * named after an Object.prototype member (`{{constructor}}`, `{{toString}}`)
+ * is unknown like any typo and stays as typed.
+ */
+function resolveValues(variables: BroadcastVariables): ReadonlyMap<string, string> {
+  return new Map([
+    ["name", cleanName(variables.name)],
+    ["event", variables.event],
+    ["eventDate", variables.eventDate],
+    ["location", variables.location],
+    ["eventUrl", variables.eventUrl],
+    ["ticketLink", variables.ticketLink || variables.eventUrl],
+    ["feedbackUrl", variables.feedbackUrl],
+    ["scheduleUrl", variables.scheduleUrl],
+    ["organisation", variables.organisation],
+  ]);
 }
 
 export function escapeBroadcastHtml(value: string) {
@@ -86,19 +102,43 @@ export function renderBroadcastTemplate(template: string, variables: BroadcastVa
   const values = resolveValues(variables);
   return template
     .replace(CONTROL_CHARACTERS, "")
-    .replace(PLACEHOLDER_PATTERN, (match, key: string) => (key in values ? values[key]! : match));
+    .replace(PLACEHOLDER_PATTERN, (match, key: string) => values.get(key) ?? match);
 }
+
+/** A whole attribute value that is one placeholder, such as `href="{{ticketLink}}"`. */
+const WHOLE_ATTRIBUTE_PLACEHOLDER = /^\{\{\s*([a-zA-Z]+)\s*\}\}$/;
 
 /**
  * Replace placeholders inside already-sanitised HTML. Every value is
  * HTML-escaped, which is correct both for text nodes and for `href` attribute
  * values, so one pass covers `<a href="{{ticketLink}}">` and `Hello {{name}}`.
+ *
+ * Inside a tag, a private link (BROADCAST_PRIVATE_PLACEHOLDERS) is filled in
+ * only as a whole attribute value; anywhere else in a tag it is removed, so a
+ * message saved before the editor refused it (`href="https://example.com/?t={{ticketLink}}"`)
+ * still sends, with that link pointing where it says and no token in it.
  */
 export function renderBroadcastHtml(html: string, variables: BroadcastVariables): string {
   const values = resolveValues(variables);
+  const fill = (match: string, key: string) => {
+    const value = values.get(key);
+    return value === undefined ? match : escapeBroadcastHtml(value);
+  };
+  const fillInTag = (match: string, key: string) => (PRIVATE_PLACEHOLDER_NAMES.has(key) ? "" : fill(match, key));
   return html
     .replace(CONTROL_CHARACTERS, "")
-    .replace(PLACEHOLDER_PATTERN, (match, key: string) => (key in values ? escapeBroadcastHtml(values[key]!) : match));
+    // A tag, or the text up to the next one (sanitised HTML escapes "<" and ">" everywhere else).
+    .replace(/<[^<>]*>|[^<]+|</g, (segment) => {
+      if (segment.length < 2 || segment[0] !== "<" || !segment.endsWith(">")) return segment.replace(PLACEHOLDER_PATTERN, fill);
+      // Inside a tag: each quoted attribute value, then whatever is outside quotes.
+      return segment.replace(/"([^"]*)"|'([^']*)'|[^"']+|["']/g, (part, double: string | undefined, single: string | undefined) => {
+        const inner = double ?? single;
+        if (inner === undefined) return part.replace(PLACEHOLDER_PATTERN, fillInTag);
+        const quote = double !== undefined ? '"' : "'";
+        const whole = WHOLE_ATTRIBUTE_PLACEHOLDER.exec(inner);
+        return `${quote}${whole ? fill(inner, whole[1]!) : inner.replace(PLACEHOLDER_PATTERN, fillInTag)}${quote}`;
+      });
+    });
 }
 
 const NAMED_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };

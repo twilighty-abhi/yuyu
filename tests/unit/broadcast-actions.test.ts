@@ -200,6 +200,15 @@ describe("event broadcast actions", () => {
     expect(mocks.broadcastCreate).not.toHaveBeenCalled();
   });
 
+  it("refuses a private link inside another address, in the send, the test and the preview", async () => {
+    const body = '<p>Hi</p><p><a href="https://elsewhere.example/?t={{ticketLink}}">Claim</a></p>';
+    const error = "Check the links: {{ticketLink}} is each guest's private link, so use it as a whole link ({{ticketLink}} on its own) or as text, not inside another address.";
+    await expect(sendEventBroadcast({ ...baseInput, body })).resolves.toEqual({ ok: false, error });
+    await expect(sendEventBroadcastTest({ ...baseInput, body })).resolves.toEqual({ ok: false, error });
+    await expect(previewEventBroadcast({ ...baseInput, body })).resolves.toEqual({ ok: false, error });
+    expect(mocks.broadcastCreate).not.toHaveBeenCalled();
+  });
+
   it("previews the exact email with sample values and the event's own links", async () => {
     const result = await previewEventBroadcast(baseInput);
     expect(result.ok).toBe(true);

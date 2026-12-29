@@ -1,7 +1,7 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { postOpsWebhook } from "@/lib/opsWebhookTransport";
+import { alwaysRefusedOpsAddress, checkOpsWebhookUrl, OPS_WEBHOOK_REFUSED_ADDRESS_ERROR, postOpsWebhook } from "@/lib/opsWebhookTransport";
 import { setWebhookResolverForTests } from "@/lib/webhooks/urlSafety";
 
 /*
@@ -66,6 +66,34 @@ describe("postOpsWebhook", () => {
     const result = await postOpsWebhook(`http://alerts.example.test:${port}/hooks/x`, JSON.stringify({ text: "hello" }));
     expect(result).toEqual({ ok: true });
     expect(received).toEqual([{ host: `alerts.example.test:${port}`, contentType: "application/json", body: '{"text":"hello"}' }]);
+  });
+
+  it("keeps link-local addresses, and loopback in production, refused even with private targets allowed", async () => {
+    vi.stubEnv("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS", "1");
+    for (const url of ["https://169.254.169.254/latest/meta-data", "https://[fe80::1]/hooks", "https://[::ffff:169.254.169.254]/x"]) {
+      expect(checkOpsWebhookUrl(url), url).toEqual({ ok: false, error: OPS_WEBHOOK_REFUSED_ADDRESS_ERROR });
+    }
+    // A private address is what the switch is for.
+    expect(checkOpsWebhookUrl("https://10.0.0.5:8065/hooks/x")).toEqual({ ok: true, url: "https://10.0.0.5:8065/hooks/x" });
+    // A name that resolves to a link-local address is refused before connecting.
+    setWebhookResolverForTests(async () => [{ address: "169.254.169.254", family: 4 }]);
+    expect(await postOpsWebhook("https://metadata.example.test/x", "{}")).toEqual({ ok: false, error: OPS_WEBHOOK_REFUSED_ADDRESS_ERROR });
+    setWebhookResolverForTests(async () => [{ address: "fe80::1", family: 6 }]);
+    expect(await postOpsWebhook("https://link.example.test/x", "{}")).toEqual({ ok: false, error: OPS_WEBHOOK_REFUSED_ADDRESS_ERROR });
+    expect(received).toHaveLength(0);
+    // Production: loopback too, by literal and by name (resolved addresses go through
+    // the same alwaysRefusedOpsAddress, covered below).
+    vi.stubEnv("NODE_ENV", "production");
+    for (const url of ["https://127.0.0.1/hooks", "https://[::1]/hooks", "https://localhost/hooks", "https://0.0.0.0/hooks"]) {
+      expect(checkOpsWebhookUrl(url), url).toEqual({ ok: false, error: OPS_WEBHOOK_REFUSED_ADDRESS_ERROR });
+    }
+  });
+
+  it("classifies the always-refused addresses", () => {
+    for (const address of ["169.254.0.1", "169.254.169.254", "fe80::1", "febf::1", "[fe80::1%eth0]", "::ffff:169.254.1.1"]) expect(alwaysRefusedOpsAddress(address, false), address).toBe(true);
+    for (const address of ["127.0.0.1", "::1", "10.0.0.1", "fd00::1", "192.168.1.1", "fec0::1"]) expect(alwaysRefusedOpsAddress(address, false), address).toBe(false);
+    for (const address of ["127.0.0.1", "127.8.8.8", "::1", "::", "0.0.0.0", "::ffff:127.0.0.1"]) expect(alwaysRefusedOpsAddress(address, true), address).toBe(true);
+    expect(alwaysRefusedOpsAddress("10.0.0.1", true)).toBe(false);
   });
 
   it("does not follow a redirect and reports the status", async () => {

@@ -4,6 +4,7 @@ import http from "node:http";
 import https from "node:https";
 import net from "node:net";
 import {
+  parseIpv6,
   parseWebhookUrl,
   pinnedLookup,
   resolveWebhookTarget,
@@ -25,7 +26,10 @@ import {
  * address rules with OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS=1. It is read from
  * the server's environment, which only the operator controls, and honoured
  * in production. WEBHOOKS_ALLOW_PRIVATE_TARGETS (development and tests)
- * lifts them too.
+ * lifts them too. Either switch lifts only what a chat server on a private
+ * network needs: link-local addresses (169.254.0.0/16, which holds cloud
+ * metadata services, and fe80::/10) stay refused, and so do loopback and
+ * `localhost` in production (alwaysRefusedOpsAddress).
  */
 
 const REQUEST_TIMEOUT_MS = 5_000;
@@ -37,8 +41,43 @@ export function opsWebhookPrivateTargetsAllowed(env: NodeJS.ProcessEnv = process
 
 export type OpsWebhookUrlCheck = { ok: true; url: string } | { ok: false; error: string };
 
+function ipv4Octets(address: string): number[] | null {
+  if (net.isIP(address) !== 4) return null;
+  return address.split(".").map(Number);
+}
+
+/**
+ * Addresses the alerts webhook never reaches, even with private targets
+ * allowed: link-local IPv4 and IPv6 (also IPv4-mapped), and in production
+ * loopback and the unspecified address.
+ */
+export function alwaysRefusedOpsAddress(raw: string, production = process.env.NODE_ENV === "production"): boolean {
+  const address = raw.trim().replace(/^\[|\]$/g, "").split("%")[0]!;
+  let v4 = ipv4Octets(address);
+  if (!v4) {
+    const groups = parseIpv6(address);
+    if (!groups) return false;
+    const mapped = groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff;
+    if (mapped) v4 = [groups[6]! >> 8, groups[6]! & 0xff, groups[7]! >> 8, groups[7]! & 0xff];
+    else {
+      if ((groups[0]! & 0xffc0) === 0xfe80) return true;
+      const allZeroHead = groups.slice(0, 7).every((group) => group === 0);
+      return production && allZeroHead && (groups[7] === 0 || groups[7] === 1);
+    }
+  }
+  if (v4[0] === 169 && v4[1] === 254) return true;
+  return production && (v4[0] === 127 || v4[0] === 0);
+}
+
+function alwaysRefusedOpsHost(host: string, production: boolean) {
+  const name = host.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+  if (net.isIP(name.split("%")[0]!)) return alwaysRefusedOpsAddress(name, production);
+  return production && (name === "localhost" || name.endsWith(".localhost"));
+}
+
 const PRIVATE_TARGET_HINT = "For a chat server on your own network, set OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS=1 on the server.";
 export const OPS_WEBHOOK_PRIVATE_TARGET_ERROR = `Alerts can only be sent to a public host. ${PRIVATE_TARGET_HINT}`;
+export const OPS_WEBHOOK_REFUSED_ADDRESS_ERROR = "Alerts are never sent to a link-local address, or to a loopback address in production.";
 
 /**
  * Checks a webhook URL without touching the network: https (http only
@@ -58,6 +97,7 @@ export function checkOpsWebhookUrl(value: string): OpsWebhookUrlCheck {
     return { ok: false, error: `${parsed.error} ${PRIVATE_TARGET_HINT}` };
   }
   if (production && !parsed.url.startsWith("https:")) return { ok: false, error: invalid };
+  if (allowPrivate && alwaysRefusedOpsHost(parsed.host, production)) return { ok: false, error: OPS_WEBHOOK_REFUSED_ADDRESS_ERROR };
   return { ok: true, url: parsed.url };
 }
 
@@ -85,6 +125,8 @@ export async function postOpsWebhook(rawUrl: string, body: string): Promise<OpsW
   } catch (error) {
     return error instanceof WebhookTargetBlockedError ? { ok: false, error: OPS_WEBHOOK_PRIVATE_TARGET_ERROR } : unreachable;
   }
+  // Private targets allowed: a name may still resolve to a link-local (or, in production, loopback) address.
+  if (addresses.some((entry) => alwaysRefusedOpsAddress(entry.address))) return { ok: false, error: OPS_WEBHOOK_REFUSED_ADDRESS_ERROR };
   const target = new URL(checked.url);
   const hostname = target.hostname.replace(/^\[|\]$/g, "");
   const isHttps = target.protocol === "https:";

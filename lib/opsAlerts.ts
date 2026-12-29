@@ -7,7 +7,7 @@ import { prisma } from "@/lib/db";
 import { decryptInstanceConfigSecret } from "@/lib/instanceConfigSecrets";
 import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
 import { isNulCharacterDatabaseError } from "@/lib/nulCharacterDatabase";
-import { checkOpsWebhookUrl, postOpsWebhook } from "@/lib/opsWebhookTransport";
+import { checkOpsWebhookUrl, OPS_WEBHOOK_REFUSED_ADDRESS_ERROR, postOpsWebhook } from "@/lib/opsWebhookTransport";
 import { describeOperationalError, redactSensitiveText } from "@/lib/redactSensitiveText";
 
 /**
@@ -353,7 +353,13 @@ async function post(url: string, text: string): Promise<OpsWebhookResult> {
  */
 function noteRefusedTarget(error: string) {
   const s = state();
-  if (s.refusedTargetLogged || !error.includes("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS")) return;
+  if (s.refusedTargetLogged) return;
+  if (error === OPS_WEBHOOK_REFUSED_ADDRESS_ERROR) {
+    s.refusedTargetLogged = true;
+    console.error("[ops alerts] the saved alert webhook is on a link-local address (or loopback in production), which is never allowed; alerts are not sent. Use the chat server's own address.");
+    return;
+  }
+  if (!error.includes("OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS")) return;
   s.refusedTargetLogged = true;
   console.error("[ops alerts] the saved alert webhook is on a private or reserved address, or a port other than 443 or 8443; alerts are not sent. Use a public https URL, or set OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS=1 for a chat server on your own network.");
 }

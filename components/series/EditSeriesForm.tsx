@@ -26,8 +26,11 @@ const timezones = [
 export function EditSeriesForm(props: {
   organisationSlug: string;
   series: Pick<EventSeries, "id" | "title" | "description" | "recurrenceRule" | "timezone" | "capacity" | "status" | "privacyType">;
+  /** Holds `events.publish`. Without it, a live series' audience is read-only (the server refuses a change too). */
+  canPublish?: boolean;
 }) {
-  const { organisationSlug, series } = props;
+  const { organisationSlug, series, canPublish = true } = props;
+  const audienceLocked = !canPublish && series.status === EventStatus.PUBLISHED;
   const router = useRouter();
   const { showToast } = useToast();
   const [error, setError] = useState<string | null>(null);
@@ -69,9 +72,10 @@ export function EditSeriesForm(props: {
             timezone: String(fd.get("timezone") ?? "UTC"),
             capacity: capacityRaw,
             status: String(fd.get("status") ?? EventStatus.DRAFT) as EventStatus,
-            privacyType: String(
+            // A disabled field isn't in the form data: keep the series' own audience.
+            privacyType: audienceLocked ? series.privacyType : (String(
               fd.get("privacyType") ?? EventPrivacyType.PUBLIC,
-            ) as EventPrivacyType,
+            ) as EventPrivacyType),
           });
           if (!res.ok) {
             setError(res.error);
@@ -114,8 +118,8 @@ export function EditSeriesForm(props: {
             <option value={EventStatus.PUBLISHED}>Published</option>
           </Dropdown>
         </Field>
-        <Field label="Audience">
-          <Dropdown name="privacyType" defaultValue={series.privacyType}>
+        <Field label="Audience" helperText={audienceLocked ? "Only people who can publish events can change who can see a live series." : undefined}>
+          <Dropdown name="privacyType" defaultValue={series.privacyType} disabled={audienceLocked}>
             <option value={EventPrivacyType.PUBLIC}>Public</option>
             <option value={EventPrivacyType.HIDDEN_LINK}>Hidden link</option>
             <option value={EventPrivacyType.APPROVAL_REQUIRED}>Approval required</option>

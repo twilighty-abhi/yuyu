@@ -6,7 +6,7 @@ import { recordAuditEvent } from "@/lib/audit";
 import { getMembership, hasOrgPermission } from "@/lib/permissions";
 import { diffOrgPermissions, grantableOrgPermissions, orgPermissionsFor, type OrgPermission } from "@/lib/permissionCatalogue";
 import { lockUserRow } from "@/lib/memberInviteCleanup";
-import { cleanUpLostPermissions, MEMBERSHIP_CHANGE_TRANSACTION, nonZeroAccessLossMetadata } from "@/lib/core/memberAccessCleanup";
+import { cleanUpLostPermissions, lostAfterChange, MEMBERSHIP_CHANGE_TRANSACTION, nonZeroAccessLossMetadata } from "@/lib/core/memberAccessCleanup";
 import { MAX_COLLABORATOR_PRESETS, MAX_CUSTOM_ROLES, orderedGrants } from "@/lib/organisationRoleRules";
 
 /*
@@ -139,7 +139,9 @@ export async function updateOrganisationRole(
       await tx.organisationRole.update({ where: { id: role.id }, data: { name: input.name, description: input.description, permissions } });
       const holders = await tx.membership.findMany({ where: { organisationId: ctx.organisationId, customRoleId: role.id }, select: { userId: true } });
       // What the holders set up with a permission the role no longer gives stops with it.
-      const cleaned = await cleanUpLostPermissions(tx, { organisationId: ctx.organisationId, userIds: holders.map((holder) => holder.userId), lost, reason: "role_changed", actorUserId: ctx.actorUserId });
+      // A holder never keeps webhooks.manage (not grantable), so their endpoints pause too.
+      const holderAfter = orgPermissionsFor({ role: "MEMBER", organisationId: ctx.organisationId, customRole: { organisationId: ctx.organisationId, permissions, archivedAt: null } });
+      const cleaned = await cleanUpLostPermissions(tx, { organisationId: ctx.organisationId, userIds: holders.map((holder) => holder.userId), lost: lostAfterChange(lost, holderAfter), reason: "role_changed", actorUserId: ctx.actorUserId });
       await recordAuditEvent({
         action: "ORGANISATION_ROLE_UPDATED",
         actorUserId: ctx.actorUserId,
@@ -171,7 +173,7 @@ export async function archiveOrganisationRole(ctx: RolesContext, input: { roleId
       await tx.membership.updateMany({ where: { organisationId: ctx.organisationId, customRoleId: role.id }, data: { customRoleId: null } });
       await tx.organisationInvite.updateMany({ where: { organisationId: ctx.organisationId, customRoleId: role.id, usedAt: null }, data: { customRoleId: null } });
       await tx.organisationRole.update({ where: { id: role.id }, data: { archivedAt: new Date() } });
-      const cleaned = await cleanUpLostPermissions(tx, { organisationId: ctx.organisationId, userIds: holders.map((holder) => holder.userId), lost: grantableOrgPermissions(role.permissions), reason: "role_changed", actorUserId: ctx.actorUserId });
+      const cleaned = await cleanUpLostPermissions(tx, { organisationId: ctx.organisationId, userIds: holders.map((holder) => holder.userId), lost: lostAfterChange(grantableOrgPermissions(role.permissions), orgPermissionsFor({ role: "MEMBER", organisationId: ctx.organisationId, customRole: null })), reason: "role_changed", actorUserId: ctx.actorUserId });
       await recordAuditEvent({
         action: "ORGANISATION_ROLE_ARCHIVED",
         actorUserId: ctx.actorUserId,
@@ -245,7 +247,7 @@ export async function setMemberRole(
       if (target.role === input.role && target.customRoleId === input.customRoleId) return { gained, lost };
       await tx.membership.update({ where: { id: target.id }, data: { role: input.role, customRoleId: input.customRoleId } });
       // What the person set up with a permission they no longer hold stops with it.
-      const cleaned = await cleanUpLostPermissions(tx, { organisationId: ctx.organisationId, userIds: [target.userId], lost, reason: "role_changed", actorUserId: ctx.actorUserId });
+      const cleaned = await cleanUpLostPermissions(tx, { organisationId: ctx.organisationId, userIds: [target.userId], lost: lostAfterChange(lost, after), reason: "role_changed", actorUserId: ctx.actorUserId });
       await recordAuditEvent({
         action: "MEMBERSHIP_ROLE_CHANGED",
         actorUserId: ctx.actorUserId,

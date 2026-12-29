@@ -2,6 +2,7 @@ import "server-only";
 
 import { JudgingStatus, Prisma, SubmissionStatus } from "@prisma/client";
 import { z } from "@/lib/zod";
+import { CUSTOM_ROLE_GRANT_SELECT, hasOrgPermission } from "@/lib/permissionCatalogue";
 
 /**
  * Submission rows that follow their entrant's registration (docs/HACKATHON.md).
@@ -59,8 +60,10 @@ export async function retireSoloSubmissionForTeamTx(
  * (docs/HACKATHON.md): a team disbanding, a solo entrant cancelling, or the
  * last member of a team leaving. Deleting the project would cascade its
  * scores, reviews and award places with no undo; organisers keep their own
- * removal paths, which take an undo snapshot. A team member who isn't the
- * last one can still leave: the team and its project stay.
+ * removal paths, which take an undo snapshot, but only someone who manages
+ * judging may use them on such an entry (`organiserCompetitionRefusalTx`).
+ * A team member who isn't the last one can still leave: the team and its
+ * project stay.
  *
  * Call inside the removal's transaction, after the Event row lock. Returns the
  * refusal message, or null when the removal may go ahead.
@@ -96,7 +99,8 @@ export const TEAM_ENTRY_LOCKED = "Judging has started and this team's project is
  * conflict of interest is matched by email (lib/core/judging.ts
  * `conflictKeysFor`), so adding a judge's address after scoring would
  * otherwise void their review, and the team name is what results and awards
- * show. Organiser paths are unaffected. Call after the Event row lock.
+ * show. Organiser paths ask `organiserCompetitionRefusalTx` instead. Call
+ * after the Event row lock.
  */
 export async function teamEntryLockedTx(tx: Prisma.TransactionClient, params: { eventId: string; teamId: string }): Promise<boolean> {
   const event = await tx.event.findUnique({ where: { id: params.eventId }, select: { judgingStatus: true, resultsPublishedAt: true } });
@@ -106,6 +110,34 @@ export async function teamEntryLockedTx(tx: Prisma.TransactionClient, params: { 
     select: { id: true },
   });
   return project != null;
+}
+
+/** Refusal for a registration manager changing an entry that is part of the competition. */
+export const COMPETITION_ENTRY_NEEDS_JUDGING_MANAGER =
+  "Judging has started and this entry's project is part of the competition, so only someone who manages judging can change or remove it now.";
+
+/**
+ * Organiser-side changes to an entry in the competition record (the same
+ * trigger as the entrant rules above: judging started or results published,
+ * and a SUBMITTED or DISQUALIFIED project) decide the competition, not only
+ * who attends. Deleting or renaming such a team, moving someone into it, and
+ * removing or moving away its last member or a solo entrant then need
+ * judging management (`events.manage`, as `resolveJudgingOrganiser` in
+ * lib/judgingAccess.ts), not just registration management
+ * (docs/PERMISSIONS.md). `entryLocked` is the result of the entrant rule the
+ * caller already evaluated; the membership is read inside the transaction.
+ * Returns the refusal message, or null when the change may go ahead.
+ */
+export async function organiserCompetitionRefusalTx(
+  tx: Prisma.TransactionClient,
+  params: { actorUserId: string; organisationId: string; entryLocked: boolean },
+): Promise<string | null> {
+  if (!params.entryLocked) return null;
+  const membership = await tx.membership.findUnique({
+    where: { userId_organisationId: { userId: params.actorUserId, organisationId: params.organisationId } },
+    include: { customRole: CUSTOM_ROLE_GRANT_SELECT },
+  });
+  return hasOrgPermission(membership, "events.manage") ? null : COMPETITION_ENTRY_NEEDS_JUDGING_MANAGER;
 }
 
 // ---------------------------------------------------------------------------

@@ -18,6 +18,7 @@ import {
 } from "@/lib/webhooks/urlSafety";
 import { redactAlertText } from "@/lib/opsAlerts";
 import { markOrganisationsServed } from "@/lib/deliveryTurn";
+import { pauseEndpointIfCreatorLostAccess } from "@/lib/core/memberAccessCleanup";
 
 /**
  * Webhook delivery worker (docs/WEBHOOKS.md#delivery-and-retries).
@@ -268,11 +269,18 @@ export type DeliveryOutcome = { id: string; ok: boolean; statusCode: number | nu
 async function deliverClaimed(row: ClaimedRow): Promise<DeliveryOutcome> {
   const endpoint = await prisma.webhookEndpoint.findUnique({
     where: { id: row.endpointId },
-    select: { id: true, organisationId: true, url: true, enabled: true, secretEncrypted: true },
+    select: { id: true, organisationId: true, url: true, enabled: true, secretEncrypted: true, createdByUserId: true },
   });
   if (!endpoint || !endpoint.enabled) {
     await prisma.webhookDelivery.updateMany({ where: leaseWhere(row), data: { status: WebhookDeliveryStatus.FAILED, lockedAt: null, lastError: "Endpoint disabled" } });
     return { id: row.id, ok: false, statusCode: null, error: "Endpoint disabled", responseTimeMs: null };
+  }
+  // The member who answers for the endpoint must still manage webhooks here
+  // (docs/PERMISSIONS.md, "When a member loses access"); otherwise it is
+  // paused for review, as a role change would have done, and sends nothing.
+  if (await pauseEndpointIfCreatorLostAccess(endpoint)) {
+    await prisma.webhookDelivery.updateMany({ where: leaseWhere(row), data: { status: WebhookDeliveryStatus.FAILED, lockedAt: null, lastError: "Endpoint paused" } });
+    return { id: row.id, ok: false, statusCode: null, error: "Endpoint paused", responseTimeMs: null };
   }
 
   let statusCode: number | null = null;

@@ -6,6 +6,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { getMembership, hasOrgPermission, isUserEmailVerified, type OrgPermission } from "@/lib/permissions";
+import { hasRecentAuthentication } from "@/lib/reauth";
 import {
   addEventToGroup,
   createEventGroup,
@@ -32,19 +33,27 @@ const orgSchema = z.object({ organisationSlug: z.string().trim().min(1).max(128)
 const groupSchema = orgSchema.extend({ groupId: z.string().trim().min(1).max(64) });
 const groupEventSchema = groupSchema.extend({ eventId: z.string().trim().min(1).max(64) });
 
-type Gate = { ok: true; ctx: OrganiserGroupContext; orgSlug: string } | { ok: false; error: string };
+type Gate = { ok: true; ctx: OrganiserGroupContext; orgSlug: string } | { ok: false; error: string; reauthRequired?: boolean };
 
-/** Every group action needs `events.manage`; creating also needs `events.create`, publishing `events.publish`. */
-async function gate(organisationSlug: string, bucket: "action" | "create" = "action", also?: OrgPermission): Promise<Gate> {
+/**
+ * Every group action needs `events.manage`; creating also needs `events.create`, publishing `events.publish`.
+ * With `recentSignIn`, the permission and a recent sign-in are checked before the rate limit, so a
+ * refused or stale caller spends no budget.
+ */
+async function gate(organisationSlug: string, bucket: "action" | "create" = "action", also?: OrgPermission, recentSignIn?: string): Promise<Gate> {
   const session = await auth();
   const userId = session?.user?.id;
   if (!userId) return { ok: false, error: "You must be signed in." };
-  if (await isActionRateLimited(bucket, userId)) return { ok: false, error: "Too many changes. Try again shortly." };
+  if (!recentSignIn && (await isActionRateLimited(bucket, userId))) return { ok: false, error: "Too many changes. Try again shortly." };
   const organisation = await prisma.organisation.findUnique({ where: { slug: organisationSlug }, select: { id: true, slug: true } });
   if (!organisation) return { ok: false, error: "Organisation not found." };
   const membership = await getMembership(userId, organisation.id);
   if (!hasOrgPermission(membership, "events.manage") || (also && !hasOrgPermission(membership, also))) {
     return { ok: false, error: "You do not have permission to manage event groups." };
+  }
+  if (recentSignIn) {
+    if (!(await hasRecentAuthentication())) return { ok: false, error: recentSignIn, reauthRequired: true };
+    if (await isActionRateLimited(bucket, userId)) return { ok: false, error: "Too many changes. Try again shortly." };
   }
   return { ok: true, ctx: { organisationId: organisation.id, actorUserId: userId }, orgSlug: organisation.slug };
 }
@@ -169,11 +178,16 @@ export async function setEventGroupPublishedAction(input: unknown): Promise<Grou
   return result;
 }
 
-/** Remove guardian details and question answers once the group has ended (lib/core/groupPersonalData.ts). */
+/**
+ * Remove guardian details and question answers once the group has ended
+ * (lib/core/groupPersonalData.ts). It can't be undone, so it needs
+ * `guests.removeData` (owners and admins; no custom role holds it) and a
+ * recent sign-in.
+ */
 export async function removeGroupPersonalDataAction(input: unknown): Promise<GroupResult<RemovedPersonalData>> {
   const parsed = groupSchema.safeParse(input);
   if (!parsed.success) return invalid;
-  const access = await gate(parsed.data.organisationSlug);
+  const access = await gate(parsed.data.organisationSlug, "action", "guests.removeData", "For security, sign in again before removing personal details.");
   if (!access.ok) return access;
   const result = await removeGroupPersonalData(access.ctx, parsed.data.groupId);
   if (result.ok) revalidateGroup(access.orgSlug, parsed.data.groupId);

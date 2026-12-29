@@ -164,11 +164,18 @@ as published. So once judging has started (`judgingStatus` is not
   invitations and requests can't be sent or accepted. A judge's conflict of
   interest is matched by email, so this also stops a team from voiding a
   judge's review by adding that judge's address after being scored. The team
-  name is what judges, results and awards show; organisers can still rename.
+  name is what judges, results and awards show; organisers who manage
+  judging can still rename.
 
 Organisers keep their own controls: disqualify and reinstate, awards,
 reopening judging while results are unpublished, and deleting a team or
-registration (with undo, which restores the judging record).
+registration (with undo, which restores the judging record). Changes to an
+entry in the competition from the guest list (deleting or renaming its
+team, moving someone into it, and removing or moving away its last member
+or a solo entrant) are on the same trigger reserved to people who manage
+judging (`events.manage`); a co-organiser with only `MANAGE_REGISTRATIONS`
+is refused (`organiserCompetitionRefusalTx` in
+`lib/core/submissionLifecycle.ts`, [Permissions](PERMISSIONS.md)).
 
 An entrant is a team or a single RSVP, never both. When a solo registration
 joins a team (accepting a join request or invitation, joining with a pasted

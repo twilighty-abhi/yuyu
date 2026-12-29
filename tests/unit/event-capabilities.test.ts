@@ -32,6 +32,7 @@ const EVENT_MATRIX: Record<EventMatrixKey, EventPermission | null> = {
   canViewFeedbackResponses: null,
   canDownloadReports: null,
   canCompareEvents: null,
+  canSetEventRetention: null,
   canChangeEventAddress: null,
   canCloneEvent: null,
   canEmbedEvent: null,

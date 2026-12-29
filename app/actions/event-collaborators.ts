@@ -14,6 +14,7 @@ import { startOutboxWorker } from "@/lib/outboxWorker";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { memberStillHolds, retireCollaboratorInvites } from "@/lib/memberInviteCleanup";
 import { avoidsReservedEventGrants } from "@/lib/permissionCatalogue";
+import { hasRecentAuthentication } from "@/lib/reauth";
 import type { ActionResult } from "./org";
 
 const permissions = z
@@ -60,6 +61,21 @@ function collaboratorWhere(input: TargetInput & { collaboratorId: string }, orga
   };
 }
 
+/**
+ * Giving, changing or ending a co-organiser's access decides who reaches the
+ * event's guests, so, like role changes, it needs a recent sign-in
+ * (lib/reauth.ts). The sign-in is checked before any rate-limit budget is
+ * spent, so a stale session can't use it up. Changes and removals use the
+ * general `action` budget, never the `invite` one, so cleaning up access is
+ * never held back by invites.
+ */
+const COLLABORATOR_REAUTH_ERROR = "For security, sign in again before changing co-organisers' access.";
+async function collaboratorChangeRefusal(userId: string, bucket: "action" | "invite" = "action"): Promise<ActionResult | null> {
+  if (!(await hasRecentAuthentication())) return { ok: false, error: COLLABORATOR_REAUTH_ERROR, reauthRequired: true };
+  if (await isActionRateLimited(bucket, userId)) return { ok: false, error: bucket === "invite" ? "Too many invite requests. Please try again later." : "Too many changes. Please try again later." };
+  return null;
+}
+
 function collaboratorTarget(input: TargetInput) {
   return input.eventId ? { eventId: input.eventId } : { eventSeriesId: input.eventSeriesId! };
 }
@@ -67,11 +83,13 @@ function collaboratorTarget(input: TargetInput) {
 export async function createEventCollaboratorInvite(input: unknown): Promise<ActionResult<{ token: string; inviteId: string }>> {
   const session = await auth();
   if (!session?.user?.id) return { ok: false, error: "You must be signed in." };
-  if (await isActionRateLimited("invite", session.user.id)) return { ok: false, error: "Too many invite requests. Please try again later." };
   const parsed = inviteSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Invalid collaborator invite." };
   const org = await requireAdmin(parsed.data.organisationSlug, session.user.id);
   if (!org) return { ok: false, error: "You do not have permission to invite collaborators." };
+  // An invite gives access: a recent sign-in first, then the invite budget.
+  const refusal = await collaboratorChangeRefusal(session.user.id, "invite");
+  if (refusal) return refusal as ActionResult<{ token: string; inviteId: string }>;
   const exists = parsed.data.eventId
     ? await prisma.event.findFirst({ where: { id: parsed.data.eventId, organisationId: org.id }, select: { id: true, title: true } })
     : await prisma.eventSeries.findFirst({ where: { id: parsed.data.eventSeriesId, organisationId: org.id }, select: { id: true, title: true } });
@@ -111,6 +129,8 @@ export async function revokeEventCollaborator(input: unknown): Promise<ActionRes
   if (!session?.user?.id || !parsed.success) return { ok: false, error: "Invalid request." };
   const org = await requireAdmin(parsed.data.organisationSlug, session.user.id);
   if (!org) return { ok: false, error: "You do not have permission." };
+  const refusal = await collaboratorChangeRefusal(session.user.id);
+  if (refusal) return refusal;
   const where = collaboratorWhere(parsed.data, org.id);
   const invitesRevoked = await prisma.$transaction(async (tx) => {
     const collaborator = await tx.eventCollaborator.findFirst({ where, select: { id: true, user: { select: { email: true } } } });
@@ -133,6 +153,8 @@ export async function updateEventCollaboratorPermissions(input: unknown): Promis
   if (!session?.user?.id || !parsed.success) return { ok: false, error: "Invalid collaborator permissions." };
   const org = await requireAdmin(parsed.data.organisationSlug, session.user.id);
   if (!org) return { ok: false, error: "You do not have permission." };
+  const refusal = await collaboratorChangeRefusal(session.user.id);
+  if (refusal) return refusal;
   const where = collaboratorWhere(parsed.data, org.id);
   const invitesRevoked = await prisma.$transaction(async (tx) => {
     const collaborator = await tx.eventCollaborator.findFirst({ where, select: { id: true, user: { select: { email: true } } } });

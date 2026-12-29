@@ -3,8 +3,10 @@ import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { z } from "@/lib/zod";
-import type { Prisma } from "@prisma/client";
+import { EventPermission, type Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { auth } from "@/lib/auth";
+import { canAccessEvent } from "@/lib/eventAccess";
 import { readBoundedJson } from "@/lib/boundedBody";
 import { refuseCrossSiteJsonMutation } from "@/lib/sameOriginGuard";
 import { attendanceStateOf, type AttendanceResponseValue } from "@/lib/attendanceCheck";
@@ -12,10 +14,10 @@ import { getClientIpFromHeaders, checkRateLimitById, recordRateLimitHit, release
 import { recordAuditEvent } from "@/lib/audit";
 import { reportOpsAlert } from "@/lib/opsAlerts";
 import { maskNameForStation, maskOptionalEmail, maskRecentRowsForStation, stationDisplayName } from "@/lib/stationPrivacy";
-import { CHECK_IN_STATION_COOKIE, createCheckInStationProof, hasValidCheckInStationProof, isStationExpired, stationProofExpiresAt, verifyStationPin } from "@/lib/checkInStation";
+import { CHECK_IN_STATION_COOKIE, createCheckInStationProof, earlierStationUnlockKey, hasValidCheckInStationProof, isStationExpired, STATION_UNDO_REFUSED, STATION_UNDO_WINDOW_MS, stationProofCookieExpiresAt, verifyStationPin } from "@/lib/checkInStation";
 import { gateCheckInForStatus, parseCheckInPayload, type CheckInGate } from "@/lib/checkIn";
 import { getCheckInDetails, getRegistrationDetails } from "@/lib/checkInDetails";
-import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInProjection, commitUndoCheckInProjectionDetailed } from "@/lib/checkInMutations";
+import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInProjection, commitUndoCheckInProjectionDetailed, StationUndoRefusedError } from "@/lib/checkInMutations";
 import { admitWalkIn, previewWalkIn, WALK_IN_CLOSED } from "@/lib/core/walkInEntry";
 import { addStandaloneWalkIn, walkInPersonSchema, walkInRefusalMessage } from "@/lib/core/standaloneWalkIns";
 import { allowsWalkIns, walkInFullMessage } from "@/lib/walkInRules";
@@ -139,6 +141,9 @@ function pinFailureKey(event: { id: string; checkInStationSecretVersion: number 
 }
 
 const PIN_ATTEMPTS_FROM_ADDRESS = "Too many wrong PINs from this network. Try again later, or ask an organiser to set a new PIN.";
+const PIN_ATTEMPTS_FROM_KNOWN = "Too many wrong PINs. Try again later, or ask an organiser to set a new PIN.";
+
+type PinReservation = { eventCount: number; eventMax: number; release: () => Promise<void> };
 
 /**
  * The limiters every unlock attempt passes, in the same order and with the
@@ -147,14 +152,13 @@ const PIN_ATTEMPTS_FROM_ADDRESS = "Too many wrong PINs from this network. Try ag
  * - `checkinStationUnlockIp`: unlock attempts per client address across all
  *   events, which bounds the bcrypt work one address can cause;
  * - `checkinStationPin`: attempts per address and event, per minute;
- * - the two wrong-PIN caps for this PIN version, per address (below the event
- *   ceiling, so one address can never lock the station) and per event from all
- *   addresses together, each reserved atomically before the PIN is compared
- *   (parallel guesses can't overshoot) and given back by `release` when the
- *   PIN is right.
+ * - the two wrong-PIN caps for this PIN version, per address (a tenth of the
+ *   event ceiling) and per event from all addresses together, each reserved
+ *   atomically before the PIN is compared (parallel guesses can't overshoot)
+ *   and given back by `release` when the PIN is right.
  * Returns the refusal, or the reservation.
  */
-async function reservePinAttempt(ip: string, subject: string, failureKey: string): Promise<NextResponse | { eventCount: number; eventMax: number; release: () => Promise<void> }> {
+async function reservePinAttempt(ip: string, subject: string, failureKey: string): Promise<NextResponse | PinReservation> {
   if (!(await checkRateLimitById("checkinStationUnlockIp", `ip:${ip}`))) return failure("Too many attempts. Please try again shortly.", 429);
   if (!(await checkRateLimitById("checkinStationPin", `ip:${ip}:event:${subject}`))) return failure("Too many attempts. Please try again shortly.", 429);
   const ipFailureKey = `ip:${ip}:${failureKey}`;
@@ -172,6 +176,43 @@ async function reservePinAttempt(ip: string, subject: string, failureKey: string
     eventMax: eventHit.max,
     release: async () => { await Promise.all([releaseRateLimitHit("checkinStationPinFailures", failureKey), releaseRateLimitHit("checkinStationPinIpFailures", ipFailureKey)]); },
   };
+}
+
+/**
+ * The limiters for a requester the station already knows (`knownKey`, from
+ * `knownUnlockRequester`): a device that unlocked this event with this PIN
+ * before, or signed-in check-in staff. They are keyed by that device or
+ * account instead of the address, and neither count towards nor are refused
+ * by the event's wrong-PIN ceiling, so strangers sending wrong PINs (from the
+ * venue network too) cannot lock them out. Their own allowance is the same
+ * as one address's: 5 attempts a minute and 5 wrong PINs an hour per PIN
+ * version, reserved before the PIN is compared.
+ */
+async function reserveKnownPinAttempt(knownKey: string, failureKey: string): Promise<NextResponse | PinReservation> {
+  if (!(await checkRateLimitById("checkinStationPin", `${knownKey}:${failureKey}`))) return failure("Too many attempts. Please try again shortly.", 429);
+  const ownFailureKey = `${knownKey}:${failureKey}`;
+  const hit = await recordRateLimitHit("checkinStationPinIpFailures", ownFailureKey);
+  if (!hit || hit.count > hit.max) {
+    if (hit) await releaseRateLimitHit("checkinStationPinIpFailures", ownFailureKey);
+    return failure(PIN_ATTEMPTS_FROM_KNOWN, 429);
+  }
+  // Never the event's lock: `eventCount` can't reach `eventMax`.
+  return { eventCount: 0, eventMax: Number.POSITIVE_INFINITY, release: async () => { await releaseRateLimitHit("checkinStationPinIpFailures", ownFailureKey); } };
+}
+
+/**
+ * Who is asking to unlock, when the station already knows them: the device
+ * key of an earlier proof for this event and PIN version (in date or
+ * expired, `earlierStationUnlockKey`), else a signed-in account with the
+ * event's `CHECK_IN` access (owners, admins and check-in co-organisers, who
+ * can run the desk anyway). Null for everyone else. Only picks the limiters.
+ */
+async function knownUnlockRequester(event: { id: string; organisationId: string; checkInStationSecretVersion: number }): Promise<string | null> {
+  const device = earlierStationUnlockKey((await cookies()).get(CHECK_IN_STATION_COOKIE)?.value, event.id, event.checkInStationSecretVersion);
+  if (device) return `device:${device}`;
+  const userId = (await auth())?.user?.id;
+  if (userId && (await canAccessEvent({ userId, organisationId: event.organisationId, eventId: event.id, permission: EventPermission.CHECK_IN }))) return `user:${userId}`;
+  return null;
 }
 
 /** The moment an event's station locks: an audit record for the organisation and a warning for the operator. */
@@ -212,7 +253,8 @@ export async function POST(request: Request) {
     return failure(WRONG_PIN, 401);
   }
   if (input.action === "unlock") {
-    const attempt = await reservePinAttempt(ip, event.id, pinFailureKey(event));
+    const known = await knownUnlockRequester(event);
+    const attempt = known ? await reserveKnownPinAttempt(known, pinFailureKey(event)) : await reservePinAttempt(ip, event.id, pinFailureKey(event));
     if (attempt instanceof NextResponse) return attempt;
     if (!input.pin || !(await verifyStationPin(input.pin, event.checkInStationPinHash))) {
       if (attempt.eventCount === attempt.eventMax) await reportStationLocked(event);
@@ -229,7 +271,9 @@ export async function POST(request: Request) {
     // The station UI calls /api/check-in/station, so this must be available to
     // both the public page and its protected API. The signed proof itself is
     // still bound to one event and its current secret version.
-    response.cookies.set(CHECK_IN_STATION_COOKIE, proof, { httpOnly: true, sameSite: "strict", secure: process.env.NODE_ENV === "production", path: "/", expires: stationProofExpiresAt(now), priority: "high" });
+    // The cookie outlives the proof (which stops working after 24 hours) so
+    // the device is still recognised at its next unlock (`earlierStationUnlockKey`).
+    response.cookies.set(CHECK_IN_STATION_COOKIE, proof, { httpOnly: true, sameSite: "strict", secure: process.env.NODE_ENV === "production", path: "/", expires: stationProofCookieExpiresAt(now), priority: "high" });
     return response;
   }
   // Match the same cookie-selection behavior used by the server-rendered
@@ -364,10 +408,13 @@ export async function POST(request: Request) {
   if (input.action === "undo") {
     let undone: { undone: boolean; walkInRemoved: boolean };
     try {
-      // Undoing a walk-in's only check-in also removes its registration, freeing the place.
-      undone = await commitUndoCheckInProjectionDetailed({ rsvpId: rsvp.id, actorUserId: null, source: "venue-station", day: day?.date ?? null });
+      // Only a check-in a station made in the last few minutes; undoing a
+      // walk-in a station added in that time also removes its registration,
+      // freeing the place (lib/checkInMutations.ts, `stationSince`).
+      undone = await commitUndoCheckInProjectionDetailed({ rsvpId: rsvp.id, actorUserId: null, source: "venue-station", day: day?.date ?? null, stationSince: new Date(Date.now() - STATION_UNDO_WINDOW_MS) });
     } catch (error) {
       if (error instanceof CheckInSettingsChangedError) return failure(CHECK_IN_SETTINGS_CHANGED, 409);
+      if (error instanceof StationUndoRefusedError) return failure(STATION_UNDO_REFUSED, 409);
       throw error;
     }
     if (!undone.undone) return failure(day ? `This attendee is not checked in on ${day.label}.` : "This attendee is not currently checked in.", 409);

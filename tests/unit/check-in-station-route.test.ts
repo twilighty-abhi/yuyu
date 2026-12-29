@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   rsvpFindMany: vi.fn(),
   updateMany: vi.fn(),
   checkInEventCreate: vi.fn(),
+  checkInEventFindFirst: vi.fn(),
   transaction: vi.fn(),
   rateLimit: vi.fn(),
   createProof: vi.fn(),
@@ -15,6 +16,9 @@ const mocks = vi.hoisted(() => ({
   releaseHit: vi.fn(),
   audit: vi.fn(),
   opsAlert: vi.fn(),
+  earlierUnlock: vi.fn(),
+  auth: vi.fn(),
+  canAccessEvent: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({ prisma: {
@@ -31,16 +35,24 @@ vi.mock("@/lib/rateLimit", () => ({
 }));
 vi.mock("@/lib/audit", () => ({ recordAuditEvent: mocks.audit }));
 vi.mock("@/lib/opsAlerts", () => ({ reportOpsAlert: mocks.opsAlert }));
+vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
+vi.mock("@/lib/eventAccess", () => ({ canAccessEvent: mocks.canAccessEvent }));
 vi.mock("@/lib/stationProofSignature", () => ({ readSignedStationProof: (value: string | undefined) => (value ? { payload: "p", proof: { eventId: "event_1", version: 1, expiresAt: 1, device: "device_1" } } : null), stationRateLimitKey: () => "station:event_1:device_1" }));
-vi.mock("@/lib/checkInStation", async (importOriginal) => ({
-  // The real auto-off rule (isStationExpired); proofs and PINs are stubbed.
-  isStationExpired: (await importOriginal<typeof import("@/lib/checkInStation")>()).isStationExpired,
-  CHECK_IN_STATION_COOKIE: "station-proof",
-  createCheckInStationProof: mocks.createProof,
-  hasValidCheckInStationProof: () => true,
-  stationProofExpiresAt: (now: number) => new Date(now + 24 * 60 * 60 * 1000),
-  verifyStationPin: mocks.verifyPin,
-}));
+vi.mock("@/lib/checkInStation", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/checkInStation")>();
+  return {
+    // The real auto-off rule (isStationExpired) and undo window; proofs and PINs are stubbed.
+    isStationExpired: actual.isStationExpired,
+    STATION_UNDO_WINDOW_MS: actual.STATION_UNDO_WINDOW_MS,
+    STATION_UNDO_REFUSED: actual.STATION_UNDO_REFUSED,
+    CHECK_IN_STATION_COOKIE: "station-proof",
+    createCheckInStationProof: mocks.createProof,
+    hasValidCheckInStationProof: () => true,
+    earlierStationUnlockKey: mocks.earlierUnlock,
+    stationProofCookieExpiresAt: (now: number) => new Date(now + 31 * 24 * 60 * 60 * 1000),
+    verifyStationPin: mocks.verifyPin,
+  };
+});
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ value: "proof" }) }) }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 // "Check in all" (lib/core/checkin.ts) is covered by tests/integration/booking-checkin-anywhere.db.test.ts.
@@ -93,11 +105,14 @@ beforeEach(() => {
   mocks.recordHit.mockResolvedValue({ count: 1, max: 50 });
   mocks.releaseHit.mockResolvedValue(undefined);
   mocks.audit.mockResolvedValue({});
+  mocks.earlierUnlock.mockReturnValue(null);
+  mocks.auth.mockResolvedValue(null);
+  mocks.canAccessEvent.mockResolvedValue(false);
   mocks.transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => callback({
     // The commit re-reads the event's check-in mode under FOR SHARE: a whole-event event here.
     $queryRaw: async () => [{ dailyCheckIn: false, startDateTime: new Date(0), endDateTime: new Date(1), timezone: "UTC", checkInDayStartMinute: 240 }],
     rSVP: { updateMany: mocks.updateMany, findUnique: mocks.rsvpFindUnique },
-    checkInEvent: { create: mocks.checkInEventCreate },
+    checkInEvent: { create: mocks.checkInEventCreate, findFirst: mocks.checkInEventFindFirst },
   }));
 });
 
@@ -260,7 +275,7 @@ describe("venue check-in station route", () => {
   });
 
   it("refuses to unlock once the event's failed-PIN cap is reached, before checking the PIN", async () => {
-    mocks.recordHit.mockImplementation(async (bucket: string) => (bucket === "checkinStationPinFailures" ? { count: 51, max: 50 } : { count: 1, max: 20 }));
+    mocks.recordHit.mockImplementation(async (bucket: string) => (bucket === "checkinStationPinFailures" ? { count: 51, max: 50 } : { count: 1, max: 5 }));
     const response = await POST(request("unlock", { pin: "12345678" }));
     expect(response.status).toBe(429);
     expect(response.headers.get("retry-after")).toBe("60");
@@ -271,7 +286,7 @@ describe("venue check-in station route", () => {
   });
 
   it("one address can't use up the event's ceiling", async () => {
-    mocks.recordHit.mockImplementation(async (bucket: string) => (bucket === "checkinStationPinIpFailures" ? { count: 21, max: 20 } : { count: 10, max: 50 }));
+    mocks.recordHit.mockImplementation(async (bucket: string) => (bucket === "checkinStationPinIpFailures" ? { count: 6, max: 5 } : { count: 10, max: 50 }));
     const response = await POST(request("unlock", { pin: "12345678" }));
     expect(response.status).toBe(429);
     expect(mocks.verifyPin).not.toHaveBeenCalled();
@@ -341,5 +356,70 @@ describe("venue check-in station route", () => {
     mocks.rsvpFindFirst.mockResolvedValue({ ...rsvp, answers });
     const searched = await (await POST(request("previewRsvp", { rsvpId: rsvp.id }))).json();
     expect(searched.data.registrationDetails).toEqual([]);
+  });
+  it("lets a device that unlocked this station before, or signed-in check-in staff, past the event's wrong-PIN lock", async () => {
+    mocks.recordHit.mockImplementation(async (bucket: string) => (bucket === "checkinStationPinFailures" ? { count: 51, max: 50 } : { count: 1, max: 5 }));
+    mocks.earlierUnlock.mockReturnValue("station:event_1:device_1");
+    const device = await POST(request("unlock", { pin: "12345678" }));
+    expect(device.status).toBe(200);
+    expect(mocks.earlierUnlock).toHaveBeenCalledWith("proof", "event_1", 2);
+    // Its own allowance, keyed by the device and the PIN version; never the event's or the address's.
+    expect(mocks.recordHit).toHaveBeenCalledWith("checkinStationPinIpFailures", "device:station:event_1:device_1:event:event_1:v2");
+    expect(mocks.recordHit).not.toHaveBeenCalledWith("checkinStationPinFailures", expect.anything());
+    expect(mocks.rateLimit).not.toHaveBeenCalledWith("checkinStationUnlockIp", expect.anything());
+
+    mocks.recordHit.mockClear();
+    mocks.earlierUnlock.mockReturnValue(null);
+    mocks.auth.mockResolvedValue({ user: { id: "user_1" } });
+    mocks.canAccessEvent.mockResolvedValue(true);
+    const staff = await POST(request("unlock", { pin: "12345678" }));
+    expect(staff.status).toBe(200);
+    expect(mocks.canAccessEvent).toHaveBeenCalledWith({ userId: "user_1", organisationId: "org_1", eventId: "event_1", permission: "CHECK_IN" });
+    expect(mocks.recordHit).toHaveBeenCalledWith("checkinStationPinIpFailures", "user:user_1:event:event_1:v2");
+    expect(mocks.recordHit).not.toHaveBeenCalledWith("checkinStationPinFailures", expect.anything());
+
+    // A signed-in account without check-in access is a stranger: the lock applies.
+    mocks.canAccessEvent.mockResolvedValue(false);
+    const member = await POST(request("unlock", { pin: "12345678" }));
+    expect(member.status).toBe(429);
+    expect(mocks.verifyPin).toHaveBeenCalledTimes(2);
+  });
+
+  it("still limits wrong PINs from a known device, and never reports the event lock for them", async () => {
+    mocks.earlierUnlock.mockReturnValue("station:event_1:device_1");
+    mocks.verifyPin.mockResolvedValue(false);
+    mocks.recordHit.mockResolvedValue({ count: 5, max: 5 });
+    expect((await POST(request("unlock", { pin: "00000000" }))).status).toBe(401);
+    expect(mocks.opsAlert).not.toHaveBeenCalled();
+    mocks.recordHit.mockResolvedValue({ count: 6, max: 5 });
+    const over = await POST(request("unlock", { pin: "00000000" }));
+    expect(over.status).toBe(429);
+    expect(mocks.verifyPin).toHaveBeenCalledTimes(1);
+    expect(mocks.releaseHit).toHaveBeenCalledWith("checkinStationPinIpFailures", "device:station:event_1:device_1:event:event_1:v2");
+  });
+
+  it("keeps the station cookie after the proof expires, so the device is recognised next time", async () => {
+    const response = await POST(request("unlock", { pin: "12345678" }));
+    const expires = Date.parse(/expires=([^;]+)/i.exec(response.headers.get("set-cookie") ?? "")![1]!);
+    expect(expires).toBeGreaterThan(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  });
+
+  it("undoes only a check-in the station made in the last 10 minutes", async () => {
+    mocks.rsvpFindUnique.mockResolvedValue({ checkedInAt: new Date() });
+    mocks.checkInEventFindFirst.mockResolvedValue({ source: "online", occurredAt: new Date() });
+    const desk = await POST(request("undo", { rsvpId: rsvp.id }));
+    expect(desk.status).toBe(409);
+    expect((await desk.json()).error).toMatch(/only undo check-ins it made in the last 10 minutes/);
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+
+    mocks.checkInEventFindFirst.mockResolvedValue({ source: "venue-station", occurredAt: new Date(Date.now() - 11 * 60_000) });
+    expect((await POST(request("undo", { rsvpId: rsvp.id }))).status).toBe(409);
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+
+    mocks.checkInEventFindFirst.mockResolvedValue({ source: "venue-station", occurredAt: new Date(Date.now() - 60_000) });
+    mocks.updateMany.mockResolvedValue({ count: 1 });
+    const own = await POST(request("undo", { rsvpId: rsvp.id }));
+    expect(own.status).toBe(200);
+    expect(mocks.checkInEventCreate).toHaveBeenCalledWith({ data: expect.objectContaining({ action: "CHECK_IN_UNDONE", source: "venue-station" }) });
   });
 });

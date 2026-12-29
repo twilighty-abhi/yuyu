@@ -1,5 +1,4 @@
 import { cookies } from "next/headers";
-import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { CHECK_IN_STATION_COOKIE, hasValidCheckInStationProof, isStationExpired } from "@/lib/checkInStation";
 import { EventCheckInClient } from "@/components/checkin/EventCheckInClient";
@@ -22,13 +21,17 @@ type Props = { params: Promise<{ orgSlug: string; eventSlug: string }>; searchPa
 export default async function VenueCheckInStationPage({ params, searchParams }: Props) {
   const { orgSlug, eventSlug } = await params;
   const { list: listParam, room: roomParam } = await searchParams;
-  const event = await prisma.event.findFirst({ where: { slug: eventSlug, organisation: { slug: orgSlug } }, include: { organisation: { select: { slug: true, name: true, logoUrl: true } } } });
-  // A disabled/missing station, one switched off automatically 7 days after
-  // the event ended, or one on an event that isn't published (draft, offline,
-  // cancelled) deliberately looks identical to an unknown URL.
-  if (!event?.checkInStationPinHash || event.status !== "PUBLISHED" || isStationExpired(event)) notFound();
+  // Without a valid proof every address under an organisation gets the same
+  // PIN form with the same status, and nothing about the event: a station
+  // that is on, one that is off, expired or on an unpublished event, an
+  // invite-only event and an unknown slug look alike, as they do to the
+  // unlock API (app/api/check-in/station/route.ts), which decides.
+  const unlock = <StationFrame><CheckInStationUnlock organisationSlug={orgSlug} eventSlug={eventSlug} /></StationFrame>;
   const proof = (await cookies()).get(CHECK_IN_STATION_COOKIE)?.value;
-  if (!hasValidCheckInStationProof(proof, event.id, event.checkInStationSecretVersion)) return <StationFrame><CheckInStationUnlock organisationSlug={orgSlug} eventSlug={eventSlug} /></StationFrame>;
+  if (!proof) return unlock;
+  const event = await prisma.event.findFirst({ where: { slug: eventSlug, organisation: { slug: orgSlug } }, include: { organisation: { select: { slug: true, name: true, logoUrl: true } } } });
+  if (!event?.checkInStationPinHash || event.status !== "PUBLISHED" || isStationExpired(event)) return unlock;
+  if (!hasValidCheckInStationProof(proof, event.id, event.checkInStationSecretVersion)) return unlock;
   // Lists and room mode (docs/SESSION_CHECK_IN.md): only what an organisation
   // admin allowed for this station; the API re-checks it on every scan.
   const targets = await loadStationListTargets(event);

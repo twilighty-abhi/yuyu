@@ -19,7 +19,7 @@ vi.mock("@/lib/db", () => ({ prisma: {
   organisation: { findUnique: mocks.orgFindUnique },
   event: { findFirst: mocks.eventFindFirst },
   rSVP: { findFirst: mocks.rsvpFindFirst, findUnique: mocks.rsvpFindUnique, findMany: mocks.rsvpFindMany },
-  checkInEvent: { create: mocks.checkInEventCreate },
+  checkInEvent: { create: mocks.checkInEventCreate, groupBy: async () => [] },
 } }));
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: vi.fn().mockResolvedValue(false), isUserRateLimited: vi.fn().mockResolvedValue(false), chargeUserRateLimit: vi.fn(async (...args: [string, string, number]) => args[2]) }));
@@ -32,6 +32,10 @@ vi.mock("@/lib/checkInStation", () => ({
   createCheckInStationProof: () => "proof",
   hasValidCheckInStationProof: () => true,
   stationProofExpiresAt: () => new Date("2035-01-01T13:00:00.000Z"),
+  stationProofCookieExpiresAt: () => new Date("2035-01-31T13:00:00.000Z"),
+  earlierStationUnlockKey: () => null,
+  STATION_UNDO_WINDOW_MS: 600_000,
+  STATION_UNDO_REFUSED: "refused",
   verifyStationPin: vi.fn().mockResolvedValue(true),
 }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ value: "proof" }) }) }));

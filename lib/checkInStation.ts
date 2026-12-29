@@ -3,7 +3,7 @@ import "server-only";
 import crypto from "crypto";
 import bcrypt from "bcryptjs";
 
-import { readSignedStationProof, signStationProofPayload, type StationProofPayload } from "@/lib/stationProofSignature";
+import { readSignedStationProof, signStationProofPayload, stationRateLimitKey, type StationProofPayload } from "@/lib/stationProofSignature";
 
 // v2 intentionally avoids browsers retaining the old page-scoped v1 cookie,
 // which could not be sent to the station API endpoint.
@@ -38,6 +38,16 @@ export function isStationExpired(event: { endDateTime: Date }, now: Date | numbe
   return new Date(now).getTime() > stationAutoOffAt(event).getTime();
 }
 
+/**
+ * How long the door station can take back a check-in it made itself
+ * (`UndoParams.stationSince` in lib/checkInMutations.ts). Anything older, or
+ * made at a desk, in the app or offline, is undone by signed-in staff.
+ */
+export const STATION_UNDO_WINDOW_MS = 10 * 60 * 1000;
+
+/** The station's answer to an undo outside that rule. */
+export const STATION_UNDO_REFUSED = "The door station can only undo check-ins it made in the last 10 minutes. Ask an organiser to undo this one at the check-in desk.";
+
 /** Why an admin cannot turn the station on or give it a new PIN after the cutoff. */
 export const STATION_EXPIRED_MESSAGE = "The door station turned off automatically 7 days after the event ended, so it can't be turned on again. Move the event's end date later to use it again.";
 
@@ -62,9 +72,41 @@ function encryptionKey() {
 }
 
 
-/** When a proof created at `now` stops working; also the cookie's expiry. */
+/**
+ * How long after its proof stopped working a device still counts as one
+ * that unlocked this station before, for the wrong-PIN limits only
+ * (`earlierStationUnlockKey`). The cookie is kept this much longer than the
+ * proof so the browser still sends it.
+ */
+export const STATION_DEVICE_REMEMBERED_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** When a proof created at `now` stops working. */
 export function stationProofExpiresAt(now = Date.now()) {
   return new Date(now + CHECK_IN_STATION_SESSION_MS);
+}
+
+/** The station cookie's expiry: the proof's, plus `STATION_DEVICE_REMEMBERED_MS`. */
+export function stationProofCookieExpiresAt(now = Date.now()) {
+  return new Date(now + CHECK_IN_STATION_SESSION_MS + STATION_DEVICE_REMEMBERED_MS);
+}
+
+/**
+ * The rate-limit key of a device that unlocked this event's station with
+ * its current PIN before: a correctly signed proof for the same event and
+ * PIN version, in date or expired up to `STATION_DEVICE_REMEMBERED_MS` ago.
+ * Null otherwise. It only chooses which wrong-PIN allowance an unlock
+ * attempt uses (app/api/check-in/station/route.ts), so strangers who send
+ * wrong PINs cannot lock out door staff whose devices opened the station
+ * before; it never grants access, and the PIN is still required. A new PIN
+ * (a new version) forgets every device.
+ */
+export function earlierStationUnlockKey(value: string | undefined, eventId: string, version: number, now = Date.now()): string | null {
+  const signed = readSignedStationProof(value, now - STATION_DEVICE_REMEMBERED_MS);
+  if (!signed) return null;
+  if (signed.proof.eventId !== eventId || signed.proof.version !== version) return null;
+  // Never trust a proof dated further ahead than one session.
+  if (signed.proof.expiresAt > now + CHECK_IN_STATION_SESSION_MS) return null;
+  return stationRateLimitKey(signed);
 }
 
 export function createCheckInStationProof(eventId: string, version: number, now = Date.now()) {

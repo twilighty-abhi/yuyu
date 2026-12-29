@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import crypto from "crypto";
-import { CHECK_IN_STATION_SESSION_MS, createCheckInStationProof, decryptStationPin, encryptStationPin, hasValidCheckInStationProof, isStationExpired, STATION_AUTO_OFF_AFTER_END_MS, stationAutoOffAt, stationProofExpiresAt } from "@/lib/checkInStation";
+import { CHECK_IN_STATION_SESSION_MS, createCheckInStationProof, decryptStationPin, earlierStationUnlockKey, STATION_DEVICE_REMEMBERED_MS, stationProofCookieExpiresAt, encryptStationPin, hasValidCheckInStationProof, isStationExpired, STATION_AUTO_OFF_AFTER_END_MS, stationAutoOffAt, stationProofExpiresAt } from "@/lib/checkInStation";
 
 const originalSecret = process.env.AUTH_SECRET;
 const originalEncryptionKey = process.env.MFA_ENCRYPTION_KEY;
@@ -36,6 +36,24 @@ describe("check-in station proof", () => {
     expect(expiry - now).toBe(CHECK_IN_STATION_SESSION_MS);
     expect(hasValidCheckInStationProof(proof, "event_1", 1, expiry - 1)).toBe(true);
     expect(hasValidCheckInStationProof(proof, "event_1", 1, expiry)).toBe(false);
+  });
+
+  it("recognises a device that unlocked this event with this PIN before, also after its proof expired, for the PIN limits only", () => {
+    const proof = createCheckInStationProof("event_1", 4, now);
+    const expiry = stationProofExpiresAt(now).getTime();
+    const key = earlierStationUnlockKey(proof, "event_1", 4, expiry + 1);
+    expect(key).toMatch(/^station:event_1:[A-Za-z0-9_-]+$/);
+    // The same device key in date and expired; no access either way once expired.
+    expect(earlierStationUnlockKey(proof, "event_1", 4, now + 1)).toBe(key);
+    expect(hasValidCheckInStationProof(proof, "event_1", 4, expiry + 1)).toBe(false);
+    // Another event, a new PIN, a forged proof or one forgotten long ago is a stranger.
+    expect(earlierStationUnlockKey(proof, "event_2", 4, expiry + 1)).toBeNull();
+    expect(earlierStationUnlockKey(proof, "event_1", 5, expiry + 1)).toBeNull();
+    expect(earlierStationUnlockKey(`${proof}x`, "event_1", 4, expiry + 1)).toBeNull();
+    expect(earlierStationUnlockKey(undefined, "event_1", 4, now)).toBeNull();
+    expect(earlierStationUnlockKey(proof, "event_1", 4, expiry + STATION_DEVICE_REMEMBERED_MS)).toBeNull();
+    // The cookie outlives the proof by that much, so the browser still sends it.
+    expect(stationProofCookieExpiresAt(now).getTime()).toBe(expiry + STATION_DEVICE_REMEMBERED_MS);
   });
 
   it("refuses tampered proofs and proofs that claim a longer session", () => {

@@ -64,7 +64,27 @@ type UndoParams = {
   source: "online" | "venue-station" | "mobile-scan" | "mobile-manual" | "api";
   /** The day whose check-in to undo, for events with per-day check-in. */
   day?: CheckInDayDate | null;
+  /**
+   * The PIN door station only (docs/SECURITY.md): undo only a check-in that
+   * a station made at or after this time (else `StationUndoRefusedError`),
+   * and delete a walk-in registration only when a station added it at or
+   * after this time; an older walk-in keeps its registration. Every signed-in
+   * surface leaves it out and keeps the unrestricted undo.
+   */
+  stationSince?: Date;
 };
+
+/**
+ * The door station may undo only its own recent check-ins (`stationSince`).
+ * Thrown inside the undo transaction, so nothing is written; callers answer
+ * with `STATION_UNDO_REFUSED`.
+ */
+export class StationUndoRefusedError extends Error {
+  constructor() {
+    super("STATION_UNDO_REFUSED");
+    this.name = "StationUndoRefusedError";
+  }
+}
 
 /**
  * Work inside a caller's transaction. Nothing leaves the process until the
@@ -275,7 +295,7 @@ async function dayUndoTx(tx: Prisma.TransactionClient, params: UndoParams & { da
  * cancellation does; in walk-in only events it is for the next person at the
  * door. Returns the snapshot for the cancellation webhook, or null.
  */
-async function removeUndoneWalkInTx(tx: Prisma.TransactionClient, rsvpId: string, actorUserId: string | null, actorApiClientId: string | null): Promise<{ removed: RsvpWebhookSnapshot; promotedIds: string[] } | null> {
+async function removeUndoneWalkInTx(tx: Prisma.TransactionClient, rsvpId: string, actorUserId: string | null, actorApiClientId: string | null, stationSince: Date | null): Promise<{ removed: RsvpWebhookSnapshot; promotedIds: string[] } | null> {
   const row = await tx.rSVP.findUnique({
     where: { id: rsvpId },
     select: { id: true, isWalkIn: true, registeredAtDoor: true, status: true, checkedInAt: true, eventId: true, eventInstanceId: true, userId: true, guestName: true, createdAt: true, event: { select: { organisationId: true, title: true, eventGroupId: true, entryMode: true } } },
@@ -283,6 +303,9 @@ async function removeUndoneWalkInTx(tx: Prisma.TransactionClient, rsvpId: string
   // Someone who registered on their own phone through the door registration
   // link (docs/FEATURES.md, "On-the-spot registration") keeps their registration.
   if (!row?.isWalkIn || row.registeredAtDoor || row.checkedInAt) return null;
+  // The door station removes only a walk-in a station added within its undo
+  // window: one added at a desk, by the app or earlier keeps its registration.
+  if (stationSince && !(await stationAddedWalkInTx(tx, row.id, row.createdAt, stationSince))) return null;
   await setRsvpChangeReason(tx, "walk-in-undo");
   await tx.rSVP.delete({ where: { id: row.id } });
   const promotedIds =
@@ -315,6 +338,49 @@ async function lockWalkInEvent(tx: Prisma.TransactionClient, rsvpId: string): Pr
   if (row?.isWalkIn && row.eventId) await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${row.eventId} FOR UPDATE`;
 }
 
+/**
+ * A walk-in is created together with its first check-in, in one transaction
+ * (lib/core/walkInEntry.ts, lib/core/standaloneWalkIns.ts): a station added
+ * it when that first check-in's source is `venue-station`.
+ */
+async function stationAddedWalkInTx(tx: Prisma.TransactionClient, rsvpId: string, createdAt: Date, since: Date): Promise<boolean> {
+  if (createdAt.getTime() < since.getTime()) return false;
+  const first = await tx.checkInEvent.findFirst({
+    where: { rsvpId, action: "CHECKED_IN" },
+    orderBy: [{ recordedAt: { sort: "asc", nulls: "first" } }, { occurredAt: "asc" }],
+    select: { source: true },
+  });
+  return first?.source === "venue-station";
+}
+
+/**
+ * The door station's undo rule (`UndoParams.stationSince`): the check-in
+ * being undone must be one a station made at or after `since`. Locks the
+ * RSVP row first, the lock the check-in and the undo themselves take, so the
+ * check-in can't change between this read and the undo. A guest who is not
+ * checked in (for `day`) passes, and the undo then answers "not checked in".
+ */
+async function assertStationMayUndoTx(tx: Prisma.TransactionClient, rsvpId: string, day: CheckInDayDate | null, since: Date): Promise<void> {
+  await tx.$queryRaw`SELECT "id" FROM "RSVP" WHERE "id" = ${rsvpId} FOR UPDATE`;
+  let made: { source: string; at: Date } | null;
+  if (day === null) {
+    const current = await tx.rSVP.findUnique({ where: { id: rsvpId }, select: { checkedInAt: true } });
+    if (!current?.checkedInAt) return;
+    // The latest whole-event check-in is the one in force: another can only follow an undo.
+    const latest = await tx.checkInEvent.findFirst({
+      where: { rsvpId, action: "CHECKED_IN", day: null },
+      orderBy: [{ recordedAt: { sort: "desc", nulls: "last" } }, { occurredAt: "desc" }],
+      select: { source: true, occurredAt: true },
+    });
+    made = latest ? { source: latest.source, at: latest.occurredAt } : null;
+  } else {
+    const row = await tx.rsvpDayCheckIn.findUnique({ where: { rsvpId_day: { rsvpId, day: checkInDayToDbDate(day) } }, select: { source: true, checkedInAt: true } });
+    if (!row) return;
+    made = { source: row.source, at: row.checkedInAt };
+  }
+  if (!made || made.source !== "venue-station" || made.at.getTime() < since.getTime()) throw new StationUndoRefusedError();
+}
+
 export type UndoOutcome = { undone: boolean; walkInRemoved: boolean };
 
 /** The undo inside a caller's transaction; see `CommittedInTx`. `walkInRemoved` says a walk-in registration was deleted with it. */
@@ -324,8 +390,9 @@ export async function commitUndoCheckInProjectionTx(tx: Prisma.TransactionClient
   await lockWalkInEvent(tx, params.rsvpId);
   const mode = await lockCheckInMode(tx, params.rsvpId);
   if (!modeMatches(mode, day)) throw new CheckInSettingsChangedError();
+  if (params.stationSince) await assertStationMayUndoTx(tx, params.rsvpId, day, params.stationSince);
   const undone = day === null ? await wholeEventUndoTx(tx, params) : await dayUndoTx(tx, { ...params, day });
-  const walkIn = undone ? await removeUndoneWalkInTx(tx, params.rsvpId, params.actorUserId, params.actorApiClientId ?? null) : null;
+  const walkIn = undone ? await removeUndoneWalkInTx(tx, params.rsvpId, params.actorUserId, params.actorApiClientId ?? null, params.stationSince ?? null) : null;
   const removed = walkIn?.removed ?? null;
   const promotedIds = walkIn?.promotedIds ?? [];
   const committedDay: CommittedCheckInDay | null = day && mode ? { date: day, number: mode.days.get(day)! } : null;

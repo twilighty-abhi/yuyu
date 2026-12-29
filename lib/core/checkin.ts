@@ -822,6 +822,28 @@ export async function downloadOfflineCheckInRosterForUser(
 
 export { OFFLINE_SYNC_RATE_LIMITED };
 
+/** A queued offline check-in older than a later undo of the same person (and day). */
+export const OFFLINE_CHECK_IN_UNDONE_LATER = "This check-in was undone after it was scanned offline, so it wasn't applied. Check the guest in again if they are here.";
+
+/**
+ * The time of the latest undo (`CHECK_IN_UNDONE` in the door log) for each
+ * of these registrations, keyed `<rsvpId>:<day>` (`YYYY-MM-DD`, or empty for
+ * a whole-event undo).
+ */
+async function latestUndoTimes(rsvpIds: string[]): Promise<Map<string, Date>> {
+  if (rsvpIds.length === 0) return new Map();
+  const rows = await prisma.checkInEvent.groupBy({
+    by: ["rsvpId", "day"],
+    where: { rsvpId: { in: [...new Set(rsvpIds)] }, action: "CHECK_IN_UNDONE" },
+    _max: { occurredAt: true },
+  });
+  const times = new Map<string, Date>();
+  for (const row of rows) {
+    if (row.rsvpId && row._max.occurredAt) times.set(`${row.rsvpId}:${row.day ? checkInDayFromDbDate(row.day) : ""}`, row._max.occurredAt);
+  }
+  return times;
+}
+
 export type OfflineSyncResult = {
   syncedIds: string[];
   alreadyCheckedInIds: string[];
@@ -927,10 +949,22 @@ export async function syncOfflineCheckInsForUser(
       })
     : [];
   const doneDays = new Set(existingDays.map((row) => `${row.rsvpId}:${checkInDayFromDbDate(row.day)}`));
-  const toCommit = pending.filter((item) => {
+  const notYetDone = pending.filter((item) => {
     if (!item.day || !doneDays.has(`${item.rsvpId}:${item.day}`)) return true;
     alreadyCheckedInIds.push(item.rsvpId);
     completedMutationIds.push(item.checkIn.clientMutationId);
+    return false;
+  });
+
+  // A check-in that staff undid after this offline scan was made (the queue
+  // was sent again after a lost reply, or synced late) stays undone: the undo
+  // is the later decision. Compared with the latest undo of the same person
+  // (and day) in the door log, from one set-based read.
+  const undoneAt = await latestUndoTimes(notYetDone.map((item) => item.rsvpId));
+  const toCommit = notYetDone.filter((item) => {
+    const undone = undoneAt.get(`${item.rsvpId}:${item.day ?? ""}`);
+    if (!undone || undone.getTime() < item.checkedInAt.getTime()) return true;
+    item.fail(OFFLINE_CHECK_IN_UNDONE_LATER);
     return false;
   });
 

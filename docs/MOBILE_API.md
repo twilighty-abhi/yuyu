@@ -92,7 +92,8 @@ stored. Access tokens (`yma_…`) live 15 minutes, refresh tokens (`ymr_…`) 60
 days and rotate on every refresh. If a refresh succeeded but its response was
 lost, retrying with the previous refresh token within 30 seconds of the
 rotation gets a plain `UNAUTHENTICATED` without revoking anything (the app
-should then use the newest tokens it holds, or sign in again). Presenting a
+should then use the newest tokens it holds, or sign in again); the server
+records it as `MOBILE_REFRESH_TOKEN_RETRY_REFUSED`. Presenting a
 rotated-away refresh token after that window, or any older rotated-away token
 at any time, revokes the whole session (it was copied); the server keeps the
 digest of every replaced token for the life of the session to recognise it.
@@ -103,8 +104,10 @@ bound to the user's `sessionVersion`: a password change, password reset, MFA
 enable/disable or "sign out everywhere" bumps it and invalidates every mobile
 session together with web sessions (the rows are also marked revoked).
 Sign-in, sign-out and refresh-token reuse are audited
-(`MOBILE_SIGNED_IN`, `MOBILE_SIGNED_OUT`, `MOBILE_REFRESH_TOKEN_REUSED`)
-without token values. Expired and long-revoked rows are removed by the
+(`MOBILE_SIGNED_IN`, `MOBILE_SIGNED_OUT`, `MOBILE_REFRESH_TOKEN_REUSED`,
+`MOBILE_REFRESH_TOKEN_RETRY_REFUSED`) without token values, and so is a wrong
+password for an existing account (`SIGN_IN_PASSWORD_FAILED`, at most once per
+account every 15 minutes, shared with the website). Expired and long-revoked rows are removed by the
 retention job.
 
 `deviceName` is free text and `platform` (`"android"` or `"ios"`) is optional;
@@ -190,7 +193,11 @@ linked to another Google identity, from an address Google is not
 authoritative for: neither `@gmail.com` nor a Workspace `hd` equal to the
 email's domain; the person signs in with their password or existing Google
 account instead).
-`UNAUTHENTICATED` when the token fails verification.
+`UNAUTHENTICATED` when the token fails verification or has already been
+used: each ID token signs in once, so request a new one from Google for
+every attempt (Credential Manager does). `RATE_LIMITED` past the per-address
+sign-in limit, the same bucket as `POST /auth/login`. No nonce is checked
+yet; an app that sends none keeps working.
 
 ### `POST /auth/refresh`
 

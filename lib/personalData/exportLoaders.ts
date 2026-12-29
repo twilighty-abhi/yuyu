@@ -165,14 +165,15 @@ export async function loadEmailPreferences(client: PersonalDataClient, { user }:
 
 /**
  * Call-for-speakers proposals (docs/SPEAKER_CALL.md) sent while signed in,
- * or to the account's verified email (an unverified address may be someone
- * else's). Never the manage token digest, and never reviews.
+ * or sent signed out to the account's verified email (an unverified address
+ * may be someone else's; another account's proposal is that account's).
+ * Never the manage token digest, and never reviews.
  */
 export async function loadSpeakerProposals(client: PersonalDataClient, { userId, user }: ExportContext): Promise<NonNullable<AccountExportSource["speakerProposals"]>> {
   // Proposal emails are stored lower-cased (lib/speakerCall.ts).
   const verified = user.emailVerified && user.email ? user.email.trim().toLowerCase() : null;
   return client.speakerProposal.findMany({
-    where: verified ? { OR: [{ userId }, { submitterEmail: verified }] } : { userId },
+    where: verified ? { OR: [{ userId }, { userId: null, submitterEmail: verified }] } : { userId },
     orderBy: { createdAt: "desc" },
     take,
     select: {

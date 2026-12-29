@@ -21,7 +21,7 @@ anywhere.
 | Start, set up, open, close and reopen the call; formats; questions | Owners and admins, and members whose custom role holds `events.manage` (`speakerCallOrganiser` in `lib/core/speakerCalls.ts`). No co-organiser grant reaches it. |
 | See a draft call page (preview) | People who can preview the event page (`resolvePublicEventAccess`) |
 | Send a proposal | Anyone who can see the event page, while the call is open |
-| Edit or withdraw a proposal | Whoever holds its manage link, or the signed-in speaker (their own proposals and ones sent to their verified address) |
+| Edit or withdraw a proposal | Whoever holds its manage link, or the signed-in speaker (their own proposals and ones sent signed out to their verified address) |
 | Review proposals (score, recommendation, private comment) | Owners, admins and `events.manage` roles, and co-organisers with the `REVIEW_PROPOSALS` grant (`resolveProposalReviewer` in `lib/core/proposalReviews.ts`); nobody reviews a proposal they are a speaker on |
 | See every review, the averages and withdrawn proposals | Owners, admins and `events.manage` roles |
 | Download the proposals CSV | Owners, admins and `events.manage` roles who also hold `exports.attendees` |
@@ -126,9 +126,12 @@ is `no-store`, `no-referrer` and not indexed, and `proposal` is a reserved
 organisation slug.
 
 Signed-in speakers see **Your proposals** on the call page: proposals they
-sent signed in, and ones sent to their verified email address (an unverified
-address finds nothing). That is also the way back for a speaker who lost
-their link: sign in with the same, verified address.
+sent signed in, and ones sent signed out to their verified email address (an
+unverified address finds nothing). That is also the way back for a speaker who
+lost their link: sign in with the same, verified address. A proposal sent
+signed in belongs to that account alone: another account that later verifies
+the same address never sees, edits, withdraws or answers it, and neither its
+export nor its deletion includes it.
 
 ## Personal data
 
@@ -136,7 +139,7 @@ Registered in `lib/personalData/registry.ts` (see
 [Personal data](PERSONAL_DATA.md)):
 
 - The personal export has a `speakerProposals` section: proposals sent
-  signed in or to the verified address, with co-speakers, answers, the
+  signed in, or signed out to the verified address, with co-speakers, answers, the
   status the speaker was told, `decisionSentAt` and `respondedAt`. Never the
   link digests, an unsent `decision` (the organisers' working note, like a
   review) or reviews.

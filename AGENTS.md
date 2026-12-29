@@ -483,7 +483,7 @@ a follow-up.
 ## Deployment-sensitive changes
 
 - Production requires TLS-backed PostgreSQL, `rediss://`, private S3 storage,
-  authenticated SMTP, stable build/runtime Server Action encryption keys, and
+  authenticated SMTP, a stable runtime Server Action encryption key, and
   matching HTTPS `AUTH_URL`/`NEXT_PUBLIC_BASE_URL` values. Multiple replicas
   need a shared `REDIS_URL` for live ticket check-in; without Redis the
   in-process fallback only reaches tickets on the same instance.
@@ -493,9 +493,11 @@ a follow-up.
 - A hostname change also needs OAuth callback/origin, DNS/TLS/CDN, scheduler,
   monitoring, and trusted-host review; retain an HTTPS redirect for shared
   event, invitation, ticket, and certificate links.
-- Keep `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` stable across all replicas and the
-  build. Rotate it only deliberately because outstanding Server Action forms
-  will no longer be valid. Never rotate MFA encryption without a seed
+- Keep `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` stable across all replicas. It is
+  a runtime secret only: never pass it to the image build (the Dockerfile
+  builds without it and CI checks the image does not contain it). Rotate it
+  only deliberately because outstanding Server Action forms will no longer be
+  valid. Never rotate MFA encryption without a seed
   re-encryption plan.
 
 <!-- BEGIN:nextjs-agent-upgrade -->

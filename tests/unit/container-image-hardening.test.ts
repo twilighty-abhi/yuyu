@@ -34,6 +34,54 @@ describe("Dockerfile", () => {
   });
 });
 
+describe("Server Actions key", () => {
+  // Next.js reads NEXT_SERVER_ACTIONS_ENCRYPTION_KEY at runtime before the
+  // value its build wrote into the server reference manifest
+  // (node_modules/next/dist/server/app-render/encryption-utils.js), so the
+  // image is built without it and holds no instance secret.
+  it("is never given to an image build", () => {
+    const text = readFileSync("Dockerfile", "utf8");
+    expect(text).not.toMatch(/--mount=type=secret/);
+    expect(text).not.toMatch(/^\s*(ARG|ENV)\s+NEXT_SERVER_ACTIONS_ENCRYPTION_KEY/m);
+    expect(text).toMatch(/RUN env -u NEXT_SERVER_ACTIONS_ENCRYPTION_KEY\b/);
+    for (const file of [".github/workflows/quality.yml", ".github/workflows/publish-images.yml", "compose.staging.yml", "charts/yuyu/README.md", "docs/DEPLOYMENT_DOCKER.md", "docs/TESTING.md", "docs/DOCKERHUB_ACTIONS.md"]) {
+      const content = readFileSync(file, "utf8");
+      expect(content, file).not.toMatch(/docker build[^\n]*--secret id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY/);
+      expect(content, file).not.toMatch(/secret-envs:[\s\S]*NEXT_SERVER_ACTIONS_ENCRYPTION_KEY/);
+      expect(content, file).not.toMatch(/^\s+--secret id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY/m);
+    }
+    // CI builds the same way and checks the image for the key it used at runtime.
+    const quality = readFileSync(".github/workflows/quality.yml", "utf8");
+    expect(quality).toMatch(/run: env -u NEXT_SERVER_ACTIONS_ENCRYPTION_KEY npm run build/);
+    expect(quality).toMatch(/the image contains the Server Actions key/);
+  });
+
+  it("is read by Next.js from the runtime environment before the build's own value", () => {
+    const source = readFileSync("node_modules/next/dist/server/app-render/encryption-utils.js", "utf8");
+    expect(source).toMatch(/process\.env\.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY \|\| serverActionsManifest\.encryptionKey/);
+  });
+});
+
+describe("runner image files", () => {
+  const start = dockerfile.findIndex((line) => /^FROM\s.*\sAS\s+runner\s*$/i.test(line));
+  const body = dockerfile.slice(start);
+
+  it("belong to root, with only the Next.js cache owned by the runtime user", () => {
+    expect(body.filter((line) => /^COPY\s/i.test(line)).filter((line) => /--chown/.test(line))).toEqual([]);
+    expect(body.join("\n")).toMatch(/mkdir -p \.next\/cache && chown nextjs:nodejs \.next\/cache/);
+    expect(body.filter((line) => /chown/.test(line) && !/\.next\/cache/.test(line))).toEqual([]);
+  });
+
+  it("are checked in CI to be read-only to the runtime user, under the hardened docker run", () => {
+    const quality = readFileSync(".github/workflows/quality.yml", "utf8");
+    expect(quality).toMatch(/writable by the runtime user/);
+    for (const option of ["--read-only", "--cap-drop ALL", "--security-opt no-new-privileges:true", "--tmpfs /app/.next/cache"]) {
+      expect(quality, option).toContain(option);
+      expect(readFileSync("docs/DEPLOYMENT_DOCKER.md", "utf8"), option).toContain(option);
+    }
+  });
+});
+
 describe(".dockerignore", () => {
   const ignored = new Set(lines(".dockerignore"));
 

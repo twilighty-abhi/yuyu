@@ -60,6 +60,9 @@ jobs:
       # Third-party actions are pinned to a full commit SHA; the comment names
       # the release the SHA belongs to. Update both together.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The job only reads the repository; no token is left in .git/config.
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -76,12 +79,20 @@ jobs:
       - run: npm run test:coverage
       - run: npm run test:integration
       - run: npm run production:check -- --allow-insecure-test-mode
-      - run: npm run build
-      - run: docker build --secret id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,env=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY --build-arg NEXT_PUBLIC_BASE_URL="$NEXT_PUBLIC_BASE_URL" --build-arg YUYU_BUILD_SHA="$GITHUB_SHA" -t yuyu:ci .
+      # Built like the image: without the Server Actions key, which the
+      # production browser tests below then give the server at runtime only.
+      - run: env -u NEXT_SERVER_ACTIONS_ENCRYPTION_KEY npm run build
+      - run: docker build --build-arg NEXT_PUBLIC_BASE_URL="$NEXT_PUBLIC_BASE_URL" --build-arg YUYU_BUILD_SHA="$GITHUB_SHA" -t yuyu:ci .
+      # Started with the hardening the deployment guides use (read-only root,
+      # tmpfs for the cache, no capabilities), so a new write path shows here.
       - name: Smoke-test standalone container
         run: |
           docker run -d --name yuyu-ci --network host \
-            -e CI=true -e ALLOW_INSECURE_PRODUCTION_TESTS=1 \
+            --read-only \
+            --tmpfs /tmp:size=256m,mode=1777,noexec,nosuid,nodev \
+            --tmpfs /app/.next/cache:size=1g,uid=1001,gid=1001,mode=0750,noexec,nosuid,nodev \
+            --cap-drop ALL --security-opt no-new-privileges:true --memory 4g --pids-limit 512 \
+            -e CI=true -e ALLOW_INSECURE_PRODUCTION_TESTS=1 -e GITHUB_ACTIONS \
             -e DATABASE_URL -e AUTH_SECRET -e AUTH_URL -e NEXT_PUBLIC_BASE_URL \
             -e REDIS_URL -e CRON_SECRET -e HEALTHCHECK_SECRET \
             -e NEXT_SERVER_ACTIONS_ENCRYPTION_KEY -e MFA_ENCRYPTION_KEY \
@@ -94,6 +105,13 @@ jobs:
             exit 1
           fi
           docker exec yuyu-ci node -e "require('sharp'); console.log('sharp loads in the image')"
+          # The runtime user cannot change the application, and the image has no Server Actions key.
+          docker run --rm --entrypoint sh yuyu:ci -c 'for path in server.js .next .next/server .next/static public node_modules; do if [ -w "$path" ]; then echo "writable by the runtime user: $path"; exit 1; fi; done; test -w .next/cache'
+          if docker run --rm --entrypoint sh yuyu:ci -c 'grep -rqF "$1" .next/server' sh "$NEXT_SERVER_ACTIONS_ENCRYPTION_KEY"; then
+            echo "the image contains the Server Actions key"
+            docker rm -f yuyu-ci
+            exit 1
+          fi
           docker rm -f yuyu-ci
       # The migration image is published as well, and no other step builds it.
       # It must contain production dependencies only, which is the set that

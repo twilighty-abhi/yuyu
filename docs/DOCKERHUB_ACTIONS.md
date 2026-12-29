@@ -17,10 +17,11 @@ or apply database migrations.
 
 ## One-time setup
 
-1. In Docker Hub, create **private** repositories named `yuyu` and
-   `yuyu-migrator` under the same account or organisation. The application
-   build contains instance-specific Server Actions material, so restrict image
-   access to trusted operators.
+1. In Docker Hub, create repositories named `yuyu` and `yuyu-migrator` under
+   the same account or organisation. The images contain no instance secret
+   (the Server Actions key is read at runtime, see below), but the application
+   image has your production hostname compiled in; keep the repositories
+   private unless you mean to publish them.
 2. Create a Docker Hub access token with **Read & Write** access to these
    repositories. Use a separate read-only token on the deployment server.
 3. In the GitHub repository, open **Settings → Secrets and variables → Actions**.
@@ -33,13 +34,11 @@ or apply database migrations.
 | Variable | `DOCKERHUB_NAMESPACE` | Account or organisation owning both repositories |
 | Variable | `NEXT_PUBLIC_BASE_URL` | Production HTTPS origin, e.g. `https://events.example.com`, without a trailing slash |
 | Secret | `DOCKERHUB_TOKEN` | Docker Hub token with permission to push both repositories |
-| Secret | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | The same stable base64 AES key supplied to every application replica |
 
-For a new installation, generate the Server Actions key once in your secrets
-manager or using `openssl rand -base64 32` in a trusted terminal. Store that
-same value in GitHub and the deployment environment. For an existing instance,
-reuse its key. Do not generate a new key on every build. The MFA encryption key
-is separate and is not required by this publishing workflow.
+The workflow needs no application secret. `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`
+and `MFA_ENCRYPTION_KEY` belong only to the deployment environment. If an
+earlier setup added a `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` secret to the GitHub
+repository, delete it there; the workflow no longer reads it.
 
 The production hostname is compiled into the image. The server's `AUTH_URL`
 and `NEXT_PUBLIC_BASE_URL` must match it. After changing the hostname variable,
@@ -84,11 +83,14 @@ and `scripts/check-instance-secrets.mjs`, so the schema check and the
 `MFA_ENCRYPTION_KEY` check can run from it with the production environment. Follow [Docker deployment](DEPLOYMENT_DOCKER.md)
 for runtime configuration, migration ordering, readiness and rollback.
 
-## Build secret handling
+## Server Actions key
 
-The Dockerfile uses a BuildKit secret mount for the Server Actions key instead
-of a build argument. This avoids including the input in build-argument
-metadata. Next.js still consumes the key in its compiled application, so this
-does not make the application image safe to publish publicly. The application
-builder stage is rebuilt each time to avoid stale output after a deliberate
-key change. See [Docker's secret-mount documentation](https://docs.docker.com/build/ci/github-actions/secrets/).
+The image is built without `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`. Next.js
+reads the key from the running server's environment before anything stored in
+the build, so the key stays in the deployment environment and never enters an
+image, a build cache or a registry. Each build makes its own throwaway key that
+only derives the Server Action ids. The two platform images of one publication
+are built separately and so have different action ids: run every replica of a
+release on one platform. See
+[Docker deployment](DEPLOYMENT_DOCKER.md#build-immutable-images) for rotation
+and for images built before this change, which do contain the key.

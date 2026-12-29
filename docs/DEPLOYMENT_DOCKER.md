@@ -70,7 +70,7 @@ docker build \
 
 docker build \
   --target runner \
-  --secret id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,env=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY --build-arg NEXT_PUBLIC_BASE_URL="$NEXT_PUBLIC_BASE_URL" \
+  --build-arg NEXT_PUBLIC_BASE_URL="$NEXT_PUBLIC_BASE_URL" \
   --build-arg YUYU_BUILD_SHA="$(git rev-parse HEAD)" \
   --tag registry.example.com/yuyu:${YUYU_VERSION} \
   .
@@ -91,11 +91,32 @@ set both for the build and at runtime). SMTP, Google SSO, backup posture, and al
 saved in Super admin → Settings are read from the database at runtime and never
 require a rebuild or restart.
 
-The Server Actions key is passed through a BuildKit secret mount and is required
-only by the application build. Supply the
-same stable value to the running application. Build it in trusted CI without
-printing it, and do not publish or reuse the key between independent Yuyu
-instances. Rotating it invalidates outstanding Server Action forms.
+The Server Actions key (`NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`) is a runtime
+secret only; the build does not receive it and the image does not contain it.
+Without it, `next build` makes up a throwaway key for that one build, which
+Next.js writes into the image's server reference manifest and uses only to
+derive the Server Action ids. The running server encrypts with the key in its
+environment, which Next.js reads before the manifest's value, and Yuyu refuses
+to start in production without it. Give every replica the same key, and do not
+reuse a key between independent Yuyu instances. To rotate it, change it in the
+runtime environment and restart every replica together; no rebuild is needed.
+Rotating it invalidates Server Action forms that are open in browsers, which
+then need a reload.
+
+Because each build makes its own throwaway key, the Server Action ids differ
+between two builds, even of the same commit. Run every replica of a release
+from the same image digest: a multi-platform build (`linux/amd64` and
+`linux/arm64`) builds each platform separately, so keep all replicas on one
+platform. A browser that still shows a page from the previous release gets
+"Failed to find Server Action" on its next form submission and recovers with a
+reload, as Next.js expects after a deployment.
+
+Images built before this change (with `--secret
+id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,...`) contain the key in
+`.next/server/server-reference-manifest.json`. Treat any copy of such an image
+as holding the key: keep those images in a private registry, delete old tags
+you no longer need, and rotate the key in the runtime environment if such an
+image was ever pushed somewhere public.
 
 Push immutable version tags to a private registry. Do not deploy a mutable
 `latest` tag.
@@ -135,8 +156,8 @@ At minimum, verify that:
   `TRUSTED_PROXY_HOPS=1`; with a CDN or second proxy in front, follow
   [Client address behind proxies](CONFIGURATION.md#client-address-behind-proxies)
   and run its forged-header check after deploying; and
-- `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` is exactly the value used for the
-  application image build.
+- `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` is set (a stable base64 AES key, the
+  same for every replica). The image does not contain it.
 
 Run the preflight from a trusted release checkout before deploying:
 
@@ -181,12 +202,31 @@ docker run -d \
   --restart unless-stopped \
   --env-file /secure/path/yuyu.env \
   --publish 127.0.0.1:3000:3000 \
+  --read-only \
+  --tmpfs /tmp:size=256m,mode=1777,noexec,nosuid,nodev \
+  --tmpfs /app/.next/cache:size=1g,uid=1001,gid=1001,mode=0750,noexec,nosuid,nodev \
+  --cap-drop ALL \
+  --security-opt no-new-privileges:true \
+  --memory 4g \
+  --pids-limit 512 \
   registry.example.com/yuyu:${YUYU_VERSION}
 ```
 
 If the proxy is another container, use a private Docker network instead of a
 published host port. Do not publish PostgreSQL, Redis, or object-storage
 administration ports to the internet.
+
+The hardening options mirror the Helm chart's pod settings. The root filesystem
+is read-only; Next.js writes only its fetch cache under `/app/.next/cache`, and
+`/tmp` is scratch space, both kept in memory and emptied on restart. In the
+image the application files belong to root, so the server process cannot
+change them even without `--read-only`. When Next.js regenerates a prerendered
+metadata route (`/sitemap.xml`, `/robots.txt` and similar) it logs
+`Failed to update prerender cache` and serves the fresh result; that line is
+expected. `--cap-drop ALL` and `no-new-privileges` remove Linux capabilities
+and setuid privilege gains, and the memory and process limits stop one runaway
+container from taking the host down (4 GB is the Helm chart's limit; see the
+memory note in [Production release](PRODUCTION_RELEASE.md)).
 
 Verify liveness locally and through the public HTTPS origin:
 
@@ -238,6 +278,13 @@ docker run -d \
   --restart unless-stopped \
   --env-file /secure/path/yuyu.env \
   --publish 127.0.0.1:3000:3000 \
+  --read-only \
+  --tmpfs /tmp:size=256m,mode=1777,noexec,nosuid,nodev \
+  --tmpfs /app/.next/cache:size=1g,uid=1001,gid=1001,mode=0750,noexec,nosuid,nodev \
+  --cap-drop ALL \
+  --security-opt no-new-privileges:true \
+  --memory 4g \
+  --pids-limit 512 \
   registry.example.com/yuyu:${YUYU_VERSION}
 ```
 

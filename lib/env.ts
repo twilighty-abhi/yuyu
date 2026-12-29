@@ -3,7 +3,7 @@ import "server-only";
 import { z } from "@/lib/zod";
 import { applicationSecretProblems } from "../scripts/production-secret-rules.mjs";
 import { databaseTlsStatus } from "../scripts/database-tls-rules.mjs";
-import { insecureTestModeEnabled, isLocalServiceHost, plaintextLocalServicesEnabled, relaxedTransportNotice } from "../scripts/transport-relaxations.mjs";
+import { insecureTestModeEnabled, insecureTestModeRefusal, isLocalServiceHost, plaintextLocalServicesEnabled, relaxedTransportNotice } from "../scripts/transport-relaxations.mjs";
 import { parseSourceCodeUrl } from "@/lib/openSource";
 
 const secret = z.string().min(32, "must be at least 32 characters");
@@ -64,6 +64,8 @@ export const envSchema = z.object({
   S3_SECRET_ACCESS_KEY: z.string().min(1).optional(),
   S3_FORCE_PATH_STYLE: z.enum(["0", "1"]).optional(),
   ALLOW_INSECURE_PRODUCTION_TESTS: z.enum(["0", "1"]).optional(),
+  // Lets the pair above apply outside a GitHub Actions runner, for a local run of the production-build tests.
+  ALLOW_INSECURE_PRODUCTION_TESTS_LOCALLY: z.enum(["0", "1"]).optional(),
   // Single-host staging stacks only: plaintext to backing services on the same host or container network (scripts/transport-relaxations.mjs).
   ALLOW_PLAINTEXT_LOCAL_SERVICES: z.enum(["0", "1"]).optional(),
   // Development/test only; ignored by a production server outside CI test mode (lib/webhooks/urlSafety.ts).
@@ -131,7 +133,11 @@ export function runtimeEnvironmentProblems(): { problems: string[]; warnings: st
   if (Boolean(process.env.S3_ACCESS_KEY_ID) !== Boolean(process.env.S3_SECRET_ACCESS_KEY)) {
     problems.push("both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY, or neither when using an IAM role: required in production");
   }
-  const insecureCiTest = process.env.CI === "true" && process.env.ALLOW_INSECURE_PRODUCTION_TESTS === "1";
+  // The test-mode pair outside a CI runner (and without the local-testing
+  // switch) is refused, and then switches nothing off below.
+  const insecureTestRefusal = insecureTestModeRefusal();
+  if (insecureTestRefusal) problems.push(insecureTestRefusal);
+  const insecureCiTest = insecureTestModeEnabled();
   // Same rules as `npm run production:check`: no published placeholder, no
   // hand-typed value, no value shared by two secrets. Refusing to start is
   // deliberate, because a server that runs on a public AUTH_SECRET accepts

@@ -119,7 +119,7 @@ describe("npm run production:check", () => {
     expect(refused.status).toBe(1);
     expect(refused.stderr).toMatch(/WEBHOOKS_ALLOW_PRIVATE_TARGETS/);
     expect(run({ ...base, WEBHOOKS_ALLOW_PRIVATE_TARGETS: "" }).status).toBe(0);
-    expect(run({ ...base, WEBHOOKS_ALLOW_PRIVATE_TARGETS: "1", CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1" }).status).toBe(0);
+    expect(run({ ...base, WEBHOOKS_ALLOW_PRIVATE_TARGETS: "1", CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1", GITHUB_ACTIONS: "true" }).status).toBe(0);
   });
 
   it("refuses a TRUSTED_PROXY_HOPS value that is not a whole number from 1 to 10", () => {
@@ -140,7 +140,22 @@ describe("npm run production:check", () => {
 });
 
 describe("npm run production:check: insecure test mode", () => {
-  const testMode = { CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1" };
+  const testMode = { CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1", GITHUB_ACTIONS: "true" };
+
+  it("refuses the pair outside a GitHub Actions runner unless the local-testing switch is set too", () => {
+    const pair = { CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1" };
+    const refused = run({ ...base, ...pair });
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toMatch(/refused outside a GitHub Actions runner/);
+    expect(refused.stderr).toMatch(/ALLOW_INSECURE_PRODUCTION_TESTS_LOCALLY=1/);
+    expect(refused.stdout).not.toMatch(/passed/);
+    const local = run({ ...base, ...pair, ALLOW_INSECURE_PRODUCTION_TESTS_LOCALLY: "1" });
+    expect(local.status).toBe(0);
+    expect(local.stdout).toMatch(/passed IN INSECURE TEST MODE/);
+    // The switch alone, or with half of the pair, changes nothing.
+    expect(run({ ...base, ALLOW_INSECURE_PRODUCTION_TESTS_LOCALLY: "1" }, []).status).toBe(0);
+    expect(run({ ...base, CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS_LOCALLY: "1" }, []).stdout).not.toMatch(/INSECURE TEST MODE/);
+  });
 
   it("refuses CI=true with ALLOW_INSECURE_PRODUCTION_TESTS=1 unless --allow-insecure-test-mode is passed", () => {
     const refused = run({ ...base, ...testMode }, []);
@@ -244,14 +259,14 @@ describe("npm run production:check: secrets that are not secret", () => {
     const workflow = load(readFileSync(path.join(process.cwd(), ".github/workflows/quality.yml"), "utf8")) as { jobs: { verify: { env: Record<string, string> } } };
     const ciEnvironment: Record<string, string> = { PATH: process.env.PATH ?? "", ...workflow.jobs.verify.env };
     expect(ciEnvironment.ALLOW_INSECURE_PRODUCTION_TESTS).toBe("1");
-    // GitHub Actions sets CI=true itself; with it the gate's own step passes.
-    expect(run({ ...ciEnvironment, CI: "true" }).status).toBe(0);
+    // GitHub Actions sets CI=true and GITHUB_ACTIONS=true itself; with them the gate's own step passes.
+    expect(run({ ...ciEnvironment, CI: "true", GITHUB_ACTIONS: "true" }).status).toBe(0);
     // The same block copied into a deployment has no CI=true and is refused.
     const copied = run(ciEnvironment);
     expect(copied.status).toBe(1);
     expect(copied.stderr).toMatch(/is a placeholder published in the Yuyu repository/);
     // Test mode relaxes the placeholder rules, not the reuse rule.
-    const reused = run({ ...ciEnvironment, CI: "true", MFA_ENCRYPTION_KEY: ciEnvironment.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY });
+    const reused = run({ ...ciEnvironment, CI: "true", GITHUB_ACTIONS: "true", MFA_ENCRYPTION_KEY: ciEnvironment.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY });
     expect(reused.status).toBe(1);
     expect(reused.stderr).toMatch(/have the same value/);
   });

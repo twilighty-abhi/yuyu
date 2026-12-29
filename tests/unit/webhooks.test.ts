@@ -152,7 +152,9 @@ describe("webhook target rules", () => {
     expect(webhookPrivateTargetsAllowed({ NODE_ENV: "test" } as NodeJS.ProcessEnv)).toBe(false);
     expect(webhookPrivateTargetsAllowed({ NODE_ENV: "production", WEBHOOKS_ALLOW_PRIVATE_TARGETS: "1" } as NodeJS.ProcessEnv)).toBe(false);
     expect(webhookPrivateTargetsAllowed({ NODE_ENV: "production", WEBHOOKS_ALLOW_PRIVATE_TARGETS: "1", CI: "true" } as NodeJS.ProcessEnv)).toBe(false);
-    expect(webhookPrivateTargetsAllowed({ NODE_ENV: "production", WEBHOOKS_ALLOW_PRIVATE_TARGETS: "1", CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1" } as NodeJS.ProcessEnv)).toBe(true);
+    expect(webhookPrivateTargetsAllowed({ NODE_ENV: "production", WEBHOOKS_ALLOW_PRIVATE_TARGETS: "1", CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1", GITHUB_ACTIONS: "true" } as NodeJS.ProcessEnv)).toBe(true);
+    // The pair alone, off a CI runner, is not the test mode.
+    expect(webhookPrivateTargetsAllowed({ NODE_ENV: "production", WEBHOOKS_ALLOW_PRIVATE_TARGETS: "1", CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1" } as NodeJS.ProcessEnv)).toBe(false);
   });
 
   it("refuses a host when any resolved address is private (DNS rebinding)", async () => {

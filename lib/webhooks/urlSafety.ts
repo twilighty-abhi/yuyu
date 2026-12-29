@@ -1,5 +1,6 @@
 import dns from "node:dns";
 import net from "node:net";
+import { insecureTestModeEnabled } from "@/scripts/transport-relaxations.mjs";
 
 /**
  * SSRF rules for organisation webhook targets (docs/WEBHOOKS.md#target-rules).
@@ -19,12 +20,13 @@ const MAX_URL_LENGTH = 2048;
  * `WEBHOOKS_ALLOW_PRIVATE_TARGETS=1` lets development and test send to http
  * and private/loopback receivers. A production server ignores it, except in
  * the explicit CI-only production-build test mode
- * (`CI=true` + `ALLOW_INSECURE_PRODUCTION_TESTS=1`) used by the e2e suite.
+ * (`CI=true` + `ALLOW_INSECURE_PRODUCTION_TESTS=1` on a CI runner, see
+ * scripts/transport-relaxations.mjs) used by the e2e suite.
  */
 export function webhookPrivateTargetsAllowed(env: NodeJS.ProcessEnv = process.env) {
   if (env.WEBHOOKS_ALLOW_PRIVATE_TARGETS !== "1") return false;
   if (env.NODE_ENV !== "production") return true;
-  return env.CI === "true" && env.ALLOW_INSECURE_PRODUCTION_TESTS === "1";
+  return insecureTestModeEnabled(env);
 }
 
 export class WebhookTargetBlockedError extends Error {

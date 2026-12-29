@@ -24,6 +24,8 @@ beforeEach(() => {
   });
   delete process.env.CI;
   delete process.env.ALLOW_INSECURE_PRODUCTION_TESTS;
+  delete process.env.GITHUB_ACTIONS;
+  delete process.env.ALLOW_INSECURE_PRODUCTION_TESTS_LOCALLY;
 });
 
 afterEach(() => {
@@ -127,7 +129,7 @@ describe("production secret rules at startup", () => {
     expect(validateRuntimeEnvironment).toThrow(/CRON_SECRET has the same value as SMTP_PASSWORD/);
   });
   it("relaxes the placeholder rules in CI test mode, but not the reuse rule", () => {
-    Object.assign(process.env, { CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1", AUTH_SECRET: "ci-only-not-a-production-secret-0123456789" });
+    Object.assign(process.env, { CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1", GITHUB_ACTIONS: "true", AUTH_SECRET: "ci-only-not-a-production-secret-0123456789" });
     expect(validateRuntimeEnvironment).not.toThrow();
     process.env.CRON_SECRET = process.env.AUTH_SECRET;
     expect(validateRuntimeEnvironment).toThrow(/have the same value/);
@@ -143,10 +145,10 @@ describe("production secret rules at startup", () => {
     const names = [
       "NODE_ENV", "PATH", "DATABASE_URL", "AUTH_URL", "NEXT_PUBLIC_BASE_URL", "REDIS_URL", "EMAIL_FROM", "SMTP_SERVICE",
       "SMTP_ALLOW_UNAUTHENTICATED", "TRUSTED_PROXY_IP_HEADER", "S3_BUCKET", "S3_REGION", "CI", "ALLOW_INSECURE_PRODUCTION_TESTS",
-      ...Object.keys(secrets),
+      "GITHUB_ACTIONS", ...Object.keys(secrets),
     ];
     const shared = generated();
-    const testMode = { CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1" };
+    const testMode = { CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1", GITHUB_ACTIONS: "true" };
     const cases: Array<{ change: Record<string, string>; accepted: boolean }> = [
       { change: {}, accepted: true },
       { change: { AUTH_SECRET: randomBytes(32).toString("hex") }, accepted: true },
@@ -172,6 +174,7 @@ describe("production secret rules at startup", () => {
       expect(preflight.status === 0, `preflight: ${label}`).toBe(accepted);
       delete process.env.CI;
       delete process.env.ALLOW_INSECURE_PRODUCTION_TESTS;
+      delete process.env.GITHUB_ACTIONS;
     }
   });
 });
@@ -239,7 +242,7 @@ describe("refused production configuration", () => {
   });
 
   it("keeps the thrown error in CI's insecure production-build test mode", () => {
-    Object.assign(process.env, { CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1", CRON_SECRET: secrets.AUTH_SECRET });
+    Object.assign(process.env, { CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1", GITHUB_ACTIONS: "true", CRON_SECRET: secrets.AUTH_SECRET });
     const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
     expect(enforceRuntimeEnvironment).toThrow(InvalidRuntimeEnvironmentError);
     expect(exit).not.toHaveBeenCalled();

@@ -1,6 +1,6 @@
 import { applicationSecretProblems } from "./production-secret-rules.mjs";
 import { databaseTlsStatus } from "./database-tls-rules.mjs";
-import { insecureTestModeEnabled, isLocalServiceHost, plaintextLocalServicesEnabled, relaxedTransportNotice } from "./transport-relaxations.mjs";
+import { insecureTestModeEnabled, insecureTestModeRefusal, isLocalServiceHost, plaintextLocalServicesEnabled, relaxedTransportNotice } from "./transport-relaxations.mjs";
 
 const required = [
   "DATABASE_URL",
@@ -46,6 +46,10 @@ if (missing.length > 0) {
 // check below. It exists for the automated tests of a production build, which
 // pass --allow-insecure-test-mode; anywhere else the preflight refuses it, so a
 // deployment copied from a test configuration cannot pass with a green result.
+// Outside a GitHub Actions runner the server refuses the pair altogether unless
+// ALLOW_INSECURE_PRODUCTION_TESTS_LOCALLY=1 is also set, and so does this check.
+const insecureTestRefusal = insecureTestModeRefusal();
+if (insecureTestRefusal) problems.push(insecureTestRefusal);
 if (insecureTestModeEnabled() && !process.argv.slice(2).includes("--allow-insecure-test-mode")) {
   problems.push([
     "CI=true with ALLOW_INSECURE_PRODUCTION_TESTS=1 is the insecure test mode of the automated production-build tests: it switches off HTTPS and TLS checks for every service.",
@@ -75,7 +79,7 @@ for (const key of ["NEXT_SERVER_ACTIONS_ENCRYPTION_KEY", "MFA_ENCRYPTION_KEY"]) 
 // publishes, hand-typed values, and one value used for two secrets. The server
 // applies the same rules at startup (lib/env.ts). The CI production-build test
 // mode may run on the throwaway values committed in the workflow.
-const publishedTestValuesAllowed = process.env.CI === "true" && process.env.ALLOW_INSECURE_PRODUCTION_TESTS === "1";
+const publishedTestValuesAllowed = insecureTestModeEnabled();
 problems.push(...applicationSecretProblems(process.env, { allowPublishedTestValues: publishedTestValuesAllowed }));
 
 if (hasSmtpFallback && process.env.SMTP_ALLOW_UNAUTHENTICATED !== "1" && (!process.env.SMTP_USER?.trim() || !process.env.SMTP_PASSWORD?.trim())) {

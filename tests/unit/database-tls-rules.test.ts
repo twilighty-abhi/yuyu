@@ -22,7 +22,7 @@ const environment: Record<string, string> = {
   REDIS_URL: "rediss://redis.example.test", TRUSTED_PROXY_IP_HEADER: "x-forwarded-for",
   S3_BUCKET: "private-assets", S3_REGION: "us-east-1",
 };
-const switches = ["DATABASE_TLS_ALLOW_UNVERIFIED", "CI", "ALLOW_INSECURE_PRODUCTION_TESTS"];
+const switches = ["DATABASE_TLS_ALLOW_UNVERIFIED", "CI", "ALLOW_INSECURE_PRODUCTION_TESTS", "GITHUB_ACTIONS", "ALLOW_INSECURE_PRODUCTION_TESTS_LOCALLY"];
 const original = { ...process.env };
 
 beforeEach(() => {
@@ -127,7 +127,7 @@ describe("the preflight and the startup check agree on DATABASE_URL", () => {
     { query: "?sslmode=require", host: "127.0.0.1", accepted: true },
     { query: "", host: "127.0.0.1", accepted: false },
     { query: "?host=/var/run/postgresql", host: "localhost", accepted: true },
-    { query: "", extra: { CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1" }, accepted: true },
+    { query: "", extra: { CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1", GITHUB_ACTIONS: "true" }, accepted: true },
   ];
 
   it.each(cases)("$query $host $extra -> accepted: $accepted", ({ query, host, extra = {}, accepted }) => {

@@ -29,27 +29,29 @@ function templateValues(file: string) {
   return values;
 }
 
+type ComposeService = { env_file?: string; environment?: Record<string, string> };
+
 /**
- * The staging template as an operator fills it in: every CHANGE_ME replaced by
- * a generated value (each secret its own), passwords kept consistent with the
- * URLs that embed them.
+ * What the staging `app` container receives once an operator fills in the two
+ * templates: .env.staging (every CHANGE_ME replaced by its own generated
+ * value), plus the DATABASE_URL and REDIS_URL that compose.staging.yml builds
+ * from .env.staging.services. Nothing else from that second file.
  */
 function filledStagingTemplate() {
   const values = templateValues(".env.staging.example");
-  const databasePassword = randomBytes(18).toString("hex");
-  const redisPassword = randomBytes(18).toString("hex");
-  const storagePassword = randomBytes(18).toString("hex");
+  const services = templateValues(".env.staging.services.example");
   for (const [name, value] of Object.entries(values)) if (value === "CHANGE_ME") values[name] = generated();
-  values.POSTGRES_PASSWORD = databasePassword;
-  values.DATABASE_URL = values.DATABASE_URL.replace("POSTGRES_PASSWORD", databasePassword);
-  values.REDIS_PASSWORD = redisPassword;
-  values.REDIS_URL = values.REDIS_URL.replace("REDIS_PASSWORD", redisPassword);
-  values.MINIO_ROOT_PASSWORD = storagePassword;
+  for (const name of Object.keys(services)) services[name] = randomBytes(18).toString("hex");
   values.S3_SECRET_ACCESS_KEY = randomBytes(18).toString("hex");
+  const app = (load(read("compose.staging.yml")) as { services: Record<string, ComposeService> }).services.app;
+  expect(app.env_file).toBe(".env.staging");
+  for (const [name, value] of Object.entries(app.environment ?? {})) {
+    values[name] = value.replace(/\$\{([A-Z0-9_]+)(?::\?[^}]*)?\}/g, (_, variable: string) => services[variable] ?? values[variable] ?? "");
+  }
   return values;
 }
 
-const switches = ["CI", "ALLOW_INSECURE_PRODUCTION_TESTS", "ALLOW_PLAINTEXT_LOCAL_SERVICES", "WEBHOOKS_ALLOW_PRIVATE_TARGETS", "GITHUB_ACTIONS", "S3_ENDPOINT", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "SMTP_HOST", "SMTP_SERVICE", "SMTP_USER", "SMTP_PASSWORD"];
+const switches = ["CI", "ALLOW_INSECURE_PRODUCTION_TESTS", "ALLOW_INSECURE_PRODUCTION_TESTS_LOCALLY", "ALLOW_PLAINTEXT_LOCAL_SERVICES", "WEBHOOKS_ALLOW_PRIVATE_TARGETS", "GITHUB_ACTIONS", "S3_ENDPOINT", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "SMTP_HOST", "SMTP_SERVICE", "SMTP_USER", "SMTP_PASSWORD"];
 const original = { ...process.env };
 
 beforeEach(() => {
@@ -139,7 +141,8 @@ describe("plaintext to local services", () => {
     expect(plaintextAllowedFor("postgres", { ALLOW_PLAINTEXT_LOCAL_SERVICES: "0" })).toBe(false);
     expect(plaintextAllowedFor("postgres", { ALLOW_PLAINTEXT_LOCAL_SERVICES: "1" })).toBe(true);
     expect(plaintextAllowedFor("db.example.com", { ALLOW_PLAINTEXT_LOCAL_SERVICES: "1" })).toBe(false);
-    expect(plaintextAllowedFor("db.example.com", { CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1" })).toBe(true);
+    expect(plaintextAllowedFor("db.example.com", { CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1", GITHUB_ACTIONS: "true" })).toBe(true);
+    expect(plaintextAllowedFor("db.example.com", { CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1" })).toBe(false);
   });
 
   it("still refuses plaintext to another machine, in the preflight and at startup alike", () => {
@@ -195,15 +198,33 @@ describe("plaintext to local services", () => {
 
 describe("insecure test mode is never silent", () => {
   const testMode = { CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1" };
+  const localRun = { ...testMode, ALLOW_INSECURE_PRODUCTION_TESTS_LOCALLY: "1" };
 
-  it("is announced as an error at startup outside a CI runner", () => {
+  it("refuses to start with the pair outside a CI runner, and checks everything instead", () => {
+    const values = { ...filledStagingTemplate(), ...testMode };
+    const refused = startup(values);
+    expect(refused).toMatch(/refused outside a GitHub Actions runner/);
+    expect(refused).toMatch(/ALLOW_INSECURE_PRODUCTION_TESTS_LOCALLY=1/);
+    const result = preflight(values);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/refused outside a GitHub Actions runner/);
+    // Nothing is relaxed by the refused pair: plaintext to another machine is still refused.
+    expect(startup({ ...values, DATABASE_URL: "postgresql://yuyu:secret@db.example.com:5432/yuyu" })).toMatch(/DATABASE_URL/);
+    // A local test run says so with the second switch; a CI runner needs none.
+    for (const name of [...Object.keys(localRun), "GITHUB_ACTIONS"]) delete process.env[name];
+    expect(startup({ ...filledStagingTemplate(), ...localRun })).toBeNull();
+    for (const name of [...Object.keys(localRun), "GITHUB_ACTIONS"]) delete process.env[name];
+    expect(startup({ ...filledStagingTemplate(), ...testMode, GITHUB_ACTIONS: "true" })).toBeNull();
+  });
+
+  it("is announced as an error at startup on a local test run", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    Object.assign(process.env, testMode, { NODE_ENV: "production" });
+    Object.assign(process.env, localRun, { NODE_ENV: "production" });
     announceRelaxedTransport();
     expect(error).toHaveBeenCalledTimes(1);
     expect(error.mock.calls[0][0]).toMatch(/^\[security\] Insecure test mode is ON/);
-    expect(error.mock.calls[0][0]).toMatch(/remove both variables/);
+    expect(error.mock.calls[0][0]).toMatch(/remove all three variables/);
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -218,6 +239,8 @@ describe("insecure test mode is never silent", () => {
 
     warn.mockClear();
     for (const name of ["CI", "ALLOW_INSECURE_PRODUCTION_TESTS", "GITHUB_ACTIONS"]) delete process.env[name];
+    // The pair alone, off a CI runner, is refused at startup rather than announced.
+    expect(relaxedTransportNotice(testMode)).toBeNull();
     announceRelaxedTransport();
     expect(warn).not.toHaveBeenCalled();
     expect(error).not.toHaveBeenCalled();
@@ -237,7 +260,7 @@ describe("insecure test mode is never silent", () => {
   });
 
   it("makes a passed preflight say that nothing was checked", () => {
-    const env = { ...filledStagingTemplate(), ...testMode, ALLOW_PLAINTEXT_LOCAL_SERVICES: "0", AUTH_URL: "http://localhost:3000", NEXT_PUBLIC_BASE_URL: "http://localhost:3000" };
+    const env = { ...filledStagingTemplate(), ...localRun, ALLOW_PLAINTEXT_LOCAL_SERVICES: "0", AUTH_URL: "http://localhost:3000", NEXT_PUBLIC_BASE_URL: "http://localhost:3000" };
     const result = preflight(env);
     expect(result.status).toBe(0);
     expect(result.stderr).toMatch(/WARNING: \[security\] Insecure test mode is ON/);

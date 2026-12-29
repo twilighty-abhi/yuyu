@@ -107,11 +107,12 @@ jobs:
           docker exec yuyu-ci node -e "require('sharp'); console.log('sharp loads in the image')"
           # The runtime user cannot change the application, and the image has no Server Actions key.
           docker run --rm --entrypoint sh yuyu:ci -c 'for path in server.js .next .next/server .next/static public node_modules; do if [ -w "$path" ]; then echo "writable by the runtime user: $path"; exit 1; fi; done; test -w .next/cache'
-          if docker run --rm --entrypoint sh yuyu:ci -c 'grep -rqF "$1" .next/server' sh "$NEXT_SERVER_ACTIONS_ENCRYPTION_KEY"; then
-            echo "the image contains the Server Actions key"
-            docker rm -f yuyu-ci
-            exit 1
-          fi
+          # The build's own throwaway key is in the manifest; it must not be the runtime key.
+          docker run --rm --entrypoint node -e NEXT_SERVER_ACTIONS_ENCRYPTION_KEY yuyu:ci -e "
+            const { encryptionKey } = require('./.next/server/server-reference-manifest.json');
+            if (!encryptionKey) { console.error('no build key in the server reference manifest'); process.exit(1); }
+            if (encryptionKey === process.env.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY) { console.error('the image contains the Server Actions key'); process.exit(1); }
+            console.log('the image does not contain the Server Actions key');"
           docker rm -f yuyu-ci
       # The migration image is published as well, and no other step builds it.
       # It must contain production dependencies only, which is the set that

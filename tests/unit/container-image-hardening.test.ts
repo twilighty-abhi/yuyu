@@ -53,6 +53,7 @@ describe("Server Actions key", () => {
     // CI builds the same way and checks the image for the key it used at runtime.
     const quality = readFileSync(".github/workflows/quality.yml", "utf8");
     expect(quality).toMatch(/run: env -u NEXT_SERVER_ACTIONS_ENCRYPTION_KEY npm run build/);
+    expect(quality).toMatch(/require\('\.\/\.next\/server\/server-reference-manifest\.json'\)/);
     expect(quality).toMatch(/the image contains the Server Actions key/);
   });
 

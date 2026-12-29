@@ -48,6 +48,18 @@ describe("instance configuration secrets", () => {
     expect(decryptInstanceConfigSecret(encrypted)).toBe("push-app-token:v1:android:token");
   });
 
+  it("refuses a push or pass token moved into a purpose-bound column", () => {
+    vi.stubEnv("MFA_ENCRYPTION_KEY", keyA);
+    for (const value of ["push-web-subscription:v1:{}", "push-app-token:v1:android:token", "wallet-apns-push-token:v1:abc"]) {
+      const encrypted = encryptPrefixedInstanceValue(value);
+      // Its own reader (no purpose) still gets it.
+      expect(decryptInstanceConfigSecret(encrypted)).toBe(value);
+      for (const purpose of ["smtpPassword", "opsWebhookUrl", "notionClientSecret", "emailProviderWebhookSecret:POSTMARK"] as const) {
+        expect(() => decryptInstanceConfigSecret(encrypted, purpose)).toThrow(InstanceSecretUnreadableError);
+      }
+    }
+  });
+
   it("refuses a tag cut short instead of checking fewer bits", () => {
     vi.stubEnv("MFA_ENCRYPTION_KEY", keyA);
     for (const encrypted of [encryptInstanceConfigSecret("fixture-secret", "smtpPassword"), legacyV1("legacy-secret", keyA)]) {

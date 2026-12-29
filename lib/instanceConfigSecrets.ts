@@ -76,10 +76,19 @@ export function encryptPrefixedInstanceValue(prefixedValue: string) {
 }
 
 /**
+ * Plaintext prefixes of the per-row values still written as "v1"
+ * (encryptPrefixedInstanceValue). Such a value is never a setting, so a
+ * "v1" ciphertext read for a purpose that turns out to hold one was moved
+ * there from a push or pass token row.
+ */
+const PER_ROW_VALUE_PREFIXES = ["push-web-subscription:", "push-app-token:", "wallet-apns-push-token:"];
+
+/**
  * Reads "v2" values with the purpose they were written for (another purpose,
  * or none, fails) and "v1" values from before purposes existed, which are
- * bound to nothing. Throws InstanceSecretUnreadableError for anything that
- * does not decrypt.
+ * not bound to a column; read for a purpose, a "v1" value that is a push or
+ * pass token is refused. Throws InstanceSecretUnreadableError for anything
+ * that does not decrypt.
  */
 export function decryptInstanceConfigSecret(value: string, purpose?: InstanceSecretPurpose) {
   const parsed = parseGcmValue(value);
@@ -87,9 +96,12 @@ export function decryptInstanceConfigSecret(value: string, purpose?: InstanceSec
   if (parsed.version === "v2" && !purpose) throw new InstanceSecretUnreadableError();
   // A missing or malformed key is a configuration error and keeps its own message.
   const key = encryptionKey();
+  let plain: string;
   try {
-    return gcmDecrypt(key, parsed.parts, parsed.version === "v2" ? associatedData(purpose!) : undefined).toString("utf8");
+    plain = gcmDecrypt(key, parsed.parts, parsed.version === "v2" ? associatedData(purpose!) : undefined).toString("utf8");
   } catch {
     throw new InstanceSecretUnreadableError();
   }
+  if (purpose && parsed.version === "v1" && PER_ROW_VALUE_PREFIXES.some((prefix) => plain.startsWith(prefix))) throw new InstanceSecretUnreadableError();
+  return plain;
 }

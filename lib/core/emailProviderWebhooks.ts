@@ -39,7 +39,7 @@ export async function saveProviderWebhook(provider: EmailEventProvider, value: u
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Enter a valid value." };
   const data = provider === EmailEventProvider.SES || provider === EmailEventProvider.SENDGRID
     ? { publicValue: provider === EmailEventProvider.SENDGRID ? normalisedPublicKey(parsed.data) : parsed.data, secretEncrypted: null }
-    : { secretEncrypted: encryptInstanceConfigSecret(parsed.data), publicValue: null };
+    : { secretEncrypted: encryptInstanceConfigSecret(parsed.data, `emailProviderWebhookSecret:${provider}`), publicValue: null };
   await prisma.emailProviderWebhook.upsert({ where: { provider }, create: { provider, ...data }, update: data });
   return { ok: true };
 }

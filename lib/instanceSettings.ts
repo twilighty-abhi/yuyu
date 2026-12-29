@@ -1,7 +1,7 @@
 import "server-only";
 
 import { prisma } from "@/lib/db";
-import { decryptInstanceConfigSecret } from "@/lib/instanceConfigSecrets";
+import { decryptInstanceConfigSecret, type InstanceSecretPurpose } from "@/lib/instanceConfigSecrets";
 
 export const INSTANCE_SETTINGS_ID = "global";
 export const DEFAULT_EMAIL_FROM = "Yuyu Events <noreply@localhost>";
@@ -28,10 +28,10 @@ export function isValidSenderAddress(value: string) {
 }
 
 /** Whether a saved secret decrypts with this replica's key; the value is discarded. */
-function isSecretReadable(encrypted: string | null | undefined) {
+function isSecretReadable(encrypted: string | null | undefined, purpose: InstanceSecretPurpose) {
   if (!encrypted) return false;
   try {
-    decryptInstanceConfigSecret(encrypted);
+    decryptInstanceConfigSecret(encrypted, purpose);
     return true;
   } catch {
     return false;
@@ -84,7 +84,7 @@ export async function getGoogleSsoSettings() {
   // An unreadable saved secret throws; loadGoogleSsoSettings logs it and
   // treats Google sign-in as unavailable.
   const clientSecret = resolved.source === "database"
-    ? resolved.encryptedSecret ? decryptInstanceConfigSecret(resolved.encryptedSecret) : undefined
+    ? resolved.encryptedSecret ? decryptInstanceConfigSecret(resolved.encryptedSecret, "googleClientSecret") : undefined
     : resolved.envSecret;
   return clientSecret ? { clientId: resolved.clientId, clientSecret } : null;
 }
@@ -97,7 +97,7 @@ export async function getGoogleSsoStatus(): Promise<GoogleSsoStatus> {
     source: resolved.source,
     clientId: resolved.clientId,
     hasSecret: resolved.source === "database" ? Boolean(resolved.encryptedSecret) : Boolean(resolved.envSecret),
-    secretUnreadable: resolved.source === "database" && Boolean(resolved.encryptedSecret) && !isSecretReadable(resolved.encryptedSecret),
+    secretUnreadable: resolved.source === "database" && Boolean(resolved.encryptedSecret) && !isSecretReadable(resolved.encryptedSecret, "googleClientSecret"),
   };
 }
 
@@ -177,13 +177,13 @@ async function loadEmailRow() {
 /** Read at send time (no cache), so every replica applies saved settings at once. */
 export async function getEmailSettings() {
   const { status, passwordRef } = resolveEmail(await loadEmailRow());
-  const password = passwordRef.encrypted ? decryptInstanceConfigSecret(passwordRef.encrypted) : passwordRef.plain;
+  const password = passwordRef.encrypted ? decryptInstanceConfigSecret(passwordRef.encrypted, "smtpPassword") : passwordRef.plain;
   return { ...status, password };
 }
 
 export async function getEmailSettingsStatus(): Promise<EmailSettingsStatus> {
   const { status, passwordRef } = resolveEmail(await loadEmailRow());
-  return passwordRef.encrypted ? { ...status, passwordUnreadable: !isSecretReadable(passwordRef.encrypted) } : status;
+  return passwordRef.encrypted ? { ...status, passwordUnreadable: !isSecretReadable(passwordRef.encrypted, "smtpPassword") } : status;
 }
 
 export async function getEffectiveEmailConfigSource(): Promise<ConfigSource> {

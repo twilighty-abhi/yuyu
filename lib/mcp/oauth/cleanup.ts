@@ -10,8 +10,9 @@ import { prisma } from "@/lib/db";
  * - grants once they can never be refreshed again (refresh expiry or the
  *   grant's end), and revoked grants after 30 days, kept briefly for
  *   support; their refresh-token history goes with them (cascade);
- * - client registrations nobody uses: never used within a day of
- *   registering, or unused for 90 days, and in both cases holding no grant
+ * - client registrations nobody uses: never used within three hours of
+ *   registering (an assistant consents within minutes; registration is
+ *   open, so unused rows must not pile up), or unused for 90 days, and in both cases holding no grant
  *   and no code. Their grants and codes are gone first, so a deleted
  *   registration never ends a working connection.
  */
@@ -19,7 +20,7 @@ import { prisma } from "@/lib/db";
 const DAY_MS = 24 * 60 * 60_000;
 export const MCP_OAUTH_REVOKED_GRANT_DAYS = 30;
 export const MCP_OAUTH_UNUSED_CLIENT_DAYS = 90;
-export const MCP_OAUTH_NEVER_USED_CLIENT_HOURS = 24;
+export const MCP_OAUTH_NEVER_USED_CLIENT_HOURS = 3;
 
 export async function purgeMcpOAuthData(now = new Date()) {
   const dayAgo = new Date(now.getTime() - DAY_MS);

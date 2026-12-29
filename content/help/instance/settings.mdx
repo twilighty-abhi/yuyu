@@ -89,7 +89,7 @@ Yuyu can post problems to a Mattermost or Slack-compatible incoming webhook: ser
 
 <Steps>
 
-1. Under **Alerts webhook**, paste the incoming-webhook address into **Webhook URL**. In production it must start with `https://`.
+1. Under **Alerts webhook**, paste the incoming-webhook address into **Webhook URL**. In production it must start with `https://`. It must be on a public host, on port 443 or 8443: Yuyu won't post to private or internal addresses. If your chat server is on your own network, ask whoever runs the server to set `OPS_WEBHOOK_ALLOW_PRIVATE_TARGETS=1`.
 2. Tick **Send alerts**. Tick **Include warnings** as well if you want retried email failures and similar warnings, not just errors.
 3. Choose **Save alert settings**, then **Send test message**.
 

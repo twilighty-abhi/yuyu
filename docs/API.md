@@ -18,6 +18,8 @@ Store credentials in the consuming service's secret manager. Never put them in U
 
 Invalid, expired, revoked, and disabled credentials all receive the same generic `401` response.
 
+A well-formed credential whose id exists but whose secret is wrong (a mistyped, truncated or leaked value) also gets that `401`. Each one counts against the credential's `apiCredentialFailure` bucket (`lib/api/v1/credentials.ts`), and the first in each hour is audited as `API_CREDENTIAL_AUTH_FAILED` with the organisation, the credential and its client id only (never the presented value or the caller's address); it is listed on the super-admin Security page. The right secret is never refused because of earlier failures: the id travels inside the token, so a lockout would let anyone holding an old or partial token shut a working client out. Malformed values and unknown ids are refused before any lookup and are not counted. The same applies to credentials presented to `POST /api/mcp`.
+
 ## Scopes
 
 | Scope | Capability |

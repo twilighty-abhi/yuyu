@@ -67,7 +67,7 @@ const SETTINGS_COLUMNS = {
 async function enableMailbox(extra: Record<string, unknown> = {}) {
   const data = {
     bounceMailboxEnabled: true, bounceMailboxAddress: BOUNCE_ADDRESS, bounceImapHost: "imap.example.test", bounceImapPort: null,
-    bounceImapSecure: true, bounceImapUser: "bounces", bounceImapPasswordEncrypted: encryptInstanceConfigSecret("imap-secret"),
+    bounceImapSecure: true, bounceImapUser: "bounces", bounceImapPasswordEncrypted: encryptInstanceConfigSecret("imap-secret", "bounceImapPassword"),
     bounceImapFolder: null, bounceMailboxDeleteReports: true, ...extra,
   };
   await prisma.instanceSetting.upsert({ where: { id: INSTANCE_SETTINGS_ID }, create: { id: INSTANCE_SETTINGS_ID, ...data }, update: data });
@@ -405,7 +405,7 @@ describe("the write-only settings", () => {
     const saved = await prisma.instanceSetting.findUniqueOrThrow({ where: { id: INSTANCE_SETTINGS_ID }, select: SETTINGS_COLUMNS });
     expect(saved.bounceMailboxAddress).toBe("bounces@mail.example.test");
     expect(saved.bounceImapPasswordEncrypted).not.toContain("first-secret");
-    expect(decryptInstanceConfigSecret(saved.bounceImapPasswordEncrypted!)).toBe("first-secret");
+    expect(decryptInstanceConfigSecret(saved.bounceImapPasswordEncrypted!, "bounceImapPassword")).toBe("first-secret");
 
     await expect(saveBounceMailboxSettings(form({ folder: "Bounces" }))).resolves.toMatchObject({ ok: true, audit: { passwordChanged: false, serverChanged: false } });
     await expect(saveBounceMailboxSettings(form({ host: "imap.elsewhere.test" }))).resolves.toEqual({ ok: false, error: BOUNCE_PASSWORD_REENTRY_ERROR });
@@ -438,7 +438,7 @@ describe("the operator key check", () => {
   }
 
   it("reports a bounce mailbox password this key cannot decrypt, and where to re-enter it", async () => {
-    await prisma.instanceSetting.updateMany({ where: { id: INSTANCE_SETTINGS_ID }, data: { bounceMailboxEnabled: false, bounceImapPasswordEncrypted: encryptInstanceConfigSecret("imap-secret") } });
+    await prisma.instanceSetting.updateMany({ where: { id: INSTANCE_SETTINGS_ID }, data: { bounceMailboxEnabled: false, bounceImapPasswordEncrypted: encryptInstanceConfigSecret("imap-secret", "bounceImapPassword") } });
     expect(keyCheckOutput()).not.toContain("Bounce mailbox IMAP password");
     // A value encrypted under another key: right shape, wrong authentication tag.
     const foreign = ["v1", randomBytes(12).toString("base64url"), randomBytes(16).toString("base64url"), randomBytes(11).toString("base64url")].join(".");

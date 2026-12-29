@@ -28,7 +28,7 @@ export async function saveAppleWalletSettings(input: AppleWalletCredentialInput)
   const data = {
     appleWalletPassTypeId: passTypeId,
     appleWalletTeamId: teamId,
-    appleWalletKeysEncrypted: encryptInstanceConfigSecret(JSON.stringify({ certificatePem, keyPem, wwdrPem })),
+    appleWalletKeysEncrypted: encryptInstanceConfigSecret(JSON.stringify({ certificatePem, keyPem, wwdrPem }), "appleWalletKeys"),
     appleWalletCertExpiresAt: expiresAt,
   };
   await prisma.instanceSetting.upsert({ where: { id: INSTANCE_SETTINGS_ID }, create: { id: INSTANCE_SETTINGS_ID, ...data }, update: data });
@@ -62,7 +62,7 @@ export async function saveGoogleWalletSettings(input: { issuerId: string; servic
   const data = {
     googleWalletIssuerId: issuerId,
     googleWalletAccountEmail: clientEmail,
-    googleWalletKeyEncrypted: encryptInstanceConfigSecret(JSON.stringify({ clientEmail, privateKey })),
+    googleWalletKeyEncrypted: encryptInstanceConfigSecret(JSON.stringify({ clientEmail, privateKey }), "googleWalletKey"),
   };
   await prisma.instanceSetting.upsert({ where: { id: INSTANCE_SETTINGS_ID }, create: { id: INSTANCE_SETTINGS_ID, ...data }, update: data });
   return { ok: true, audit: { issuerId, serviceAccountChanged: true } };

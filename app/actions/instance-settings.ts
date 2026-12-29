@@ -9,7 +9,8 @@ import { describeOperationalError } from "@/lib/redactSensitiveText";
 import { requireSuperAdminMfa } from "@/lib/permissions";
 import { recordAuditEvent } from "@/lib/audit";
 import { decryptInstanceConfigSecret, encryptInstanceConfigSecret, InstanceSecretUnreadableError } from "@/lib/instanceConfigSecrets";
-import { invalidateOpsAlertSettings, parseOpsWebhookUrl, reportOpsAlert, sendOpsWebhookTestMessage } from "@/lib/opsAlerts";
+import { invalidateOpsAlertSettings, reportOpsAlert, sendOpsWebhookTestMessage } from "@/lib/opsAlerts";
+import { checkOpsWebhookUrl } from "@/lib/opsWebhookTransport";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { MAX_EMAIL_SEND_RATE_PER_MINUTE, MIN_EMAIL_SEND_RATE_PER_MINUTE } from "@/lib/email/sendRate";
 import {
@@ -186,11 +187,11 @@ export async function saveInstanceServiceSettings(input: unknown): Promise<Actio
   }
   const smtpPasswordUpdate = !keepsPassword
     ? { smtpPasswordEncrypted: null }
-    : smtpPassword ? { smtpPasswordEncrypted: encryptInstanceConfigSecret(smtpPassword) } : {};
+    : smtpPassword ? { smtpPasswordEncrypted: encryptInstanceConfigSecret(smtpPassword, "smtpPassword") } : {};
   // Clearing the client ID also drops its secret, so sign-in stops offering Google.
   const googleSecretUpdate = !value.googleClientId
     ? { googleClientSecretEncrypted: null }
-    : googleClientSecret ? { googleClientSecretEncrypted: encryptInstanceConfigSecret(googleClientSecret) } : {};
+    : googleClientSecret ? { googleClientSecretEncrypted: encryptInstanceConfigSecret(googleClientSecret, "googleClientSecret") } : {};
   const data = {
     emailFrom: value.emailFrom ?? null,
     ...smtpData,
@@ -320,15 +321,16 @@ export async function saveOpsWebhookSettings(input: unknown): Promise<ActionResu
   const parsed = opsWebhookSettingsSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Invalid alert webhook settings." };
   const { enabled, includeWarnings, removeUrl } = parsed.data;
-  const url = parsed.data.url ? parseOpsWebhookUrl(parsed.data.url) : null;
-  if (parsed.data.url && !url) return { ok: false, error: INVALID_WEBHOOK_URL };
+  const checked = parsed.data.url ? checkOpsWebhookUrl(parsed.data.url) : null;
+  if (checked && !checked.ok) return { ok: false, error: checked.error };
+  const url = checked?.ok ? checked.url : null;
 
   const existing = await prisma.instanceSetting.findUnique({ where: { id: INSTANCE_SETTINGS_ID }, select: { opsWebhookUrlEncrypted: true } });
   const hasUrl = Boolean(url) || (!removeUrl && Boolean(existing?.opsWebhookUrlEncrypted));
   if (enabled && !hasUrl) return { ok: false, error: "Add a webhook URL before turning alerts on." };
 
   const urlUpdate = url
-    ? { opsWebhookUrlEncrypted: encryptInstanceConfigSecret(url) }
+    ? { opsWebhookUrlEncrypted: encryptInstanceConfigSecret(url, "opsWebhookUrl") }
     : removeUrl ? { opsWebhookUrlEncrypted: null } : {};
   const flags = { opsWebhookEnabled: enabled && hasUrl, opsWebhookIncludeWarnings: includeWarnings };
   await prisma.instanceSetting.upsert({
@@ -351,13 +353,14 @@ export async function sendOpsWebhookTest(input: unknown): Promise<ActionResult> 
   if (await isActionRateLimited("action", session.user.id)) return { ok: false, error: "Too many requests. Try again shortly." };
   const parsed = opsWebhookTestSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: INVALID_WEBHOOK_URL };
-  let url = parsed.data.url ? parseOpsWebhookUrl(parsed.data.url) : null;
-  if (parsed.data.url && !url) return { ok: false, error: INVALID_WEBHOOK_URL };
+  const checked = parsed.data.url ? checkOpsWebhookUrl(parsed.data.url) : null;
+  if (checked && !checked.ok) return { ok: false, error: checked.error };
+  let url = checked?.ok ? checked.url : null;
   if (!url) {
     const existing = await prisma.instanceSetting.findUnique({ where: { id: INSTANCE_SETTINGS_ID }, select: { opsWebhookUrlEncrypted: true } });
     if (!existing?.opsWebhookUrlEncrypted) return { ok: false, error: "Enter a webhook URL to test." };
     try {
-      url = decryptInstanceConfigSecret(existing.opsWebhookUrlEncrypted);
+      url = decryptInstanceConfigSecret(existing.opsWebhookUrlEncrypted, "opsWebhookUrl");
     } catch {
       return { ok: false, error: "The saved webhook URL could not be read. Enter it again." };
     }

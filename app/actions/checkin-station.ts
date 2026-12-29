@@ -35,7 +35,7 @@ export async function createOrRotateCheckInStation(input: unknown): Promise<Acti
   const pin = createStationPin();
   const hash = await hashStationPin(pin);
   await prisma.$transaction(async (tx) => {
-    await tx.event.update({ where: { id: ctx.event.id }, data: { checkInStationPinHash: hash, checkInStationPinEncrypted: encryptStationPin(pin), checkInStationSecretVersion: { increment: 1 } } });
+    await tx.event.update({ where: { id: ctx.event.id }, data: { checkInStationPinHash: hash, checkInStationPinEncrypted: encryptStationPin(pin, ctx.event.id), checkInStationSecretVersion: { increment: 1 } } });
     await recordAuditEvent({ action: "CHECK_IN_STATION_PIN_ROTATED", actorUserId: ctx.userId, organisationId: ctx.organisation.id, targetType: "Event", targetId: ctx.event.id, client: tx });
   });
   revalidatePath(`/dashboard/${ctx.organisation.slug}/event/${ctx.event.id}/check-in`);
@@ -58,7 +58,7 @@ export async function revealCheckInStationPin(input: unknown): Promise<ActionRes
   if (!ctx.ok) return ctx;
   if (!ctx.event.checkInStationPinEncrypted) return { ok: false, error: "No active venue station PIN." };
   try {
-    const pin = decryptStationPin(ctx.event.checkInStationPinEncrypted);
+    const pin = decryptStationPin(ctx.event.checkInStationPinEncrypted, ctx.event.id);
     if (!/^\d{8}$/.test(pin)) return { ok: false, error: "The venue station PIN must be rotated." };
     await recordAuditEvent({ action: "CHECK_IN_STATION_PIN_REVEALED", actorUserId: ctx.userId, organisationId: ctx.organisation.id, targetType: "Event", targetId: ctx.event.id });
     return { ok: true, data: { pin } };

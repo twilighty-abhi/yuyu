@@ -337,6 +337,31 @@ SELECT count(*) FROM "User" WHERE "mfaSecretEncrypted" LIKE 'v2.%';
 When it is not 0, roll forward instead, or accept that those users must set
 two-step verification up again after an operator clears it for them.
 
+A release that binds encrypted settings to their purpose writes every
+instance setting it saves (Super admin → Settings and Email: SMTP password,
+Google client secret, alert webhook URL, bounce mailbox password, wallet,
+push and Notion keys, email-provider webhook secrets) as `v2.` values, and
+every venue station PIN it sets as a `v3.` value. An older image cannot read
+either: a setting saved after the upgrade stops working on it (email, Google
+sign-in, alerts or that provider fail as for an unreadable key) and the PIN
+of a station turned on or rotated after the upgrade can't be revealed there
+(the PIN itself keeps unlocking the station). During a rolling deploy, a
+setting saved while old replicas still run fails on those replicas until
+they are replaced, so avoid saving settings until the rollout finishes.
+Values stored earlier are unchanged and work on both. Push subscriptions,
+app device tokens and Apple pass push tokens keep the old form. Before an
+image-only rollback past that change, check:
+
+```sql
+-- Any encrypted column of the settings row that starts with "v2.".
+SELECT count(*) FROM "InstanceSetting" s WHERE row_to_json(s)::text LIKE '%"v2.%';
+SELECT count(*) FROM "EmailProviderWebhook" WHERE "secretEncrypted" LIKE 'v2.%';
+SELECT count(*) FROM "Event" WHERE "checkInStationPinEncrypted" LIKE 'v3.%';
+```
+
+When any is not 0, roll forward, or re-enter those settings and rotate those
+station PINs on the older image afterwards.
+
 **Restore the backup** once new-feature data exists. This discards
 everything written since the backup.
 
@@ -2568,3 +2593,45 @@ if they really are invalid. A cleared image simply disappears from its page.
   unaffected. To remove the column for good (only together with the release
   that added it):
   `ALTER TABLE "RSVP" DROP COLUMN "scanCode"; DROP FUNCTION ticket_scan_code();`.
+
+### MCP OAuth redirect URI rule (no migration)
+
+The release that made private-use redirect schemes an allow-list
+(`lib/mcp/oauth/redirectUris.ts`, [MCP](MCP.md#redirect-uris)) changes no
+schema, but registrations made before it may hold a URI the rule now
+refuses (a single-word scheme other than Cursor's own callback, such as
+`vscode://…`, or an operating system handler). Using such a URI shows the
+member "This assistant's return address is no longer accepted by Yuyu", and
+a grant of a client none of whose URIs is allowed stops refreshing, so the
+assistant is disconnected within the hour. The assistant has to register
+again with an allowed callback. To list affected registrations before or
+after deploying (this mirrors `checkRedirectUri`; the application's check is
+authoritative):
+
+```sql
+SELECT c.id, c."clientName", c."createdAt", c."lastUsedAt",
+  (SELECT count(*) FROM "McpOAuthGrant" g WHERE g."clientId" = c.id AND g."revokedAt" IS NULL) AS "liveGrants",
+  NOT EXISTS (
+    SELECT 1 FROM unnest(c."redirectUris") AS ok(uri)
+    WHERE ok.uri ~* '^https://'
+       OR ok.uri ~* '^http://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?([/?]|$)'
+       OR ok.uri ~* '^cursor://anysphere\.cursor-mcp/oauth/callback([/?]|$)'
+       OR (ok.uri ~* '^[a-z][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)+:'
+           AND ok.uri !~* '^(x-apple\.|com\.apple\.|apple\.|android\.|com\.android\.|com\.google\.android\.|ms-|microsoft\.|windows\.|chrome\.|moz\.|firefox\.|edge\.|opera\.|safari\.)')
+  ) AS "stopsRefreshing"
+FROM "McpOAuthClient" c
+WHERE EXISTS (
+  SELECT 1 FROM unnest(c."redirectUris") AS u(uri)
+  WHERE NOT (
+    u.uri ~* '^https://'
+    OR u.uri ~* '^http://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?([/?]|$)'
+    OR u.uri ~* '^cursor://anysphere\.cursor-mcp/oauth/callback([/?]|$)'
+    OR (u.uri ~* '^[a-z][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)+:'
+        AND u.uri !~* '^(x-apple\.|com\.apple\.|apple\.|android\.|com\.android\.|com\.google\.android\.|ms-|microsoft\.|windows\.|chrome\.|moz\.|firefox\.|edge\.|opera\.|safari\.)')
+  )
+);
+```
+
+The query prints names and dates only, never a redirect URI. Nothing needs to
+be removed by hand: unused registrations are deleted by the hourly clean-up,
+and members disconnect the others from Account → Connected apps.

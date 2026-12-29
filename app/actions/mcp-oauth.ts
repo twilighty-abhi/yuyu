@@ -47,7 +47,7 @@ export async function denyMcpAuthorizationAction(input: unknown): Promise<Consen
   const origin = await oauthOrigin();
   if (!origin) return { ok: false, error: UNAVAILABLE };
   if (await isActionRateLimited("action", session.user.id)) return { ok: false, error: "Too many attempts. Try again shortly." };
-  return denyMcpAuthorization(input, origin);
+  return denyMcpAuthorization(input, origin, session.user.id);
 }
 
 export async function revokeOwnMcpConnectionAction(grantId: unknown): Promise<RevokeConnectionResult> {

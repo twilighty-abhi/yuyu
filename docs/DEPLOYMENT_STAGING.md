@@ -47,7 +47,8 @@ chmod 600 .env.staging .env.staging.services
   and `HEALTHCHECK_SECRET`) as documented in [Configuration](CONFIGURATION.md).
 - `.env.staging.services` holds the passwords of the backing services: the
   PostgreSQL owner (`POSTGRES_PASSWORD`), the application's database role
-  (`POSTGRES_APP_PASSWORD`), Redis, the MinIO root account and the Mailpit UI.
+  (`POSTGRES_APP_PASSWORD`), Redis, the MinIO root account and the Mailpit UI,
+  plus the build-only `NEXT_BUILD_ACTION_SALT`.
   Compose reads it only to fill in `compose.staging.yml`. Use letters and
   digits only (`openssl rand -hex 32`): the database and Redis passwords also
   go into connection URLs.
@@ -95,7 +96,12 @@ result; that line is expected.
 
 The Server Actions key (`NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`) is read by the
 running server from `.env.staging`. It is not passed to the image build, and
-the image does not contain it.
+the image does not contain it. The build instead gets `NEXT_BUILD_ACTION_SALT`
+from `.env.staging.services` as the BuildKit secret `next_build_action_salt`:
+a separate, stable value that only derives the Server Action ids, so open
+pages and check-in desks keep working after a rebuild. Generate it once with
+`openssl rand -base64 32` and keep it. The app refuses to start when the
+runtime key equals it.
 
 ## Email, Google SSO, and alerts
 
@@ -139,12 +145,14 @@ recreated `app` container.
 
 ### Images
 
-PostgreSQL, Redis and Mailpit are pinned by digest (`tag@sha256:...`), so a
-pull cannot silently fetch a different image. Dependabot watches
-`compose.staging.yml` (the `docker-compose` entry in
-`.github/dependabot.yml`) and proposes a new digest when a tag moves. Set
-`MINIO_IMAGE`, `MINIO_MC_IMAGE` or `MAILPIT_IMAGE` in `.env.staging.services`
-to move to another release deliberately.
+PostgreSQL, Redis and Mailpit are pinned by digest (`tag@sha256:...`) on
+plain `image:` lines, so a pull cannot silently fetch a different image.
+Dependabot watches `compose.staging.yml` (the `docker-compose` entry in
+`.github/dependabot.yml`) and proposes a new digest when a tag moves. To run
+another build of one of them on a host, override its `image:` in a
+`compose.override.yml` passed with a second `-f`. Set `MINIO_IMAGE` or
+`MINIO_MC_IMAGE` in `.env.staging.services` to move MinIO to another release;
+Dependabot does not update those two, so they are changed by hand.
 
 MinIO and `mc` are pinned to release tags from April 2025, which are old.
 MinIO no longer publishes its community images on Docker Hub, so on a new
@@ -275,8 +283,12 @@ Hosts set up before the second environment file need these steps once, after
    `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` into it from `.env.staging`
    (same values), and remove them, `DATABASE_URL` and `REDIS_URL` from
    `.env.staging`.
-2. Add a new `POSTGRES_APP_PASSWORD` and the Mailpit `MAILPIT_UI_USER` and
-   `MAILPIT_UI_PASSWORD`.
+2. Add a new `POSTGRES_APP_PASSWORD`, the Mailpit `MAILPIT_UI_USER` and
+   `MAILPIT_UI_PASSWORD`, and `NEXT_BUILD_ACTION_SALT`. For the salt, reusing
+   the old `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` value keeps today's action ids
+   (no reload needed), but then give the app a new runtime key in
+   `.env.staging`, since the app refuses the two being equal and the old value
+   is in earlier images; or generate a new salt and reload open pages once.
 3. Run `build app migrate`, then `up -d app` as above. `postgres-roles`
    creates `yuyu_app` in the existing database and grants it the existing
    tables; the app then signs in as that role.

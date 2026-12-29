@@ -6,10 +6,11 @@
 # the backing services (PostgreSQL owner, Redis, MinIO root, Mailpit), which
 # Compose reads only to fill in the values below.
 #
-# Images are pinned by digest; the tag stays in the line for people and for
-# Dependabot (`docker-compose` in .github/dependabot.yml), which raises the
-# digest when the tag moves. MinIO's images are set through MINIO_IMAGE and
-# MINIO_MC_IMAGE; see "Images" in docs/DEPLOYMENT_STAGING.md.
+# PostgreSQL, Redis and Mailpit are pinned by digest on plain `image:` lines;
+# the tag stays in the line for people and for Dependabot (`docker-compose` in
+# .github/dependabot.yml), which raises the digest when the tag moves. MinIO's
+# images are set through MINIO_IMAGE and MINIO_MC_IMAGE and are updated by
+# hand; see "Images" in docs/DEPLOYMENT_STAGING.md.
 services:
   postgres:
     image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
@@ -117,7 +118,9 @@ services:
       '
 
   mailpit:
-    image: ${MAILPIT_IMAGE:-axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721}
+    # A plain image line, so Dependabot can raise the digest. To run another
+    # build, override it in a compose.override.yml rather than editing this line.
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
     restart: unless-stopped
     environment:
       # Basic authentication for the web UI and its API. Sending mail over
@@ -152,9 +155,14 @@ services:
         NEXT_PUBLIC_BASE_URL: ${NEXT_PUBLIC_BASE_URL}
         # Shown under Super admin -> Monitoring; export YUYU_BUILD_SHA="$(git rev-parse HEAD)" before building.
         YUYU_BUILD_SHA: ${YUYU_BUILD_SHA:-}
+      # Build-only salt for the Server Action ids (Dockerfile); keep it stable
+      # so ids survive rebuilds. It is not the runtime key.
+      secrets:
+        - next_build_action_salt
     restart: unless-stopped
     # The application's runtime settings, NEXT_SERVER_ACTIONS_ENCRYPTION_KEY
-    # included (read at runtime, never built into the image). The connection
+    # included (read at runtime, never built into the image; it must differ
+    # from NEXT_BUILD_ACTION_SALT). The connection
     # strings are set here from .env.staging.services, so the app signs in as
     # `yuyu_app` and never sees the owner, MinIO root or Mailpit passwords.
     env_file: .env.staging
@@ -197,3 +205,7 @@ volumes:
   postgres_data:
   redis_data:
   minio_data:
+
+secrets:
+  next_build_action_salt:
+    environment: NEXT_BUILD_ACTION_SALT

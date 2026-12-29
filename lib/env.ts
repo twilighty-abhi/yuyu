@@ -1,5 +1,7 @@
 import "server-only";
 
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { z } from "@/lib/zod";
 import { applicationSecretProblems } from "../scripts/production-secret-rules.mjs";
 import { databaseTlsStatus } from "../scripts/database-tls-rules.mjs";
@@ -102,6 +104,20 @@ function environmentValues(source: NodeJS.ProcessEnv = process.env) {
 // Runtime startup validation is handled explicitly by validateRuntimeEnvironment.
 export const env = envSchema.safeParse(environmentValues()).data;
 
+/**
+ * The build-only value `next build` stored as `encryptionKey` in the server
+ * reference manifest (the Dockerfile's `next_build_action_salt`), or null when
+ * there is no readable manifest, as in tests and development.
+ */
+export function storedBuildActionKey(directory = process.cwd()): string | null {
+  try {
+    const manifest = JSON.parse(readFileSync(path.join(directory, ".next", "server", "server-reference-manifest.json"), "utf8")) as { encryptionKey?: unknown };
+    return typeof manifest.encryptionKey === "string" && manifest.encryptionKey.trim() ? manifest.encryptionKey : null;
+  } catch {
+    return null;
+  }
+}
+
 function issueMessages(error: z.ZodError) {
   return error.issues.map((issue) => `${issue.path.join(".") || "environment"}: ${issue.message}`);
 }
@@ -143,6 +159,12 @@ export function runtimeEnvironmentProblems(): { problems: string[]; warnings: st
   // deliberate, because a server that runs on a public AUTH_SECRET accepts
   // forged sessions.
   problems.push(...applicationSecretProblems(process.env, { allowPublishedTestValues: insecureCiTest }));
+  // The image holds the build-only value that salts the Server Action ids. The
+  // runtime key must be a different secret, or the image would contain it.
+  const runtimeActionKey = process.env.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY?.trim();
+  if (runtimeActionKey && runtimeActionKey === storedBuildActionKey()?.trim()) {
+    problems.push("NEXT_SERVER_ACTIONS_ENCRYPTION_KEY has the same value as the build-only Server Action salt stored in this build (next_build_action_salt), so the image contains it. Generate a new runtime key; keep the build salt for builds only.");
+  }
   const baseUrl = parsedUrl(process.env.NEXT_PUBLIC_BASE_URL);
   const authUrl = parsedUrl(process.env.AUTH_URL);
   if (baseUrl && authUrl && ((!insecureCiTest && (baseUrl.protocol !== "https:" || authUrl.protocol !== "https:")) || baseUrl.origin !== authUrl.origin)) {

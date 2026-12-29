@@ -70,6 +70,7 @@ docker build \
 
 docker build \
   --target runner \
+  --secret id=next_build_action_salt,env=NEXT_BUILD_ACTION_SALT \
   --build-arg NEXT_PUBLIC_BASE_URL="$NEXT_PUBLIC_BASE_URL" \
   --build-arg YUYU_BUILD_SHA="$(git rev-parse HEAD)" \
   --tag registry.example.com/yuyu:${YUYU_VERSION} \
@@ -91,32 +92,36 @@ set both for the build and at runtime). SMTP, Google SSO, backup posture, and al
 saved in Super admin → Settings are read from the database at runtime and never
 require a rebuild or restart.
 
-The Server Actions key (`NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`) is a runtime
-secret only; the build does not receive it and the image does not contain it.
-Without it, `next build` makes up a throwaway key for that one build, which
-Next.js writes into the image's server reference manifest and uses only to
-derive the Server Action ids. The running server encrypts with the key in its
-environment, which Next.js reads before the manifest's value, and Yuyu refuses
-to start in production without it. Give every replica the same key, and do not
-reuse a key between independent Yuyu instances. To rotate it, change it in the
-runtime environment and restart every replica together; no rebuild is needed.
-Rotating it invalidates Server Action forms that are open in browsers, which
-then need a reload.
+Two values look alike here and must stay different:
 
-Because each build makes its own throwaway key, the Server Action ids differ
-between two builds, even of the same commit. Run every replica of a release
-from the same image digest: a multi-platform build (`linux/amd64` and
-`linux/arm64`) builds each platform separately, so keep all replicas on one
-platform. A browser that still shows a page from the previous release gets
-"Failed to find Server Action" on its next form submission and recovers with a
-reload, as Next.js expects after a deployment.
+- `NEXT_BUILD_ACTION_SALT`, given to the build only as the BuildKit secret
+  `next_build_action_salt` (the build fails without it). Next.js uses it to
+  derive the Server Action ids and stores it in the image's server reference
+  manifest, so treat it as known to anyone with the image. Keep it stable for
+  the instance: with the same salt, an unchanged action keeps its id across
+  releases and across the `linux/amd64` and `linux/arm64` builds, so pages that
+  are already open, such as a check-in desk, keep working through a rolling
+  update. A new salt changes every id once; open pages then get "Failed to find
+  Server Action" and need a reload. Generate it once with
+  `openssl rand -base64 32` and keep it with the build settings.
+- `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`, the runtime key. The build never
+  receives it and the image never contains it. The running server encrypts with
+  it, because Next.js reads it from the environment before the manifest's
+  value, and Yuyu refuses to start in production without it or when it equals
+  the salt stored in the image. Give every replica the same key, and do not
+  reuse a key between independent Yuyu instances. To rotate it, change it in
+  the runtime environment and restart every replica together; no rebuild is
+  needed. Server Action forms open in browsers then need a reload.
 
 Images built before this change (with `--secret
-id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,...`) contain the key in
+id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,...`) contain the runtime key in
 `.next/server/server-reference-manifest.json`. Treat any copy of such an image
-as holding the key: keep those images in a private registry, delete old tags
-you no longer need, and rotate the key in the runtime environment if such an
-image was ever pushed somewhere public.
+as holding the key: keep those images in a private registry and delete old
+tags you no longer need. When moving to this build, the simplest path is to
+use the old key's value as `NEXT_BUILD_ACTION_SALT` (action ids stay the same,
+so nothing needs a reload) and give the runtime a newly generated
+`NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`; the server refuses to start until the
+two differ.
 
 Push immutable version tags to a private registry. Do not deploy a mutable
 `latest` tag.
@@ -157,7 +162,8 @@ At minimum, verify that:
   [Client address behind proxies](CONFIGURATION.md#client-address-behind-proxies)
   and run its forged-header check after deploying; and
 - `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` is set (a stable base64 AES key, the
-  same for every replica). The image does not contain it.
+  same for every replica) and differs from the build's
+  `NEXT_BUILD_ACTION_SALT`. The image does not contain it.
 
 Run the preflight from a trusted release checkout before deploying:
 

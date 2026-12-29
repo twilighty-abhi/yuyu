@@ -423,6 +423,7 @@ npm run production:check
 ```bash
 npm run build
 docker build \
+  --secret id=next_build_action_salt,env=NEXT_BUILD_ACTION_SALT \
   --build-arg NEXT_PUBLIC_BASE_URL="$NEXT_PUBLIC_BASE_URL" \
   -t yuyu:local .
 ```

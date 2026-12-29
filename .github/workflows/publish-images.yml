@@ -30,8 +30,9 @@ jobs:
     timeout-minutes: 90
     # Checkout only. This job holds the Docker Hub token, so every action below
     # is pinned to a full commit SHA (the comment names the release). Update SHA
-    # and comment together. No application secret is needed: the Server Actions
-    # key is read by the running server, never built into the image.
+    # and comment together. The only application value it needs is the
+    # build-only Server Action salt; the runtime Server Actions key is read by
+    # the running server and never built into the image.
     permissions:
       contents: read
     env:
@@ -49,9 +50,10 @@ jobs:
       - name: Validate publishing settings
         env:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          NEXT_BUILD_ACTION_SALT: ${{ secrets.NEXT_BUILD_ACTION_SALT }}
         run: |
           node <<'NODE'
-          for (const key of ['DOCKERHUB_USERNAME', 'DOCKERHUB_NAMESPACE', 'DOCKERHUB_TOKEN', 'NEXT_PUBLIC_BASE_URL']) {
+          for (const key of ['DOCKERHUB_USERNAME', 'DOCKERHUB_NAMESPACE', 'DOCKERHUB_TOKEN', 'NEXT_PUBLIC_BASE_URL', 'NEXT_BUILD_ACTION_SALT']) {
             if (!process.env[key]?.trim()) throw new Error(`Missing GitHub Actions setting: ${key}`);
           }
           if (!/^[a-z0-9][a-z0-9_-]*$/.test(process.env.DOCKERHUB_NAMESPACE)) {
@@ -60,6 +62,11 @@ jobs:
           const url = new URL(process.env.NEXT_PUBLIC_BASE_URL);
           if (url.protocol !== 'https:' || url.origin !== process.env.NEXT_PUBLIC_BASE_URL) {
             throw new Error('NEXT_PUBLIC_BASE_URL must be an HTTPS origin without a trailing slash or path.');
+          }
+          const salt = process.env.NEXT_BUILD_ACTION_SALT;
+          const decoded = Buffer.from(salt, 'base64');
+          if (![16, 24, 32].includes(decoded.length) || decoded.toString('base64').replace(/=+$/, '') !== salt.replace(/=+$/, '')) {
+            throw new Error('NEXT_BUILD_ACTION_SALT must be a base64 value of 16, 24 or 32 bytes (openssl rand -base64 32).');
           }
           NODE
 
@@ -87,6 +94,8 @@ jobs:
       - name: Build and push application image
         id: app
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          NEXT_BUILD_ACTION_SALT: ${{ secrets.NEXT_BUILD_ACTION_SALT }}
         with:
           context: .
           target: runner
@@ -98,6 +107,12 @@ jobs:
           build-args: |
             NEXT_PUBLIC_BASE_URL=${{ env.NEXT_PUBLIC_BASE_URL }}
             YUYU_BUILD_SHA=${{ github.event.workflow_run.head_sha }}
+          # Build-only salt for the Server Action ids, the same for both
+          # platforms and every release (Dockerfile). Not the runtime key.
+          secret-envs: |
+            next_build_action_salt=NEXT_BUILD_ACTION_SALT
+          # Secret changes do not invalidate Docker's build cache.
+          no-cache-filters: builder
 
       - name: Record published images
         env:

@@ -34,11 +34,14 @@ or apply database migrations.
 | Variable | `DOCKERHUB_NAMESPACE` | Account or organisation owning both repositories |
 | Variable | `NEXT_PUBLIC_BASE_URL` | Production HTTPS origin, e.g. `https://events.example.com`, without a trailing slash |
 | Secret | `DOCKERHUB_TOKEN` | Docker Hub token with permission to push both repositories |
+| Secret | `NEXT_BUILD_ACTION_SALT` | Build-only salt for the Server Action ids (`openssl rand -base64 32`), stable for the instance and never the runtime key |
 
-The workflow needs no application secret. `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`
-and `MFA_ENCRYPTION_KEY` belong only to the deployment environment. If an
-earlier setup added a `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` secret to the GitHub
-repository, delete it there; the workflow no longer reads it.
+`NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` and `MFA_ENCRYPTION_KEY` belong only to
+the deployment environment; the workflow does not read them. If an earlier
+setup added a `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` secret to the GitHub
+repository, the simplest move is to rename it to `NEXT_BUILD_ACTION_SALT`
+(same value, so action ids stay the same) and give the servers a newly
+generated runtime key; they refuse to start while the two are equal.
 
 The production hostname is compiled into the image. The server's `AUTH_URL`
 and `NEXT_PUBLIC_BASE_URL` must match it. After changing the hostname variable,
@@ -88,9 +91,10 @@ for runtime configuration, migration ordering, readiness and rollback.
 The image is built without `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`. Next.js
 reads the key from the running server's environment before anything stored in
 the build, so the key stays in the deployment environment and never enters an
-image, a build cache or a registry. Each build makes its own throwaway key that
-only derives the Server Action ids. The two platform images of one publication
-are built separately and so have different action ids: run every replica of a
-release on one platform. See
-[Docker deployment](DEPLOYMENT_DOCKER.md#build-immutable-images) for rotation
-and for images built before this change, which do contain the key.
+image, a build cache or a registry. The build gets `NEXT_BUILD_ACTION_SALT`
+instead, through a BuildKit secret mount, and uses it only to derive the
+Server Action ids. Because it is the same for both platforms and every
+release, an unchanged action keeps its id, and open pages keep working through
+a rolling update. The salt is stored in the image; it is not a runtime secret.
+See [Docker deployment](DEPLOYMENT_DOCKER.md#build-immutable-images) for
+rotation and for images built before this change, which do contain the key.

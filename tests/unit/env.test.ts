@@ -248,3 +248,35 @@ describe("refused production configuration", () => {
     expect(exit).not.toHaveBeenCalled();
   });
 });
+
+describe("the build-only Server Action salt", () => {
+  // The image holds the value `next build` stored in the server reference
+  // manifest (next_build_action_salt). The runtime key must be another secret.
+  async function withManifest(encryptionKey: string, run: () => void) {
+    const { mkdtemp, mkdir, writeFile, rm } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const directory = await mkdtemp(path.join(tmpdir(), "yuyu-manifest-"));
+    try {
+      await mkdir(path.join(directory, ".next", "server"), { recursive: true });
+      await writeFile(path.join(directory, ".next", "server", "server-reference-manifest.json"), JSON.stringify({ node: {}, edge: {}, encryptionKey }));
+      vi.spyOn(process, "cwd").mockReturnValue(directory);
+      run();
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+
+  it("refuses a runtime key equal to the salt stored in this build", async () => {
+    await withManifest(secrets.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY, () => {
+      expect(validateRuntimeEnvironment).toThrow(/same value as the build-only Server Action salt/);
+    });
+  });
+
+  it("accepts a runtime key that differs from the stored salt, and a missing manifest", async () => {
+    await withManifest(generated(), () => {
+      expect(validateRuntimeEnvironment).not.toThrow();
+    });
+    vi.spyOn(process, "cwd").mockReturnValue(path.join(process.env.TMPDIR ?? "/tmp", "no-such-yuyu-build"));
+    expect(validateRuntimeEnvironment).not.toThrow();
+  });
+});

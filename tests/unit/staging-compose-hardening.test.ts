@@ -8,7 +8,7 @@ type Service = {
   entrypoint?: unknown;
   environment?: Record<string, string>;
   env_file?: unknown;
-  build?: { secrets?: unknown };
+  build?: { secrets?: string[] };
   read_only?: boolean;
   tmpfs?: string[];
   cap_drop?: string[];
@@ -21,7 +21,7 @@ type Service = {
 };
 
 const text = readFileSync("compose.staging.yml", "utf8");
-const compose = load(text) as { services: Record<string, Service>; secrets?: unknown };
+const compose = load(text) as { services: Record<string, Service>; secrets?: Record<string, { environment?: string }> };
 const { services } = compose;
 const templateNames = (file: string) =>
   readFileSync(file, "utf8").split("\n").map((line) => /^([A-Z0-9_]+)=/.exec(line.trim())?.[1]).filter(Boolean);
@@ -40,7 +40,7 @@ describe("compose.staging.yml", () => {
       expect(appSettings, name).not.toContain(name);
     }
     expect(templateNames(".env.staging.services.example").sort()).toEqual(
-      ["MAILPIT_UI_PASSWORD", "MAILPIT_UI_USER", "MINIO_ROOT_PASSWORD", "MINIO_ROOT_USER", "POSTGRES_APP_PASSWORD", "POSTGRES_PASSWORD", "REDIS_PASSWORD"],
+      ["MAILPIT_UI_PASSWORD", "MAILPIT_UI_USER", "MINIO_ROOT_PASSWORD", "MINIO_ROOT_USER", "NEXT_BUILD_ACTION_SALT", "POSTGRES_APP_PASSWORD", "POSTGRES_PASSWORD", "REDIS_PASSWORD"],
     );
   });
 
@@ -74,9 +74,10 @@ describe("compose.staging.yml", () => {
     expect(app.ports).toEqual(["127.0.0.1:3001:3000"]);
   });
 
-  it("builds the app without the Server Actions key", () => {
-    expect(services.app.build?.secrets).toBeUndefined();
-    expect(compose.secrets).toBeUndefined();
+  it("builds the app with the build-only salt from the services file, never the runtime key", () => {
+    expect(services.app.build?.secrets).toEqual(["next_build_action_salt"]);
+    expect(compose.secrets).toEqual({ next_build_action_salt: { environment: "NEXT_BUILD_ACTION_SALT" } });
+    expect(templateNames(".env.staging.example")).not.toContain("NEXT_BUILD_ACTION_SALT");
   });
 
   it("keeps the Redis password off every command line", () => {
@@ -100,9 +101,9 @@ describe("compose.staging.yml", () => {
     expect(services.mailpit.ports).toEqual(["127.0.0.1:8025:8025"]);
   });
 
-  it("pins PostgreSQL, Redis and Mailpit by digest", () => {
+  it("pins PostgreSQL, Redis and Mailpit by digest on plain image lines that Dependabot reads", () => {
     for (const name of ["postgres", "postgres-roles", "redis", "mailpit"]) {
-      expect(services[name].image, name).toMatch(/[\w./-]+:[\w.-]+@sha256:[0-9a-f]{64}\}?$/);
+      expect(services[name].image, name).toMatch(/^[\w./-]+:[\w.-]+@sha256:[0-9a-f]{64}$/);
     }
   });
 });

@@ -37,24 +37,39 @@ describe("Dockerfile", () => {
 describe("Server Actions key", () => {
   // Next.js reads NEXT_SERVER_ACTIONS_ENCRYPTION_KEY at runtime before the
   // value its build wrote into the server reference manifest
-  // (node_modules/next/dist/server/app-render/encryption-utils.js), so the
-  // image is built without it and holds no instance secret.
-  it("is never given to an image build", () => {
+  // (node_modules/next/dist/server/app-render/encryption-utils.js). The build
+  // gets a separate, stable build-only salt instead (next_build_action_salt),
+  // which keeps the Server Action ids the same across builds and platforms,
+  // and the image never holds the runtime key.
+  it("gives the build a build-only salt and never the runtime key", () => {
     const text = readFileSync("Dockerfile", "utf8");
-    expect(text).not.toMatch(/--mount=type=secret/);
+    const mounts = text.match(/--mount=type=secret,[^\s]+/g) ?? [];
+    expect(mounts).toEqual(["--mount=type=secret,id=next_build_action_salt,env=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,required=true"]);
     expect(text).not.toMatch(/^\s*(ARG|ENV)\s+NEXT_SERVER_ACTIONS_ENCRYPTION_KEY/m);
-    expect(text).toMatch(/RUN env -u NEXT_SERVER_ACTIONS_ENCRYPTION_KEY\b/);
+    expect(text).not.toMatch(/id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY/);
     for (const file of [".github/workflows/quality.yml", ".github/workflows/publish-images.yml", "compose.staging.yml", "charts/yuyu/README.md", "docs/DEPLOYMENT_DOCKER.md", "docs/TESTING.md", "docs/DOCKERHUB_ACTIONS.md"]) {
       const content = readFileSync(file, "utf8");
       expect(content, file).not.toMatch(/docker build[^\n]*--secret id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY/);
-      expect(content, file).not.toMatch(/secret-envs:[\s\S]*NEXT_SERVER_ACTIONS_ENCRYPTION_KEY/);
       expect(content, file).not.toMatch(/^\s+--secret id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY/m);
+      expect(content, file).not.toMatch(/secret-envs:\s*\|?\s*\n\s*NEXT_SERVER_ACTIONS_ENCRYPTION_KEY=/);
     }
-    // CI builds the same way and checks the image for the key it used at runtime.
+    const publish = readFileSync(".github/workflows/publish-images.yml", "utf8");
+    expect(publish).toMatch(/next_build_action_salt=NEXT_BUILD_ACTION_SALT/);
+    expect(publish).not.toMatch(/secrets\.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY/);
+    const staging = readFileSync("compose.staging.yml", "utf8");
+    expect(staging).toMatch(/next_build_action_salt:\n\s+environment: NEXT_BUILD_ACTION_SALT/);
+  });
+
+  it("is checked in CI: the manifest holds the salt, and the runtime key appears nowhere in the image", () => {
     const quality = readFileSync(".github/workflows/quality.yml", "utf8");
-    expect(quality).toMatch(/run: env -u NEXT_SERVER_ACTIONS_ENCRYPTION_KEY npm run build/);
+    expect(quality).toMatch(/run: NEXT_SERVER_ACTIONS_ENCRYPTION_KEY="\$NEXT_BUILD_ACTION_SALT" npm run build/);
+    expect(quality).toMatch(/--secret id=next_build_action_salt,env=NEXT_BUILD_ACTION_SALT/);
+    // A canary runtime key sits in the shell and in an env file while the image is built...
+    expect(quality).toMatch(/NEXT_SERVER_ACTIONS_ENCRYPTION_KEY="\$canary" docker build/);
+    expect(quality).toMatch(/> \.env\.production\.local/);
+    // ...and the whole exported filesystem is searched for it.
+    expect(quality).toMatch(/docker export yuyu-fs \| grep -aqF/);
     expect(quality).toMatch(/require\('\.\/\.next\/server\/server-reference-manifest\.json'\)/);
-    expect(quality).toMatch(/the image contains the Server Actions key/);
   });
 
   it("is read by Next.js from the runtime environment before the build's own value", () => {

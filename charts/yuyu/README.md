@@ -11,16 +11,21 @@ Publish two images from the same commit and use immutable tags:
 ```bash
 docker build --target migrator -t registry.example.com/yuyu-migrator:VERSION .
 docker build --target runner \
+  --secret id=next_build_action_salt,env=NEXT_BUILD_ACTION_SALT \
   --build-arg NEXT_PUBLIC_BASE_URL="$NEXT_PUBLIC_BASE_URL" \
   -t registry.example.com/yuyu:VERSION .
 ```
 
-Neither build takes the Server Actions key. `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`
+The application build takes `NEXT_BUILD_ACTION_SALT`, a stable build-only
+value (`openssl rand -base64 32`, kept for the instance) that derives the
+Server Action ids, so an unchanged action keeps its id across releases and
+platforms and open pages keep working through the rolling update. The image
+stores it. It is never the runtime key: `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`
 belongs in the runtime Secret only, with one stable value for every pod; the
-running server reads it before anything stored in the image, and the image
-does not contain it. To rotate it, change it in the Secret and restart the
-Deployment; no rebuild is needed. Each build derives its own Server Action ids,
-so run every pod of a release from the same image digest on one platform. See
+running server reads it before anything stored in the image, refuses to start
+when it equals the stored salt, and the image does not contain it. To rotate
+the runtime key, change it in the Secret and restart the Deployment; no
+rebuild is needed. See
 [Docker deployment](../../docs/DEPLOYMENT_DOCKER.md#build-immutable-images),
 also for images built with the earlier `--secret id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`
 step, which do contain the key and must stay private.

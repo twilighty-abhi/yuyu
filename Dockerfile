@@ -70,14 +70,17 @@ RUN npx prisma generate
 # it with --build-arg NODE_BUILD_HEAP_MB=... to fit the build machine. The
 # setting applies to this step only and does not reach the runtime image.
 ARG NODE_BUILD_HEAP_MB=4096
-# No Server Actions key is given to the build. Next.js then makes up a
-# throwaway key for this build alone and writes it into the server reference
-# manifest, where it only salts the action ids. The running server encrypts
-# with NEXT_SERVER_ACTIONS_ENCRYPTION_KEY from its runtime environment, which
-# Next.js reads before the manifest's value, and lib/env.ts refuses to start a
-# production server without it. So the image holds no instance secret.
-# `env -u` makes sure no key reaches the build, even from a stray build arg.
-RUN env -u NEXT_SERVER_ACTIONS_ENCRYPTION_KEY \
+# The build gets a stable, build-only value as NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,
+# from the BuildKit secret `next_build_action_salt` (one value for every build
+# and platform of an instance, never the runtime key). Next.js uses it to derive
+# the Server Action ids, so ids stay the same across releases and architectures
+# and pages that are already open (check-in desks) keep working through a
+# rolling update. It ends up in the server reference manifest; the running
+# server encrypts with NEXT_SERVER_ACTIONS_ENCRYPTION_KEY from its own
+# environment, which Next.js reads first, and lib/env.ts refuses to start when
+# the two are equal. So the image never holds the runtime key.
+RUN --mount=type=secret,id=next_build_action_salt,env=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,required=true \
+    test -n "$NEXT_SERVER_ACTIONS_ENCRYPTION_KEY" && \
     NODE_OPTIONS="--max-old-space-size=${NODE_BUILD_HEAP_MB}" npm run build
 
 # Stage 3: Production runner

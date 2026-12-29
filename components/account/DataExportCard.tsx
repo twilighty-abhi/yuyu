@@ -5,6 +5,7 @@ import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/display";
 import { cn } from "@/lib/cn";
+import { reauthLoginHref } from "@/components/auth/useActionErrorToast";
 
 export const ACCOUNT_DATA_EXPORT_URL = "/api/exports/account";
 
@@ -20,13 +21,22 @@ function filenameFrom(header: string | null) {
 export function DataExportCard({ className }: { className?: string }) {
   const [state, setState] = useState<"idle" | "loading" | "done">("idle");
   const [error, setError] = useState<string | null>(null);
+  // The download needs a sign-in within the last 10 minutes (403 from the route).
+  const [needsSignIn, setNeedsSignIn] = useState(false);
 
   async function download() {
     setError(null);
+    setNeedsSignIn(false);
     setState("loading");
     try {
       const response = await fetch(ACCOUNT_DATA_EXPORT_URL, { credentials: "same-origin", cache: "no-store" });
       if (!response.ok) {
+        if (response.status === 403) {
+          setNeedsSignIn(true);
+          setError("For your security, sign in again before downloading your data. You'll come back here.");
+          setState("idle");
+          return;
+        }
         setError(
           response.status === 429
             ? "You've downloaded your data several times recently. Please try again in an hour."
@@ -67,7 +77,17 @@ export function DataExportCard({ className }: { className?: string }) {
         </Button>
       </div>
       <div aria-live="polite">
-        {error ? <Callout tone="danger" role="alert" className="mt-4">{error}</Callout> : null}
+        {error ? (
+          <Callout tone="danger" role="alert" className="mt-4">
+            {error}
+            {needsSignIn ? (
+              <>
+                {" "}
+                <a href={reauthLoginHref("/account/registrations")} className="font-semibold underline underline-offset-4">Sign in again</a>
+              </>
+            ) : null}
+          </Callout>
+        ) : null}
         {state === "done" && !error ? <p className="mt-3 text-sm text-ink-muted">Your download has started.</p> : null}
       </div>
     </section>

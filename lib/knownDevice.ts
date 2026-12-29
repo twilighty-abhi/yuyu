@@ -13,10 +13,14 @@ import crypto from "crypto";
  * address and per-(account, address) keys like everyone else.
  *
  * The proof is a signed HttpOnly cookie set after a successful web sign-in. It
- * lists up to five accounts as (account fingerprint, user id) pairs; the
- * fingerprint is a hash of the normalised email, never the email itself. It
- * grants nothing on its own: it only chooses which rate-limit keys apply, and
- * the caller confirms the user id still owns the email before using it.
+ * lists up to five accounts as (account fingerprint, user id, sessionVersion)
+ * entries; the fingerprint is a hash of the normalised email, never the email
+ * itself. It grants nothing on its own: it only chooses which rate-limit keys
+ * apply, and the caller confirms the user id still owns the email and the
+ * version is still current before using it, so a password change or reset,
+ * turning two-step verification on or off, or "sign out everywhere" retires it
+ * like the app's device token. Entries written before the version was added
+ * no longer count; the next sign-in on that browser writes a new one.
  */
 
 const COOKIE = "yuyu.known-device.v1";
@@ -24,7 +28,7 @@ export const KNOWN_DEVICE_MAX_AGE_SECONDS = 180 * 24 * 60 * 60;
 const MAX_ACCOUNTS = 5;
 const MAX_COOKIE_LENGTH = 2048;
 
-type Entry = { a: string; u: string };
+type Entry = { a: string; u: string; v: number };
 type Payload = { d: Entry[]; e: number };
 
 /** Same name rule as the session cookie: `__Host-` on HTTPS (lib/webSession.ts). */
@@ -57,22 +61,26 @@ function read(value: string | undefined, now: number): Entry[] {
     if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) return [];
     const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Payload;
     if (!Number.isSafeInteger(decoded.e) || decoded.e <= now || !Array.isArray(decoded.d)) return [];
-    return decoded.d.filter((entry) => typeof entry?.a === "string" && typeof entry?.u === "string").slice(0, MAX_ACCOUNTS);
+    return decoded.d.filter((entry) => typeof entry?.a === "string" && typeof entry?.u === "string" && Number.isSafeInteger(entry?.v)).slice(0, MAX_ACCOUNTS);
   } catch {
     return [];
   }
 }
 
-/** The user id this browser has signed in as for `email`, or null. Signature and expiry are checked; ownership is not. */
-export function knownDeviceUserId(cookieValue: string | undefined, email: string, now = Date.now()): string | null {
+/**
+ * The user id and session version this browser signed in with for `email`, or
+ * null. Signature and expiry are checked; ownership and the version are not.
+ */
+export function knownDeviceEntry(cookieValue: string | undefined, email: string, now = Date.now()): { userId: string; sessionVersion: number } | null {
   const account = accountFingerprint(email);
-  return read(cookieValue, now).find((entry) => entry.a === account)?.u ?? null;
+  const entry = read(cookieValue, now).find((item) => item.a === account);
+  return entry ? { userId: entry.u, sessionVersion: entry.v } : null;
 }
 
 /** The cookie value after a successful sign-in: this account first, then up to four others already listed. */
-export function knownDeviceCookieValue(previous: string | undefined, userId: string, email: string, now = Date.now()) {
+export function knownDeviceCookieValue(previous: string | undefined, userId: string, email: string, sessionVersion: number, now = Date.now()) {
   const account = accountFingerprint(email);
-  const entries = [{ a: account, u: userId }, ...read(previous, now).filter((entry) => entry.a !== account && entry.u !== userId)].slice(0, MAX_ACCOUNTS);
+  const entries = [{ a: account, u: userId, v: sessionVersion }, ...read(previous, now).filter((entry) => entry.a !== account && entry.u !== userId)].slice(0, MAX_ACCOUNTS);
   const payload = Buffer.from(JSON.stringify({ d: entries, e: now + KNOWN_DEVICE_MAX_AGE_SECONDS * 1000 } satisfies Payload)).toString("base64url");
   return `${payload}.${signature(payload)}`;
 }

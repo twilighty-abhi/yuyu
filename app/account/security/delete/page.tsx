@@ -18,8 +18,8 @@ export default async function DeleteAccountPage() {
   const session = await requireAuth();
   const userId = session.user.id;
   const [user, check, recent] = await Promise.all([
-    // Booleans only leave the server.
-    prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { mfaEnabledAt: true, emailVerified: true } }),
+    // Booleans only leave the server (passwordHash is read only to derive one).
+    prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { mfaEnabledAt: true, emailVerified: true, passwordHash: true } }),
     checkAccountDeletion(userId),
     hasRecentAuthentication(),
   ]);
@@ -32,6 +32,7 @@ export default async function DeleteAccountPage() {
       <DeleteAccountForm
         recentSignIn={recent}
         mfaEnabled={Boolean(user.mfaEnabledAt)}
+        hasPassword={Boolean(user.passwordHash)}
         includesGuestRegistrations={Boolean(user.emailVerified)}
         graceDays={ACCOUNT_DELETION_GRACE_DAYS}
         blockers={check.blockers.map((blocker) =>

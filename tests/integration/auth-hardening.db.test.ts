@@ -40,7 +40,9 @@ describe.sequential("auth concurrency", () => {
       token: encryptMfaSecret(JSON.stringify({ secret: enrollment.secret, sessionVersion: 0 }), { userId: identity.id, purpose: "enrolment" }),
       expires: new Date(Date.now() + 60_000),
     } });
-    const results = await Promise.all([confirmMfaEnrollment({ code: otp.generate() }), confirmMfaEnrollment({ code: otp.generate() })]);
+    // The current code was claimed above, and the enrolment code is claimed too: use the next one.
+    const code = otp.generate({ timestamp: Date.now() + 30_000 });
+    const results = await Promise.all([confirmMfaEnrollment({ code }), confirmMfaEnrollment({ code })]);
     expect(results.filter((r) => r.ok)).toHaveLength(1);
     const user = await prisma.user.findUniqueOrThrow({ where: { id: identity.id } });
     expect(user.sessionVersion).toBe(1);

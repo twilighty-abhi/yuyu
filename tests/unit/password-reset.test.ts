@@ -5,11 +5,13 @@ const prismaMock = vi.hoisted(() => ({
   $transaction: vi.fn(),
 }));
 const rateLimitMock = vi.hoisted(() => vi.fn());
+const mailboxLimitMock = vi.hoisted(() => vi.fn());
+const recordMailboxMock = vi.hoisted(() => vi.fn());
 const enqueueResetMock = vi.hoisted(() => vi.fn());
 const bcryptMock = vi.hoisted(() => ({ hash: vi.fn() }));
 
 vi.mock("@/lib/db", () => ({ prisma: prismaMock }));
-vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: rateLimitMock }));
+vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: rateLimitMock, isMailboxEmailRateLimited: mailboxLimitMock, recordMailboxEmail: recordMailboxMock }));
 vi.mock("@/lib/outbox", () => ({ enqueuePasswordReset: enqueueResetMock }));
 vi.mock("bcryptjs", () => ({ default: bcryptMock }));
 
@@ -20,6 +22,7 @@ const tx = {
   verificationToken: {
     deleteMany: vi.fn(),
     create: vi.fn(),
+    count: vi.fn(),
   },
   user: { update: vi.fn() },
   session: { deleteMany: vi.fn() },
@@ -35,6 +38,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   process.env.NEXT_PUBLIC_BASE_URL = "http://localhost:3000";
   rateLimitMock.mockResolvedValue(false);
+  mailboxLimitMock.mockResolvedValue(false);
+  tx.verificationToken.count.mockResolvedValue(0);
   prismaMock.user.findUnique.mockResolvedValue({ id: "user_1", passwordHash: "hash" });
   prismaMock.$transaction.mockImplementation(async (callback: (client: typeof tx) => Promise<void>) => callback(tx));
   tx.user.update.mockResolvedValue({ id: "user_1" });
@@ -58,9 +63,13 @@ describe("confirmPasswordReset", () => {
 
     expect(tx.user.update).toHaveBeenCalledWith({
       where: { email: "person@example.com" },
-      data: { passwordHash: "new-password-hash", emailVerified: expect.any(Date), sessionVersion: { increment: 1 }, mfaFailedAttempts: 0, mfaLastFailedAt: null },
+      data: { passwordHash: "new-password-hash", emailVerified: expect.any(Date), sessionVersion: { increment: 1 } },
       select: { id: true },
     });
+    // The second-factor count (lib/mfaLockout.ts) is left as it was: a mailbox is not a second factor.
+    expect(JSON.stringify(tx.user.update.mock.calls)).not.toMatch(/mfaFailedAttempts|mfaLastFailedAt/);
+    // Every open reset link for the address goes with the one that was used.
+    expect(tx.verificationToken.deleteMany).toHaveBeenCalledWith({ where: { identifier: "reset:person@example.com" } });
   });
 
   it("does not update a user when the token was already consumed", async () => {
@@ -89,7 +98,32 @@ describe("confirmPasswordReset", () => {
 describe("requestPasswordReset", () => {
   it("limits requests per mailbox, however the address is tagged", async () => {
     await requestPasswordReset({ email: "Person+reset@Example.com" });
-    expect(rateLimitMock).toHaveBeenCalledWith("passwordReset", "person@example.com");
+    expect(mailboxLimitMock).toHaveBeenCalledWith("passwordReset", "person@example.com");
+  });
+
+  it("never removes a live link, and sends nothing new while three are live", async () => {
+    await requestPasswordReset({ email: "person@example.com" });
+    // Only expired links are cleared.
+    expect(tx.verificationToken.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { identifier: "reset:person@example.com", expires: { lte: expect.any(Date) } } });
+    expect(recordMailboxMock).toHaveBeenCalledExactlyOnceWith("passwordReset", "person@example.com");
+
+    vi.clearAllMocks();
+    tx.verificationToken.count.mockResolvedValue(3);
+    await expect(requestPasswordReset({ email: "person@example.com" })).resolves.toEqual({ ok: true, data: { sent: true } });
+    expect(tx.verificationToken.create).not.toHaveBeenCalled();
+    expect(enqueueResetMock).not.toHaveBeenCalled();
+    // Nothing sent, so the mailbox's budget is untouched.
+    expect(recordMailboxMock).not.toHaveBeenCalled();
+  });
+
+  it("counts the mailbox only when a link is sent, with the same answer when over the limit or unknown", async () => {
+    prismaMock.user.findUnique.mockResolvedValue(null);
+    await expect(requestPasswordReset({ email: "nobody@example.com" })).resolves.toEqual({ ok: true, data: { sent: true } });
+    expect(recordMailboxMock).not.toHaveBeenCalled();
+    mailboxLimitMock.mockResolvedValue(true);
+    prismaMock.user.findUnique.mockClear();
+    await expect(requestPasswordReset({ email: "person@example.com" })).resolves.toEqual({ ok: true, data: { sent: true } });
+    expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
   });
 
   it("atomically queues a reset link with its one-time token", async () => {

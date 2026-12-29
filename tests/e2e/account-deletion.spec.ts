@@ -71,6 +71,9 @@ test("delete account, refused sign-in while pending, keep it with the emailed li
   const submit = page.getByRole("button", { name: "Delete my account" });
   await expect(submit).toBeDisabled();
   await page.getByRole("checkbox", { name: /I understand/ }).click();
+  // A password account confirms with its current password (lib/accountProof.ts).
+  await expect(submit).toBeDisabled();
+  await page.getByLabel("Current password").fill(password);
   await submit.click();
   await expect(page).toHaveURL(/\/login\?notice=deletion-scheduled/);
   await expect(page.getByText("Your account is scheduled for deletion")).toBeVisible();
@@ -103,6 +106,7 @@ test("change the account email from its confirmation link", async ({ page, brows
   await page.getByRole("button", { name: "Change email address" }).click();
   const next = `changed-${suffix}@example.test`;
   await page.getByRole("textbox", { name: "New email address" }).fill(next);
+  await page.getByLabel("Current password").fill(password);
   await page.getByRole("button", { name: "Send confirmation link" }).click();
   await expect(page.getByText(`Waiting for you to confirm ${next}`)).toBeVisible();
 

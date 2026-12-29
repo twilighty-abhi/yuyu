@@ -122,6 +122,7 @@ export function outboxByKind(groups: OutboxGroup[]): OutboxKindRow[] {
 export const SECURITY_AUDIT_ACTIONS = [
   "SUPER_ADMIN_MFA_VERIFIED",
   "SIGN_IN_ACCOUNT_LIMIT_REACHED",
+  "SIGN_IN_PASSWORD_FAILED",
   "MFA_ENABLED",
   "MFA_DISABLED",
   "MFA_CHALLENGE_FAILED",

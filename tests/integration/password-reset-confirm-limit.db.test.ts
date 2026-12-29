@@ -35,27 +35,36 @@ afterAll(async () => {
 });
 
 describe.sequential("password reset confirmation limit", () => {
-  it("lets the owner use the newest link after a third party spent the address's request quota", async () => {
+  it("never kills a link already in the owner's inbox, however often a third party asks", async () => {
     const user = await prisma.user.create({ data: { email, emailVerified: new Date(), passwordHash: await bcrypt.hash("original-password-1", 4) } });
     userId = user.id;
 
-    // One outside address asks six times in the hour; five mails go out.
+    // One outside address asks six times in the hour: three links go out and
+    // stay live; the rest send nothing and spend none of the mailbox's budget.
     edge.ip = "203.0.113.50";
     for (let i = 0; i < 6; i += 1) expect((await requestPasswordReset({ email })).ok).toBe(true);
-    expect(edge.resetMails).toHaveLength(5);
+    expect(edge.resetMails).toHaveLength(3);
+    expect(await prisma.verificationToken.count({ where: { identifier: `reset:${email}` } })).toBe(3);
 
-    // The owner, from their own address, uses the newest link.
+    // The owner, from their own address, uses the first link they got.
     edge.ip = "203.0.113.51";
-    const newest = tokenFrom(edge.resetMails.at(-1)!.resetUrl);
-    expect(await confirmPasswordReset({ email, token: newest, password: "owner-new-password-1" })).toEqual({ ok: true, data: { reset: true } });
+    const first = tokenFrom(edge.resetMails[0]!.resetUrl);
+    expect(await confirmPasswordReset({ email, token: first, password: "owner-new-password-1" })).toEqual({ ok: true, data: { reset: true } });
     const after = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { passwordHash: true, sessionVersion: true } });
     expect(await bcrypt.compare("owner-new-password-1", after.passwordHash!)).toBe(true);
     expect(after.sessionVersion).toBe(1);
 
-    // Still single use, and the replaced links stay dead.
-    expect(await confirmPasswordReset({ email, token: newest, password: "another-password-12" })).toEqual({ ok: false, error: "Invalid or expired reset link." });
-    const replaced = tokenFrom(edge.resetMails[0]!.resetUrl);
-    expect(await confirmPasswordReset({ email, token: replaced, password: "another-password-12" })).toEqual({ ok: false, error: "Invalid or expired reset link." });
+    // Still single use, and a completed reset ends every other open link.
+    expect(await confirmPasswordReset({ email, token: first, password: "another-password-12" })).toEqual({ ok: false, error: "Invalid or expired reset link." });
+    const other = tokenFrom(edge.resetMails.at(-1)!.resetUrl);
+    expect(await confirmPasswordReset({ email, token: other, password: "another-password-12" })).toEqual({ ok: false, error: "Invalid or expired reset link." });
+    expect(await prisma.verificationToken.count({ where: { identifier: `reset:${email}` } })).toBe(0);
+
+    // The third party's requests left budget for the owner: a new request sends a link.
+    edge.resetMails.length = 0;
+    expect((await requestPasswordReset({ email })).ok).toBe(true);
+    expect(edge.resetMails).toHaveLength(1);
+    await prisma.verificationToken.deleteMany({ where: { identifier: `reset:${email}` } });
   });
 
   it("still bounds attempts from one client address", async () => {

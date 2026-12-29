@@ -133,17 +133,21 @@ describe.sequential("password sign-in limit per client address", () => {
 
     // A browser that signed in to this account before is exempt from the
     // account-wide limit, so the owner still gets in while it holds...
-    edge.cookies.set(knownDeviceCookieName(), knownDeviceCookieValue(undefined, target.id, target.email!));
+    edge.cookies.set(knownDeviceCookieName(), knownDeviceCookieValue(undefined, target.id, target.email!, target.sessionVersion));
     expect(await signInFrom("198.51.100.64", target.email!, PASSWORD)).toMatchObject({ ok: true, user: { id: target.id } });
     // ...but still has its own per-(account, address) limit.
     const fromKnownDevice = [];
     for (let i = 0; i < 10; i += 1) fromKnownDevice.push((await signInFrom("198.51.100.64", target.email!, `known-device-guess-${i}`)) as { reason?: string });
     expect(fromKnownDevice.map((result) => result.reason)).toEqual([...Array(9).fill("invalid"), "rate_limited"]);
     // A proof for another account, or a forged one, does not exempt anyone.
-    edge.cookies.set(knownDeviceCookieName(), knownDeviceCookieValue(undefined, other.id, target.email!));
+    edge.cookies.set(knownDeviceCookieName(), knownDeviceCookieValue(undefined, other.id, target.email!, other.sessionVersion));
     expect(await signInFrom("198.51.100.65", target.email!, PASSWORD)).toEqual({ ok: false, reason: "rate_limited" });
-    edge.cookies.set(knownDeviceCookieName(), `${knownDeviceCookieValue(undefined, target.id, target.email!)}x`);
+    edge.cookies.set(knownDeviceCookieName(), `${knownDeviceCookieValue(undefined, target.id, target.email!, target.sessionVersion)}x`);
     expect(await signInFrom("198.51.100.66", target.email!, PASSWORD)).toEqual({ ok: false, reason: "rate_limited" });
+    // A cookie from before a password change, reset or "sign out everywhere" no longer counts.
+    edge.cookies.set(knownDeviceCookieName(), knownDeviceCookieValue(undefined, target.id, target.email!, target.sessionVersion));
+    await prisma.user.update({ where: { id: target.id }, data: { sessionVersion: { increment: 1 } } });
+    expect(await signInFrom("198.51.100.67", target.email!, PASSWORD)).toEqual({ ok: false, reason: "rate_limited" });
     edge.cookies.clear();
   }, 120_000);
 
@@ -177,7 +181,7 @@ describe.sequential("password sign-in limit per client address", () => {
     const expired = mobileDeviceToken(owner.id, owner.email!, 0, Date.now() - KNOWN_DEVICE_MAX_AGE_SECONDS * 1000 - 1000);
     expect(await mobileSignInFrom("198.51.100.87", owner.email!, PASSWORD, expired)).toMatchObject({ status: 429 });
     // A browser cookie value is not a device token.
-    expect(await mobileSignInFrom("198.51.100.88", owner.email!, PASSWORD, `ykd_${knownDeviceCookieValue(undefined, owner.id, owner.email!)}`)).toMatchObject({ status: 429 });
+    expect(await mobileSignInFrom("198.51.100.88", owner.email!, PASSWORD, `ykd_${knownDeviceCookieValue(undefined, owner.id, owner.email!, owner.sessionVersion)}`)).toMatchObject({ status: 429 });
 
     // The owner's app, with its own token, still signs in...
     expect(await mobileSignInFrom("198.51.100.89", owner.email!, PASSWORD, deviceToken)).toMatchObject({ status: 200, body: { ok: true } });

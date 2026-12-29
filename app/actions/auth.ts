@@ -5,7 +5,7 @@ import bcrypt from "bcryptjs";
 import { newPasswordSchema } from "@/lib/passwordPolicy";
 import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
-import { isActionRateLimited } from "@/lib/actionRateLimit";
+import { isActionRateLimited, isMailboxEmailRateLimited, recordMailboxEmail } from "@/lib/actionRateLimit";
 import { mailboxKey } from "@/lib/mailboxKey";
 import type { ActionResult } from "./org";
 import { flattenZodErrors } from "./utils";
@@ -120,7 +120,8 @@ export async function resendEmailVerification(input: unknown): Promise<ActionRes
     return { ok: false, error: "Invalid email address.", fieldErrors: flattenZodErrors(parsed.error) };
   }
   const { email } = parsed.data;
-  if (await isActionRateLimited("emailVerification", mailboxKey(email))) return { ok: true, data: { sent: true } };
+  // Per client address on every request; per mailbox only when a link is sent (lib/actionRateLimit.ts).
+  if (await isMailboxEmailRateLimited("emailVerification", mailboxKey(email))) return { ok: true, data: { sent: true } };
 
   const user = await prisma.user.findUnique({
     where: { email },
@@ -128,8 +129,7 @@ export async function resendEmailVerification(input: unknown): Promise<ActionRes
   });
   if (!user || user.emailVerified || !user.passwordHash || !user.email) return { ok: true, data: { sent: true } };
 
-  await prisma.$transaction(async (tx) => {
-    await issueEmailVerification({ id: user.id, email: user.email! }, tx);
-  });
+  const sent = await prisma.$transaction(async (tx) => issueEmailVerification({ id: user.id, email: user.email! }, tx));
+  if (sent) await recordMailboxEmail("emailVerification", mailboxKey(email));
   return { ok: true, data: { sent: true } };
 }

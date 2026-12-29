@@ -6,10 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * 403 before looking at the token, even though web Google SSO is configured.
  */
 
-const mocks = vi.hoisted(() => ({ google: vi.fn(), registration: vi.fn(), issue: vi.fn(), sessionDto: vi.fn(), accountFind: vi.fn(), userFind: vi.fn() }));
+const mocks = vi.hoisted(() => ({ google: vi.fn(), registration: vi.fn(), issue: vi.fn(), sessionDto: vi.fn(), accountFind: vi.fn(), userFind: vi.fn(), limit: vi.fn() }));
 
 vi.mock("@/lib/db", () => ({ prisma: { user: { findUnique: mocks.userFind }, account: { findUnique: mocks.accountFind } } }));
 vi.mock("@/lib/opsAlerts", () => ({ logOpsError: vi.fn() }));
+vi.mock("@/lib/rateLimit", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/rateLimit")>()), checkRateLimitById: mocks.limit }));
 vi.mock("@/lib/instanceSettings", () => ({ getGoogleSsoSettings: mocks.google, isNewUserRegistrationEnabled: mocks.registration }));
 vi.mock("@/lib/mobileAuth", () => ({ issueMobileSession: mocks.issue }));
 vi.mock("@/lib/mobile/session", () => ({ deviceFieldsSchema: {}, sessionDto: mocks.sessionDto }));
@@ -35,6 +36,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.google.mockResolvedValue({ clientId: WEB, clientSecret: "secret" });
   mocks.registration.mockResolvedValue(true);
+  mocks.limit.mockResolvedValue(true);
 });
 
 afterEach(() => {
@@ -61,6 +63,18 @@ describe("mobile Google sign-in without GOOGLE_MOBILE_CLIENT_IDS", () => {
     expect(mocks.userFind).not.toHaveBeenCalled();
     expect(mocks.accountFind).not.toHaveBeenCalled();
     expect(mocks.issue).not.toHaveBeenCalled();
+  });
+});
+
+describe("mobile Google sign-in rate limit", () => {
+  it("applies the per-address sign-in bucket before looking at the token", async () => {
+    process.env.GOOGLE_MOBILE_CLIENT_IDS = ANDROID;
+    mocks.limit.mockResolvedValueOnce(false);
+    const response = await exchangeRequest("header.payload.signature");
+    expect(response.status).toBe(429);
+    expect((await response.json()).error.code).toBe("RATE_LIMITED");
+    expect(mocks.limit).toHaveBeenCalledWith("auth", expect.stringMatching(/^ip:/));
+    expect(mocks.google).not.toHaveBeenCalled();
   });
 });
 

@@ -21,11 +21,21 @@ function verificationUrl(token: string) {
   return `${baseUrl}/verify-email?token=${encodeURIComponent(token)}`;
 }
 
-export async function issueEmailVerification(user: { id: string; email: string }, client: Prisma.TransactionClient = prisma) {
+/**
+ * Unexpired verification links kept per account. Anyone who knows the address
+ * can ask for a new link, so a new one never removes a live one (each used to
+ * replace the last, which let a stranger keep killing the owner's link).
+ * While this many are live nothing new is sent; confirming removes them all.
+ */
+export const MAX_LIVE_VERIFICATION_LINKS = 3;
+
+/** Queues a verification link unless MAX_LIVE_VERIFICATION_LINKS are still live. Returns whether one was queued. */
+export async function issueEmailVerification(user: { id: string; email: string }, client: Prisma.TransactionClient = prisma): Promise<boolean> {
   await client.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${user.id} FOR UPDATE`;
   const rawToken = crypto.randomBytes(32).toString("hex");
   const expires = new Date(Date.now() + TOKEN_EXPIRY_MS);
-  await client.verificationToken.deleteMany({ where: { identifier: identifierFor(user.id) } });
+  await client.verificationToken.deleteMany({ where: { identifier: identifierFor(user.id), expires: { lte: new Date() } } });
+  if ((await client.verificationToken.count({ where: { identifier: identifierFor(user.id) } })) >= MAX_LIVE_VERIFICATION_LINKS) return false;
   await client.verificationToken.create({
     data: { identifier: identifierFor(user.id), token: hashToken(rawToken), expires },
   });
@@ -34,6 +44,7 @@ export async function issueEmailVerification(user: { id: string; email: string }
     verificationUrl: verificationUrl(rawToken),
     expiresAt: expires.toISOString(),
   });
+  return true;
 }
 
 /**

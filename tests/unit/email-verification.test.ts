@@ -19,6 +19,7 @@ const tx = {
   verificationToken: {
     deleteMany: vi.fn(),
     create: vi.fn(),
+    count: vi.fn(),
   },
   user: { update: vi.fn(), findUnique: vi.fn() },
 };
@@ -30,6 +31,7 @@ beforeEach(() => {
   process.env.NEXT_PUBLIC_BASE_URL = "http://localhost:3000";
   tx.verificationToken.deleteMany.mockResolvedValue({ count: 1 });
   tx.verificationToken.create.mockResolvedValue({});
+  tx.verificationToken.count.mockResolvedValue(0);
   tx.user.update.mockResolvedValue({});
   tx.user.findUnique.mockResolvedValue({ passwordHash: "stored-hash" });
   prismaMock.verificationToken.findUnique.mockResolvedValue(liveLink());
@@ -41,10 +43,11 @@ beforeEach(() => {
 
 describe("email verification", () => {
   it("stores only a hash and queues a one-time verification link", async () => {
-    await issueEmailVerification({ id: "user_1", email: "person@example.com" }, tx as never);
+    await expect(issueEmailVerification({ id: "user_1", email: "person@example.com" }, tx as never)).resolves.toBe(true);
 
+    // Only expired links are removed: a new request never kills a live one.
     expect(tx.verificationToken.deleteMany).toHaveBeenCalledWith({
-      where: { identifier: "email-verification:user_1" },
+      where: { identifier: "email-verification:user_1", expires: { lte: expect.any(Date) } },
     });
     expect(tx.verificationToken.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -56,6 +59,18 @@ describe("email verification", () => {
       to: "person@example.com",
       verificationUrl: expect.stringMatching(/^http:\/\/localhost:3000\/verify-email\?token=[a-f0-9]{64}$/),
     }));
+  });
+
+  it("keeps earlier live links and sends nothing new while three are live", async () => {
+    tx.verificationToken.count.mockResolvedValue(2);
+    await expect(issueEmailVerification({ id: "user_1", email: "person@example.com" }, tx as never)).resolves.toBe(true);
+    expect(tx.verificationToken.create).toHaveBeenCalledOnce();
+    vi.clearAllMocks();
+    tx.verificationToken.count.mockResolvedValue(3);
+    await expect(issueEmailVerification({ id: "user_1", email: "person@example.com" }, tx as never)).resolves.toBe(false);
+    expect(tx.verificationToken.create).not.toHaveBeenCalled();
+    expect(enqueueMock).not.toHaveBeenCalled();
+    expect(tx.verificationToken.deleteMany).not.toHaveBeenCalledWith({ where: { identifier: "email-verification:user_1" } });
   });
 
   it("atomically consumes a valid token and marks the user verified", async () => {

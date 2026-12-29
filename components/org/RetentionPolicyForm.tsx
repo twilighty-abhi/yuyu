@@ -5,12 +5,14 @@ import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/display";
 import { Dropdown, Field } from "@/components/ui/field";
 import { updateOrganisationRetentionAction } from "@/app/actions/retention";
+import { useActionErrorToast } from "@/components/auth/useActionErrorToast";
 import { EARLY_RETENTION_MONTHS, earlyOptions, guestOptions, monthsLabel, RETENTION_NOTICE_DAYS } from "@/lib/retention/policy";
 
 /**
  * Organisation → Settings → Retention (docs/RETENTION.md). Owners choose how
  * long guests' personal details are kept after events end; admins see it
- * read-only. The server re-checks every value and the owner role.
+ * read-only. The server re-checks every value and the owner role, and asks
+ * for a recent sign-in.
  */
 
 type Values = { guestMonths: number | null; answerMonths: number | null; feedbackTextMonths: number | null };
@@ -43,6 +45,7 @@ export function RetentionPolicyForm({
   }));
   const [message, setMessage] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
   const [pending, startTransition] = useTransition();
+  const showActionError = useActionErrorToast();
   const guestLimit = values.guestMonths ?? instanceMaxGuestMonths;
   const answerChoices = earlyOptions(guestLimit);
   const answerValue = clamp(values.answerMonths, answerChoices);
@@ -55,6 +58,8 @@ export function RetentionPolicyForm({
         ok: false as const,
         error: "The retention policy could not be saved. Refresh the page and try again.",
       }));
+      // A stale sign-in: the toast offers "Sign in again" and comes back here.
+      if (!result.ok && "reauthRequired" in result && result.reauthRequired) showActionError(result);
       setMessage(result.ok
         ? { tone: "success", text: "Retention policy saved. Owners are emailed 14 days before anything is removed." }
         : { tone: "danger", text: result.error });

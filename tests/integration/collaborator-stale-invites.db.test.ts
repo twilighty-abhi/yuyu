@@ -10,6 +10,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 let currentUserId: string | null = null;
 vi.mock("@/lib/auth", () => ({ auth: async () => (currentUserId ? { user: { id: currentUserId } } : null) }));
+const reauth = vi.hoisted(() => ({ recent: true }));
+vi.mock("@/lib/reauth", () => ({ hasRecentAuthentication: async () => reauth.recent }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, isUserRateLimited: async () => false, isRegistrationRateLimited: async () => false }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/outboxWorker", () => ({ startOutboxWorker: vi.fn() }));

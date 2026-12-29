@@ -6,6 +6,7 @@ import { guestRegistration } from "@/lib/registrationKinds";
 import { prisma } from "@/lib/db";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { getMembership, hasOrgPermission } from "@/lib/permissions";
+import { canManageRegistrationsFor } from "@/lib/eventAccess";
 import { attendanceCheckRefSchema, attendanceCheckSettingsSchema, attendanceLinkSchema, attendanceReplySchema } from "@/lib/validators";
 import type { ActionResult } from "@/app/actions/org";
 import { recordAuditEvent } from "@/lib/audit";
@@ -36,6 +37,13 @@ import { normaliseEmailAddress } from "@/lib/email/emailKey";
  * (`guests.email`, as in lib/core/broadcasts.ts). No collaborator grant
  * covers emailing guests.
  *
+ * Releasing places is registration management: turning release-on-decline on
+ * or off, and sharing one guest's link by hand (a link that can cancel that
+ * registration), also need `canManageRegistrationsFor` on the event
+ * (`events.manage`, `guests.manage`, or the event's MANAGE_REGISTRATIONS
+ * grant). Sending to every guest stays on `guests.email`: it releases places
+ * only when someone with registration management turned the switch on.
+ *
  * Recipients are CONFIRMED registrations of this one-off event, one email per
  * person (each team member individually). The unique `rsvpId` plus the Event
  * row lock make a send idempotent: clicking twice, or two organisers at once,
@@ -60,6 +68,12 @@ type Context =
     };
 
 const SEND_PERMISSION_ERROR = "You do not have permission to email attendees.";
+/** Release-on-decline and hand-shared links can cancel registrations (docs/PERMISSIONS.md, footnote 4). */
+export const RELEASE_PERMISSION_ERROR = "You need permission to manage this event's registrations to do this.";
+
+async function mayReleasePlaces(userId: string, context: Extract<Context, { ok: true }>): Promise<boolean> {
+  return canManageRegistrationsFor({ userId, organisationId: context.org.id, eventId: context.event.id });
+}
 const CANCELLED_ERROR = "This event is cancelled, so guests cannot be asked.";
 
 /** The broadcast composer's access rule, exactly: organisation owners and admins of the event's organisation. */
@@ -365,7 +379,7 @@ export async function remindAttendanceChecksForUser(actorUserId: string | null, 
   return { ok: true, data: { queued: result.queued, skipped: result.skipped } };
 }
 
-/** The release-on-decline switch. Same access as sending. */
+/** The release-on-decline switch: sending access plus registration management (a No then cancels the registration). */
 export async function setAttendanceReleaseOnDeclineForUser(actorUserId: string | null, input: unknown): Promise<ActionResult<{ releaseOnDecline: boolean }>> {
   if (!actorUserId) return { ok: false, error: "You must be signed in." };
   const parsed = attendanceCheckSettingsSchema.safeParse(input);
@@ -373,6 +387,7 @@ export async function setAttendanceReleaseOnDeclineForUser(actorUserId: string |
   if (await isActionRateLimited("attendanceCheckSettings", actorUserId)) return { ok: false, error: "Too many changes. Please wait a moment and try again." };
   const context = await requireAttendanceContext(actorUserId, parsed.data.organisationSlug, parsed.data.eventId);
   if (!context.ok) return context;
+  if (!(await mayReleasePlaces(actorUserId, context))) return { ok: false, error: RELEASE_PERMISSION_ERROR };
   const releaseOnDecline = parsed.data.releaseOnDecline;
   if (context.event.attendanceCheckReleaseOnDecline !== releaseOnDecline) {
     await prisma.event.update({ where: { id: context.event.id }, data: { attendanceCheckReleaseOnDecline: releaseOnDecline } });
@@ -394,8 +409,10 @@ export async function setAttendanceReleaseOnDeclineForUser(actorUserId: string |
  * Only the digest is stored, so a link can't be shown twice: this always
  * issues a new one. A guest not yet asked is asked now (a later send skips
  * them); for a guest already asked the new link replaces the old one, which
- * stops working, and a queued email with it is dropped at delivery. Same
- * access as sending, and allowed until the event starts.
+ * stops working, and a queued email with it is dropped at delivery. Needs
+ * sending access plus registration management, because the link can release
+ * the guest's place (now, or once the switch is turned on), and is allowed
+ * until the event starts.
  */
 export async function issueAttendanceLinkForUser(actorUserId: string | null, input: unknown): Promise<ActionResult<{ path: string; replaced: boolean }>> {
   if (!actorUserId) return { ok: false, error: "You must be signed in." };
@@ -404,6 +421,7 @@ export async function issueAttendanceLinkForUser(actorUserId: string | null, inp
   if (await isActionRateLimited("attendanceCheckLink", actorUserId)) return { ok: false, error: "Too many links created recently. Please wait a few minutes and try again." };
   const context = await requireAttendanceContext(actorUserId, parsed.data.organisationSlug, parsed.data.eventId);
   if (!context.ok) return context;
+  if (!(await mayReleasePlaces(actorUserId, context))) return { ok: false, error: RELEASE_PERMISSION_ERROR };
   const eventId = context.event.id;
   const rsvpId = parsed.data.rsvpId;
 

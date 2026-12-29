@@ -151,6 +151,8 @@ export async function createEventSeries(
   }
 }
 
+const LIVE_SERIES_AUDIENCE_ERROR = "Only people who can publish events can change who can see or register for a live series.";
+
 export async function updateEventSeriesMeta(
   input: unknown,
 ): Promise<ActionResult> {
@@ -188,14 +190,20 @@ export async function updateEventSeriesMeta(
   if (data.status !== series.status && !canPublishEvents(membership)) {
     return { ok: false, error: "You do not have permission to publish events." };
   }
+  // On a live series, privacy decides who can see and register, so changing
+  // it is publishing too (events.publish); drafts are unchanged.
+  if (series.status === EventStatus.PUBLISHED && data.privacyType !== series.privacyType && !canPublishEvents(membership)) {
+    return { ok: false, error: LIVE_SERIES_AUDIENCE_ERROR };
+  }
 
   const saved = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "EventSeries" WHERE "id" = ${series.id} FOR UPDATE`;
     // Re-checked under the lock: a publish that landed after the read above
     // must not be undone by someone without events.publish.
-    const locked = await tx.eventSeries.findUnique({ where: { id: series.id }, select: { status: true } });
+    const locked = await tx.eventSeries.findUnique({ where: { id: series.id }, select: { status: true, privacyType: true } });
     if (!locked) return "missing" as const;
     if (data.status !== locked.status && !canPublishEvents(membership)) return "visibility" as const;
+    if (locked.status === EventStatus.PUBLISHED && data.privacyType !== locked.privacyType && !canPublishEvents(membership)) return "audience" as const;
     if (data.capacity != null) {
       const counts = await tx.rSVP.groupBy({
         by: ["eventInstanceId"],
@@ -219,6 +227,7 @@ export async function updateEventSeriesMeta(
   });
   if (saved === "missing") return { ok: false, error: "Series not found." };
   if (saved === "visibility") return { ok: false, error: "You do not have permission to publish events." };
+  if (saved === "audience") return { ok: false, error: LIVE_SERIES_AUDIENCE_ERROR };
   if (saved === "capacity") return { ok: false, error: "Capacity cannot be lower than confirmed attendance for an occurrence." };
 
   await recordAuditEvent({

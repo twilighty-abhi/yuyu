@@ -210,7 +210,17 @@ export async function updateOrganisation(
   }
 }
 
+/**
+ * The create-organisation form's live address check. Only for signed-in
+ * people (the form is behind sign-in) and on the search budget, so it can't
+ * be used to list which organisation addresses exist. "Not available" is the
+ * answer for every refusal.
+ */
 export async function checkSlugAvailability(slug: string): Promise<boolean> {
+  const session = await auth();
+  const userId = session?.user?.id;
+  if (!userId) return false;
+  if (await isActionRateLimited("search", userId)) return false;
   // Server Action arguments are untrusted: a non-string or a NUL is "not available".
   const candidate = slugCandidateSchema.safeParse(slug);
   if (!candidate.success) return false;

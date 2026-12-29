@@ -60,7 +60,7 @@ export async function EmailsPanel({ ctx }: { ctx: EventDashboardContext }) {
           }}
         />
       ) : null}
-      {attendanceCheck ? <AttendanceCheckCard organisationSlug={organisation.slug} eventId={event.id} data={attendanceCheck} /> : null}
+      {attendanceCheck ? <AttendanceCheckCard organisationSlug={organisation.slug} eventId={event.id} data={attendanceCheck} canChangeRelease={permissions.canManageRegistrations} /> : null}
       {pushReach.ok ? <SendPushCard organisationSlug={organisation.slug} eventId={event.id} eventTitle={event.title} initialDevices={pushReach.data?.devices ?? 0} /> : null}
       <EventBroadcastPanel
         organisationSlug={organisation.slug}

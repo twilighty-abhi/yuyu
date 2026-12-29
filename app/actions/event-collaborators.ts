@@ -14,6 +14,7 @@ import { startOutboxWorker } from "@/lib/outboxWorker";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { memberStillHolds, retireCollaboratorInvites } from "@/lib/memberInviteCleanup";
 import { avoidsReservedEventGrants } from "@/lib/permissionCatalogue";
+import { hasRecentAuthentication } from "@/lib/reauth";
 import type { ActionResult } from "./org";
 
 const permissions = z
@@ -58,6 +59,18 @@ function collaboratorWhere(input: TargetInput & { collaboratorId: string }, orga
       ? { eventId: input.eventId, event: { organisationId } }
       : { eventSeriesId: input.eventSeriesId, series: { organisationId } }),
   };
+}
+
+/**
+ * Changing or ending a co-organiser's access decides who reaches the event's
+ * guests: rate limited on the invite budget and, like role changes, only
+ * after a recent sign-in (lib/reauth.ts).
+ */
+const COLLABORATOR_REAUTH_ERROR = "For security, sign in again before changing co-organisers' access.";
+async function collaboratorChangeRefusal(userId: string): Promise<ActionResult | null> {
+  if (await isActionRateLimited("invite", userId)) return { ok: false, error: "Too many changes. Please try again later." };
+  if (!(await hasRecentAuthentication())) return { ok: false, error: COLLABORATOR_REAUTH_ERROR, reauthRequired: true };
+  return null;
 }
 
 function collaboratorTarget(input: TargetInput) {
@@ -111,6 +124,8 @@ export async function revokeEventCollaborator(input: unknown): Promise<ActionRes
   if (!session?.user?.id || !parsed.success) return { ok: false, error: "Invalid request." };
   const org = await requireAdmin(parsed.data.organisationSlug, session.user.id);
   if (!org) return { ok: false, error: "You do not have permission." };
+  const refusal = await collaboratorChangeRefusal(session.user.id);
+  if (refusal) return refusal;
   const where = collaboratorWhere(parsed.data, org.id);
   const invitesRevoked = await prisma.$transaction(async (tx) => {
     const collaborator = await tx.eventCollaborator.findFirst({ where, select: { id: true, user: { select: { email: true } } } });
@@ -133,6 +148,8 @@ export async function updateEventCollaboratorPermissions(input: unknown): Promis
   if (!session?.user?.id || !parsed.success) return { ok: false, error: "Invalid collaborator permissions." };
   const org = await requireAdmin(parsed.data.organisationSlug, session.user.id);
   if (!org) return { ok: false, error: "You do not have permission." };
+  const refusal = await collaboratorChangeRefusal(session.user.id);
+  if (refusal) return refusal;
   const where = collaboratorWhere(parsed.data, org.id);
   const invitesRevoked = await prisma.$transaction(async (tx) => {
     const collaborator = await tx.eventCollaborator.findFirst({ where, select: { id: true, user: { select: { email: true } } } });

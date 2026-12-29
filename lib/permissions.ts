@@ -73,7 +73,7 @@ export function canPublishEvents(m: OrgMembership | null): boolean {
   return hasOrgPermission(m, "events.publish");
 }
 
-/** Outgoing webhooks: endpoints, secrets, tests and delivery logs — `webhooks.manage`. */
+/** Outgoing webhooks: endpoints, secrets, tests and delivery logs — `webhooks.manage` (OWNER or ADMIN; never part of a custom role). */
 export function canManageWebhooks(m: OrgMembership | null): boolean {
   return hasOrgPermission(m, "webhooks.manage");
 }
@@ -104,6 +104,15 @@ export function canManageApiAccess(m: OrgMembership | null): boolean {
 /** The organisation's retention policy (docs/RETENTION.md) — `org.retention` (OWNER only). */
 export function canManageRetention(m: OrgMembership | null): boolean {
   return hasOrgPermission(m, "org.retention");
+}
+
+/**
+ * Removing guests' personal details for good: one event's shorter retention
+ * period and an event group's personal-data removal — `guests.removeData`
+ * (OWNER or ADMIN; never part of a custom role).
+ */
+export function canRemoveGuestData(m: OrgMembership | null): boolean {
+  return hasOrgPermission(m, "guests.removeData");
 }
 
 /** Delete the organisation — `org.delete` (OWNER only). */

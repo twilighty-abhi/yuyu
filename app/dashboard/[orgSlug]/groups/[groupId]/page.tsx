@@ -3,7 +3,7 @@ import { groupPagePath } from "@/lib/passTokens";
 import { notFound } from "next/navigation";
 import { ChevronLeft } from "lucide-react";
 import type { Metadata } from "next";
-import { requireOrgPermission } from "@/lib/permissions";
+import { hasOrgPermission, requireOrgPermission } from "@/lib/permissions";
 import { getEventGroupForOrganiser, listGroupCandidates } from "@/lib/core/eventGroups";
 import { formatDayTime } from "@/lib/format/datetime";
 import { zonedDatetimeLocalValue } from "@/lib/timeZone";
@@ -36,7 +36,9 @@ const STATUS_LABELS: Record<string, string> = { DRAFT: "Draft", PUBLISHED: "Publ
 /** One event group (docs/EVENT_GROUPS.md). Owners and admins only; another organisation's group is a 404. */
 export default async function EventGroupPage({ params }: Props) {
   const { orgSlug, groupId } = await params;
-  const { organisation } = await requireOrgPermission(orgSlug, "events.manage");
+  const { organisation, membership } = await requireOrgPermission(orgSlug, "events.manage");
+  // Removing personal details can't be undone: owners and admins only (guests.removeData).
+  const canRemovePersonalData = hasOrgPermission(membership, "guests.removeData");
   const group = await getEventGroupForOrganiser(organisation.id, groupId);
   if (!group) notFound();
   const now = new Date();
@@ -168,8 +170,8 @@ export default async function EventGroupPage({ params }: Props) {
               : personalData.removedAt
                 ? `Removed ${formatDayTime(personalData.removedAt, group.timezone)}. Attendance and check-ins are kept.`
                 : "This group holds no guardian details or answers to remove."
-        ) + retentionLine}
-        action={<RemoveGroupPersonalDataButton organisationSlug={organisation.slug} groupId={group.id} disabled={!personalData.ended || storedDetails === 0} />}
+        ) + retentionLine + (canRemovePersonalData ? "" : " Only organisation owners and admins can remove them.")}
+        action={canRemovePersonalData ? <RemoveGroupPersonalDataButton organisationSlug={organisation.slug} groupId={group.id} disabled={!personalData.ended || storedDetails === 0} /> : null}
       />
 
       <DangerZone

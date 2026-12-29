@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import type { MembershipRole } from "@prisma/client";
 import { updateMemberRole, removeMember } from "@/app/actions/membership";
 import { useToast } from "@/components/feedback/ToastProvider";
+import { useActionErrorToast } from "@/components/auth/useActionErrorToast";
 import { ConfirmationDialog } from "@/components/feedback/ConfirmationDialog";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
@@ -86,6 +87,7 @@ export function MemberRoleActions(props: {
   const { organisationSlug, targetUserId, role, customRole = null, customRoles = [], memberName, coOrganiserRoles = 0, setUp = { integrations: 0, webhooks: 0 } } = props;
   const router = useRouter();
   const { showToast } = useToast();
+  const showActionError = useActionErrorToast();
   const [pending, startTransition] = useTransition();
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [proposed, setProposed] = useState<Choice | null>(null);
@@ -187,7 +189,8 @@ export function MemberRoleActions(props: {
               targetUserId,
             });
             if (!res.ok) {
-              showToast(res.error, "error");
+              // A stale sign-in gets "Sign in again".
+              showActionError(res);
               return;
             }
             setConfirmRemove(false);

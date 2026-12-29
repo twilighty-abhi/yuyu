@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   inviteDeleteMany: vi.fn(),
   findFirst: vi.fn(),
   rateLimited: vi.fn(),
+  recentSignIn: vi.fn(),
   audit: vi.fn(),
 }));
 
@@ -20,6 +21,7 @@ vi.mock("@/lib/permissions", async () => {
 });
 vi.mock("@/lib/audit", () => ({ recordAuditEvent: mocks.audit }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.rateLimited }));
+vi.mock("@/lib/reauth", () => ({ hasRecentAuthentication: mocks.recentSignIn }));
 vi.mock("@/lib/db", () => {
   const prisma: Record<string, unknown> = {
     organisation: { findUnique: mocks.orgFind },
@@ -46,6 +48,7 @@ beforeEach(() => {
   mocks.inviteDeleteMany.mockResolvedValue({ count: 1 });
   mocks.findFirst.mockResolvedValue({ id: "grant_found", user: { email: "Helper@Example.test" } });
   mocks.rateLimited.mockResolvedValue(false);
+  mocks.recentSignIn.mockResolvedValue(true);
 });
 
 describe("event collaborator tenant binding", () => {
@@ -135,6 +138,26 @@ describe("event collaborator tenant binding", () => {
       permissions: [EventPermission.EDIT_DETAILS, EventPermission.MANAGE_SPONSORS],
     })).resolves.toEqual({ ok: false, error: "Invalid collaborator permissions." });
     expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("needs a recent sign-in and the invite budget to change or end a co-organiser's access", async () => {
+    const revoke = { organisationSlug: "org-a", eventId: "event_b", collaboratorId: "grant_b" };
+    const change = { ...revoke, permissions: [EventPermission.CHECK_IN] };
+    mocks.recentSignIn.mockResolvedValue(false);
+    const stale = { ok: false, error: "For security, sign in again before changing co-organisers' access.", reauthRequired: true };
+    await expect(revokeEventCollaborator(revoke)).resolves.toEqual(stale);
+    await expect(updateEventCollaboratorPermissions(change)).resolves.toEqual(stale);
+    mocks.recentSignIn.mockResolvedValue(true);
+    mocks.rateLimited.mockResolvedValue(true);
+    const limited = { ok: false, error: "Too many changes. Please try again later." };
+    await expect(revokeEventCollaborator(revoke)).resolves.toEqual(limited);
+    await expect(updateEventCollaboratorPermissions(change)).resolves.toEqual(limited);
+    expect(mocks.rateLimited).toHaveBeenCalledWith("invite", "admin_1");
+    expect(mocks.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    // A non-admin is told they lack permission before anything else.
+    mocks.membership.mockResolvedValueOnce({ role: "MEMBER" });
+    await expect(revokeEventCollaborator(revoke)).resolves.toEqual({ ok: false, error: "You do not have permission." });
   });
 
   it("cancels only unused invites of an event in the authorised organisation", async () => {

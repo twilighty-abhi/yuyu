@@ -46,7 +46,7 @@ async function dropDoorLinksTx(tx: Prisma.TransactionClient, eventIds: string[])
  */
 
 export type OrganiserGroupContext = { organisationId: string; actorUserId: string };
-export type GroupResult<T = undefined> = { ok: true; data: T } | { ok: false; error: string; fieldErrors?: Record<string, string> };
+export type GroupResult<T = undefined> = { ok: true; data: T } | { ok: false; error: string; fieldErrors?: Record<string, string>; reauthRequired?: boolean };
 
 const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
 const NOT_FOUND = "Event group not found.";

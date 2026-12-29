@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { z } from "@/lib/zod";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { canManageEvents, canManageRetention, getMembership, requireSuperAdminMfa } from "@/lib/permissions";
+import { canManageEvents, canManageRetention, canRemoveGuestData, getMembership, requireSuperAdminMfa } from "@/lib/permissions";
+import { hasRecentAuthentication } from "@/lib/reauth";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { updateEventRetention, updateInstanceRetention, updateOrganisationRetention, type RetentionResult } from "@/lib/core/retention";
 import { AUDIT_RETENTION_MONTHS, EARLY_RETENTION_MONTHS, GUEST_RETENTION_MONTHS, INSTANCE_RETENTION_MONTHS } from "@/lib/retention/policy";
@@ -13,8 +14,9 @@ import { AUDIT_RETENTION_MONTHS, EARLY_RETENTION_MONTHS, GUEST_RETENTION_MONTHS,
  * Retention policies (docs/RETENTION.md). Thin actions over lib/core/retention.ts:
  * each resolves the organisation server-side, checks the permission, rate
  * limits and validates; the core checks the periods and audits.
- * - the organisation's policy: owners (`org.retention`);
- * - one event's shorter period: owners and admins (`events.manage`);
+ * - the organisation's policy: owners (`org.retention`), after a recent sign-in;
+ * - one event's shorter period: owners and admins (`events.manage` and
+ *   `guests.removeData`, which no custom role holds);
  * - the instance limit and audit log retention: the super-admin, with MFA.
  */
 
@@ -59,6 +61,8 @@ export async function updateOrganisationRetentionAction(input: unknown): Promise
   const access = await memberAccess(parsed.data.organisationSlug);
   if ("error" in access) return { ok: false, error: access.error };
   if (!canManageRetention(access.membership)) return { ok: false, error: "Only the organisation's owner can change the retention policy." };
+  // It decides when guests' details are removed from every event, for good.
+  if (!(await hasRecentAuthentication())) return { ok: false, error: "For security, sign in again before changing the retention policy.", reauthRequired: true };
   const { guestMonths, answerMonths, feedbackTextMonths } = parsed.data;
   const result = await updateOrganisationRetention({ organisationId: access.organisation.id, actorUserId: access.userId }, { guestMonths, answerMonths, feedbackTextMonths });
   if (result.ok) {
@@ -74,7 +78,7 @@ export async function updateEventRetentionAction(input: unknown): Promise<Retent
   if (!parsed.success) return { ok: false, error: "Choose one of the offered periods." };
   const access = await memberAccess(parsed.data.organisationSlug);
   if ("error" in access) return { ok: false, error: access.error };
-  if (!canManageEvents(access.membership)) return { ok: false, error: "Only organisation owners and admins can change an event's retention period." };
+  if (!canManageEvents(access.membership) || !canRemoveGuestData(access.membership)) return { ok: false, error: "Only organisation owners and admins can change an event's retention period." };
   const result = await updateEventRetention({ organisationId: access.organisation.id, actorUserId: access.userId }, parsed.data.eventId, parsed.data.months);
   if (result.ok) revalidatePath(`/dashboard/${access.organisation.slug}/event/${parsed.data.eventId}`);
   return result;

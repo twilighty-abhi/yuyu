@@ -6,6 +6,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { getMembership, hasOrgPermission, isUserEmailVerified, type OrgPermission } from "@/lib/permissions";
+import { hasRecentAuthentication } from "@/lib/reauth";
 import {
   addEventToGroup,
   createEventGroup,
@@ -169,12 +170,18 @@ export async function setEventGroupPublishedAction(input: unknown): Promise<Grou
   return result;
 }
 
-/** Remove guardian details and question answers once the group has ended (lib/core/groupPersonalData.ts). */
+/**
+ * Remove guardian details and question answers once the group has ended
+ * (lib/core/groupPersonalData.ts). It can't be undone, so it needs
+ * `guests.removeData` (owners and admins; no custom role holds it) and a
+ * recent sign-in.
+ */
 export async function removeGroupPersonalDataAction(input: unknown): Promise<GroupResult<RemovedPersonalData>> {
   const parsed = groupSchema.safeParse(input);
   if (!parsed.success) return invalid;
-  const access = await gate(parsed.data.organisationSlug);
+  const access = await gate(parsed.data.organisationSlug, "action", "guests.removeData");
   if (!access.ok) return access;
+  if (!(await hasRecentAuthentication())) return { ok: false, error: "For security, sign in again before removing personal details.", reauthRequired: true };
   const result = await removeGroupPersonalData(access.ctx, parsed.data.groupId);
   if (result.ok) revalidateGroup(access.orgSlug, parsed.data.groupId);
   return result;

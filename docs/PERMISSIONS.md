@@ -154,14 +154,14 @@ removal with 40,000 such rows takes about 20 ms and one with 500,000 about
 | Guests · People (events in a group): **Booked by**, **Minor** and **Walk-in** chips, booking and guardian details, the **Any answer** filter; CSV pass, group-question and **Walk-in** columns | same list query and attendee CSV route: admin or `MANAGE_REGISTRATIONS` | Yes | — | — | Yes | — | — | — | — | Yes |
 | Guests · People: approve, decline, give spot, add, edit, remove, undo remove | `lib/core/rsvpLifecycle.ts`, `lib/core/rsvpAdmin.ts`: `canManageRegistrationsFor` | Yes | — | — | Yes | — | — | — | — | Yes |
 | Guests · People: undo check-in | `lib/core/checkin.ts`: `CHECK_IN` | Yes | — | — | — | — | — | — | — | Yes |
-| Guests · Teams (TEAM events): list, approve, decline, give spot, rename, move member, delete and undo | `app/actions/team-admin.ts` via `resolveOrganiserEvent` (`lib/core/teams.ts`): `canManageRegistrationsFor` | Yes | — | — | Yes | — | — | — | — | Yes |
+| Guests · Teams (TEAM events): list, approve, decline, give spot, rename, move member, delete and undo | `app/actions/team-admin.ts` via `resolveOrganiserEvent` (`lib/core/teams.ts`): `canManageRegistrationsFor`. Once judging has started or results are published, renaming or deleting a team whose project is in the competition, moving someone into it, or taking away its last member (here or in Guests · People) also needs `events.manage` (`organiserCompetitionRefusalTx`, below the table) | Yes | — | — | Yes | — | — | — | — | Yes |
 | Guests · Crew ([Event crew](CREW.md)): list and food summary, add, edit, show/hide, reorder, remove, photo upload, sign-up link create/rotate/disable | `app/actions/crew.ts` via `resolveOrganiserEvent` (`lib/core/teams.ts`): `canManageRegistrationsFor` | Yes | — | — | Yes | — | — | — | — | Yes |
 | Guests · Shifts ([Volunteer shifts](VOLUNTEER_SHIFTS.md)): board, add/edit/delete shifts, assign and take off crew, check in/out and hours from the board, sign-up switch, **Send shift schedule** (with the shift-change email on save), **CSV** (`GET /api/exports/events/:id/crew-hours`) | `lib/core/crewShifts.ts` `resolveVolunteerEvent(…, "manage")` via `app/actions/crew-shifts.ts`: `MANAGE_VOLUNTEERS`⁶ | Yes | — | — | — | — | — | — | — | Yes |
-| Check-in desk: **Crew shifts** (`?mode=shifts`; scan or search crew, check in to the current shift, check out, undo) | `resolveVolunteerEvent(…, "desk")`: `CHECK_IN` | Yes | — | — | — | — | Yes | — | — | Yes |
+| Check-in desk: **Crew shifts** (`?mode=shifts`; scan or search crew, check in to the current shift, check out, undo a check-in just made) | `resolveVolunteerEvent(…, "desk")`: `CHECK_IN`, limited to a shift happening now (`deskMayChangeShiftAttendance`)⁶ | Yes | — | — | — | — | Yes | — | — | Yes |
 | Guests · People: Export CSV / Export emails (current filters) | `GET /api/exports/events/:id/attendees`, `…/attendee-emails`: admin or `MANAGE_REGISTRATIONS` | Yes | — | — | Yes | — | — | — | — | Yes |
 | Guests · Teams: Export CSV (current filters) | `GET /api/exports/events/:id/teams` via `resolveOrganiserEvent`: admin or `MANAGE_REGISTRATIONS` | Yes | — | — | Yes | — | — | — | — | Yes |
 | Guests · Invites | `app/actions/invites.ts`: `MANAGE_INVITATIONS` | Yes | — | — | — | Yes | — | — | — | Yes |
-| Event page · Details (title, dates, venue, capacity, privacy, discovery, registration window, cover, logo) | `updateEvent`, `uploadEventCoverImage`: admin | Yes | — | — | — | — | — | — | — | — |
+| Event page · Details (title, dates, venue, capacity, privacy, discovery, registration window, cover, logo) | `updateEvent`, `uploadEventCoverImage`: admin; on a live event, changing privacy or discovery also needs `events.publish`, like the status | Yes | — | — | — | — | — | — | — | — |
 | Event page · Page & programme: content editor | `app/actions/event-website.ts`: `EDIT_DETAILS` | Yes | — | Yes | — | — | — | — | — | Yes |
 | Event page · Page & programme: **Share kits** settings and each speaker's or sponsor's **Share kit** ([Features](FEATURES.md#share-kits)) | `updateShareKitSettingsForUser` in `lib/core/shareKits.ts`, audited: `EDIT_DETAILS`; the kit images themselves are public for published speakers and sponsors | Yes | — | Yes | — | — | — | — | — | Yes |
 | Event page · Sponsors: deliverables checklist, contacts, portal invitations and links, profile change approval, deliverable review, Email share kit, staff pass limit and removing staff passes, lead capture and booth codes, the sponsor report and showing it in the portal ([Sponsor portal](SPONSOR_PORTAL.md))⁷ | `lib/core/sponsorPortal.ts`, `lib/core/sponsorStaff.ts`, `lib/core/sponsorLeads.ts` and `lib/core/sponsorReport.ts` via `eventWebsiteContextForUser`, audited: `events.manage` (owners, admins, custom roles) or `MANAGE_SPONSORS` | Yes | — | — | — | — | — | — | — | Yes |
@@ -171,8 +171,9 @@ removal with 40,000 such rows takes about 20 ms and one with 500,000 about
 | Event page · Page & programme: "Open schedule" | schedule page and actions: `PUBLISH_AND_SCHEDULE` | Yes | — | — | — | — | — | Yes | — | Yes |
 | Event page · Registration form | `app/actions/registration-form.ts`: `requireOrgRole(ADMIN)` | Yes | — | — | — | — | — | — | — | — |
 | Emails: compose, test, send, history | `lib/core/broadcasts.ts`: admin | Yes | — | — | — | — | — | — | — | — |
-| Emails: Attendance confirmation card (preview, ask guests, ask newly confirmed guests, remind people who haven't replied, release-on-decline switch)⁴ | `lib/core/attendanceCheck.ts`: admin (`canManageEvents`, exactly as broadcasts) | Yes | — | — | — | — | — | — | — | — |
-| Guests · People: **Share attendance link** in a confirmed, non-crew guest's menu (one-off events, before the start)⁴ | `issueAttendanceLinkForUser` in `lib/core/attendanceCheck.ts`: admin (`canManageEvents`, the same rule as sending) | Yes | — | — | — | — | — | — | — | — |
+| Emails: Attendance confirmation card (preview, ask guests, ask newly confirmed guests, remind people who haven't replied)⁴ | `lib/core/attendanceCheck.ts`: admin (`guests.email`, exactly as broadcasts) | Yes | — | — | — | — | — | — | — | — |
+| Emails: Attendance confirmation card, **Free the place when a guest says No** switch⁴ | `setAttendanceReleaseOnDeclineForUser`: `guests.email` **and** `canManageRegistrationsFor` (a No then cancels the registration); others see it read-only | Yes | — | — | — | — | — | — | — | — |
+| Guests · People: **Share attendance link** in a confirmed, non-crew guest's menu (one-off events, before the start)⁴ | `issueAttendanceLinkForUser` in `lib/core/attendanceCheck.ts`: `guests.email` **and** `canManageRegistrationsFor`, because the link can release the guest's place | Yes | — | — | — | — | — | — | — | — |
 | Check-in: desk, counts, ID cards | `lib/core/checkin.ts`: `CHECK_IN` | Yes | — | — | — | — | Yes | — | — | Yes |
 | Check-in desk: badge designer **Save for all desks** (the event's shared badge design; the PIN station only reads it) | `saveBadgeDesignForUser` in `lib/core/badgeDesigns.ts`: `CHECK_IN`, `badgeDesign` rate limit, version check, audited (`BADGE_DESIGN_SAVED`) | Yes | — | — | — | — | Yes | — | — | Yes |
 | Check-in desk: badge designer background image upload (artwork for blank badges or a photo of a pre-printed card; not from the PIN station) | `uploadBadgeBackgroundForUser` in `lib/core/badgeDesigns.ts`: `CHECK_IN`, `upload` rate limit, re-encoded WebP under the organisation, audited (`BADGE_BACKGROUND_UPLOADED`) | Yes | — | — | — | — | Yes | — | — | Yes |
@@ -208,7 +209,7 @@ removal with 40,000 such rows takes about 20 ms and one with 500,000 about
 | Analytics: sign-ups, cancellations and the waitlist (registration status history) | page render; `canViewAnalytics`; one event's rows only, counts and durations, never registration ids, names or emails (`lib/eventDashboard/statusHistory.ts`) | Yes | — | — | Yes | — | — | — | — | Yes |
 | Analytics: registration form (funnel, left without registering, where people stop per question) | page render; `canViewAnalytics`; daily counts per question key only, never answers (`lib/formAnalytics/read.ts`) | Yes | — | — | Yes | — | — | — | — | Yes |
 | Analytics: report PDF | report route: admin | Yes | — | — | — | — | — | — | — | — |
-| Settings: co-organisers (invite, grants, remove, cancel invite) | `app/actions/event-collaborators.ts`: admin | Yes | — | — | — | — | — | — | — | — |
+| Settings: co-organisers (invite, grants, remove, cancel invite) | `app/actions/event-collaborators.ts`: admin; changing grants and removing also need a recent sign-in (`reauthRequired`), on the `invite` rate limit | Yes | — | — | — | — | — | — | — | — |
 | Settings: event address (slug) | `updateEventSlug`: admin | Yes | — | — | — | — | — | — | — | — |
 | Settings: clone | `cloneEvent`: admin | Yes | — | — | — | — | — | — | — | — |
 | Settings: embed snippets | none (public URLs); admin-only by product rule | Yes | — | — | — | — | — | — | — | — |
@@ -255,10 +256,18 @@ check-in. A member or a co-organiser with other grants who also holds `JUDGE`
 gets the Judging tab next to what their other grants allow.
 
 ⁴ Asking guests to confirm attendance emails them, so it follows the
-broadcast rule exactly: organisation owners and admins only. No grant covers
-emailing guests (`sendEmails` is admin-only on mobile too), so every
-collaborator grant, `JUDGE` and "All grants" are refused with "You do not have
-permission to email attendees.", and the card is not shown to them. The
+broadcast rule exactly: `guests.email` (organisation owners and admins, or a
+custom role with it). No grant covers emailing guests (`sendEmails` is
+admin-only on mobile too), so every collaborator grant, `JUDGE` and "All
+grants" are refused with "You do not have permission to email attendees.",
+and the card is not shown to them. Freeing places is registration
+management: the release-on-decline switch and **Share attendance link** (a
+link that can cancel that guest's registration) also need
+`canManageRegistrationsFor` on the event (`events.manage`, `guests.manage`
+or the `MANAGE_REGISTRATIONS` grant), and are refused with "You need
+permission to manage this event's registrations to do this." otherwise.
+Asking every guest stays on `guests.email`; their No releases a place only
+when someone with registration management turned the switch on. The
 guest's own answer page (`/attend/:token`) needs no account: the emailed link
 is the only credential (see [Security](SECURITY.md#tokens-and-sensitive-links)).
 
@@ -280,7 +289,11 @@ and Invites. Shift emails go to the crew only (never guests) and only by
 hand, which is why this grant may send them while emailing guests stays
 owner/admin only (footnote 4). The desk's Crew shifts mode follows
 `CHECK_IN`, the desk's own rule, so door staff can check crew in to shifts
-without managing them.
+without managing them, but only on a shift happening now: check in from an
+hour before it starts until it ends, check out while it runs or up to four
+hours after, and undo a check-in within ten minutes of it, before a
+check-out (`deskMayChangeShiftAttendance` in `lib/crewShifts.ts`). Undoing a
+check-out, older corrections and hours stay on the board.
 
 ⁷ `MANAGE_SPONSORS` has no column above: a co-organiser whose only grant
 is `MANAGE_SPONSORS` opens the dashboard, sees the Event page tab with
@@ -309,8 +322,15 @@ Managing judging (settings, rubric, assignments, disqualification, awards,
 results, scores CSV) is deliberately owner/admin only. It is not covered by
 `MANAGE_REGISTRATIONS` or any other grant: judging decides the competition's
 outcome rather than who attends, so a co-organiser who runs the guest list
-cannot rewrite the rubric or publish winners. See
-[Hackathon judging](HACKATHON.md#judges).
+cannot rewrite the rubric or publish winners. For the same reason, once
+judging has started or results are published, the guest-list changes that
+would delete or reshape an entry in the competition (the trigger of the
+entrant rules in [Hackathon judging](HACKATHON.md)) need `events.manage`:
+deleting a team or renaming it, moving someone into it, and removing or
+moving away a team's last member or a solo entrant with a submitted or
+disqualified project. Others get "Judging has started and this entry's
+project is part of the competition, so only someone who manages judging can
+change or remove it now." See [Hackathon judging](HACKATHON.md#judges).
 
 ## Series page
 
@@ -321,7 +341,7 @@ series grant never reaches a standalone event.
 | Control | Server check | Admin | Member | `MANAGE_REGISTRATIONS` | `MANAGE_INVITATIONS` | `PUBLISH_AND_SCHEDULE` | Other grants (`JUDGE` cannot be granted on a series) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Open the page | membership, or any grant on the series | Yes | Yes | Yes | Yes | Yes | Yes |
-| Series details form, delete series | `updateEventSeriesMeta`, `deleteEventSeries`: admin | Yes | — | — | — | — | — |
+| Series details form, delete series | `updateEventSeriesMeta`, `deleteEventSeries`: admin; on a live series, changing the privacy also needs `events.publish` | Yes | — | — | — | — | — |
 | Invites | `addSeriesInvite`, `removeSeriesInvite`: `MANAGE_INVITATIONS` on the series | Yes | — | — | Yes | — | — |
 | Schedule items | `app/actions/schedule.ts`: `PUBLISH_AND_SCHEDULE` on the series | Yes | — | — | — | Yes | — |
 | Attendees (first occurrence): approve, decline, give spot, edit, remove | RSVP cores: `MANAGE_REGISTRATIONS` on the series | Yes | — | Yes | — | — | — |
@@ -371,7 +391,10 @@ permission.
 permission. Owner-only permissions are never grantable, and neither is
 managing co-organisers, because its holder could give themselves any grant,
 nor managing integrations, which copies guests' details outside Yuyu (owners
-and admins only, roadmap 7.2); so no custom role can reach more than an admin.
+and admins only, roadmap 7.2), nor managing webhooks, which sends
+registration events to an address its holder picks, nor removing guests'
+details for good (`guests.removeData`); so no custom role can reach more than
+an admin.
 **Checked by** names the server checks that enforce the permission.
 `tests/unit/permission-catalogue.test.ts` pins this table to the catalogue,
 and `tests/integration/permission-catalogue.db.test.ts` and
@@ -383,21 +406,22 @@ checks for every built-in role and for custom roles.
 | `org.view` | See the organisation | Yes | Yes | Yes | Grantable | `requireOrgMembership` (`requireOrgPermission(org.view)`), `requireOrgDashboardAccess`, the Members layout; members open every event dashboard read-only (`loadEventDashboard`). Every custom role includes it |
 | `org.settings` | Edit organisation profile | Yes | Yes | — | Grantable | `updateOrganisation` (`app/actions/org.ts`), `uploadOrganisationLogo`, the profile form on Settings, `setOrganisationWalletPasses` (`lib/core/organisationWallet.ts`) and the wallet passes card; the Settings segment admits anyone holding one of `ORG_SETTINGS_PERMISSIONS` and each section checks its own |
 | `org.delete` | Delete the organisation | Yes | — | — | Never | `deleteOrganisation`: `canDeleteOrg` and a fresh sign-in |
-| `org.retention` | Set the retention policy | Yes | — | — | Never | `updateOrganisationRetentionAction` (`app/actions/retention.ts`): `canManageRetention`; admins see the policy read-only in Settings. Roadmap 2.3, see [Retention policies](RETENTION.md) |
+| `org.retention` | Set the retention policy | Yes | — | — | Never | `updateOrganisationRetentionAction` (`app/actions/retention.ts`): `canManageRetention` and a fresh sign-in; admins see the policy read-only in Settings. Roadmap 2.3, see [Retention policies](RETENTION.md) |
 | `org.transferOwnership` | Hand over ownership | Yes | — | — | Never | Reserved: ownership can't be handed over in the app yet |
 | `events.create` | Create events | Yes | Yes | — | Grantable | `createEvent`, `createEventSeries`: `canCreateEvents`; `createEventGroupAction` (with `events.manage`); `cloneEvent` (with `events.manage`); `uploadEventCoverImage` (`events.create` or `events.manage`); the create buttons on the dashboard home and overview |
-| `events.manage` | Manage every event | Yes | Yes | — | Grantable | `canManageEvents` (`updateEvent`, `deleteEvent`, `updateEventSlug`, series edits, event groups, short links, passes); stands in for every co-organiser grant on every event (`ORG_PERMISSIONS_COVERING_GRANT` in `canAccessEvent`, `guardEventPermission`, `eventCapabilities`, the check-in and series pages, the live door analytics route and the mobile event context); `requireOrgPermission(events.manage)` in the registration form, feedback form, certificate and door station actions and the event group pages; `feedbackAccessForUser` (web and mobile); walk-in settings (`lib/core/walkInSettings.ts`); the door-station switches for sessions and lists (`lib/core/sessionCheckIn.ts`); judging (`resolveJudgingOrganiser`, `resolveJudgeContext`, judge eligibility via `membershipsHoldingWhere`) and judging saved views; an event's shorter retention period (`updateEventRetentionAction`, `app/actions/retention.ts`: `canManageEvents`) |
-| `events.publish` | Publish events | Yes | Yes | — | Grantable | `publishEvent`, a status change in `createEvent`/`updateEvent`/`createEventSeries`/`updateEventSeriesMeta`, the registration window core: `canPublishEvents`; `setEventGroupPublishedAction` (with `events.manage`); "Now and next" display links (`lib/core/nowScreen.ts`, the schedule page), never a grant |
+| `events.manage` | Manage every event | Yes | Yes | — | Grantable | `canManageEvents` (`updateEvent`, `deleteEvent`, `updateEventSlug`, series edits, event groups, short links, passes); stands in for every co-organiser grant on every event (`ORG_PERMISSIONS_COVERING_GRANT` in `canAccessEvent`, `guardEventPermission`, `eventCapabilities`, the check-in and series pages, the live door analytics route and the mobile event context); `requireOrgPermission(events.manage)` in the registration form, feedback form, certificate and door station actions and the event group pages; `feedbackAccessForUser` (web and mobile); walk-in settings (`lib/core/walkInSettings.ts`); the door-station switches for sessions and lists (`lib/core/sessionCheckIn.ts`); judging (`resolveJudgingOrganiser`, `resolveJudgeContext`, judge eligibility via `membershipsHoldingWhere`) and judging saved views; organiser changes to a team or registration in the competition once judging has started (`organiserCompetitionRefusalTx` in `lib/core/submissionLifecycle.ts`); an event's shorter retention period with `guests.removeData` (`updateEventRetentionAction`, `app/actions/retention.ts`) |
+| `events.publish` | Publish events | Yes | Yes | — | Grantable | `publishEvent`, a status change in `createEvent`/`updateEvent`/`createEventSeries`/`updateEventSeriesMeta`, a privacy or discovery change of a live event or series in `updateEvent`/`updateEventSeriesMeta`, the registration window core: `canPublishEvents`; `setEventGroupPublishedAction` (with `events.manage`); "Now and next" display links (`lib/core/nowScreen.ts`, the schedule page), never a grant |
 | `events.collaborators` | Manage co-organisers | Yes | Yes | — | Never | `app/actions/event-collaborators.ts`; co-organiser presets (`lib/core/organisationRoles.ts`) |
 | `guests.manage` | Manage guests on every event | Yes | Yes | — | Grantable | Stands in for `MANAGE_REGISTRATIONS`, `MANAGE_INVITATIONS` and `CHECK_IN` on every event and series (`canAccessEvent`, `canManageRegistrationsFor`, walk-in desk admission); the attendee scope of the dashboard home and overview (`buildAttendeeScope`) and the pending-approval counts (`lib/appShell.ts`, `lib/dashboardHome.ts`) |
-| `guests.email` | Email guests | Yes | Yes | — | Grantable | `lib/core/broadcasts.ts`, `lib/core/attendanceCheck.ts`, "Send push" (`lib/core/push.ts`, [Push notifications](PUSH_NOTIFICATIONS.md)); results emails (`publishJudgingResults` when the email switch is on, `sendResultsAnnouncement`) |
+| `guests.email` | Email guests | Yes | Yes | — | Grantable | `lib/core/broadcasts.ts`, `lib/core/attendanceCheck.ts` (the release-on-decline switch and a shared link also need registration management, footnote 4), "Send push" (`lib/core/push.ts`, [Push notifications](PUSH_NOTIFICATIONS.md)); results emails (`publishJudgingResults` when the email switch is on, `sendResultsAnnouncement`) |
 | `followers.email` | Email followers | Yes | Yes | — | Grantable | `announceEventToFollowersForUser` and `canEmailFollowers` (`lib/core/followers.ts`): `hasOrgPermission`; the publish dialog and the Emails tab only offer it to holders. Follower counts are under `analytics.view` (organisation analytics) |
 | `exports.attendees` | Export guest data | Yes | Yes | — | Grantable | `/api/exports/events/:id/attendees` and `/teams` (`canExportEventGuests`: this permission or the real `MANAGE_REGISTRATIONS` grant on that event), `/feedback`, `/judging` |
+| `guests.removeData` | Remove guests' personal details | Yes | Yes | — | Never | `canRemoveGuestData`: an event's shorter retention period (`updateEventRetentionAction`, with `events.manage`) and an event group's **Remove personal details** (`removeGroupPersonalDataAction`, with `events.manage` and a fresh sign-in). Not grantable: removed details can't be restored |
 | `analytics.view` | View analytics | Yes | Yes | — | Grantable | Analytics layout and page `requireOrgPermission(analytics.view)`, `/api/exports/orgs/:orgSlug/analytics`, the report PDF routes, event comparisons (`canCompareEvents`) and `canDownloadReports` |
 | `members.invite` | Invite members | Yes | Yes | — | Grantable | `createOrgInvite`, `revokeOrgInvite`; emails and invite links on the Members page; the overview's "Invite people" shortcut |
-| `members.remove` | Remove members | Yes | Yes | — | Grantable | `removeMember` with the target rules in `lib/memberRemoval.ts` (mirrored on the Members page) |
+| `members.remove` | Remove members | Yes | Yes | — | Grantable | `removeMember` with the target rules in `lib/memberRemoval.ts` (mirrored on the Members page) and a fresh sign-in |
 | `members.roles` | Change roles | Yes | — | — | Never | `updateMemberRole` (`setMemberRole`): `canManageMembers` and a fresh sign-in; Settings → Roles (`lib/core/organisationRoles.ts`, a fresh sign-in); a custom role on an invite link |
-| `webhooks.manage` | Manage webhooks | Yes | Yes | — | Grantable | `app/actions/webhooks.ts`: `canManageWebhooks`; webhook pages `requireOrgPermission(webhooks.manage)`, the list layout and `guardWebhookEndpoint` |
+| `webhooks.manage` | Manage webhooks | Yes | Yes | — | Never | `app/actions/webhooks.ts`: `canManageWebhooks`; webhook pages `requireOrgPermission(webhooks.manage)`, the list layout and `guardWebhookEndpoint`. Not grantable: an endpoint sends registration events to an address its holder chooses |
 | `api.manage` | Manage API access | Yes | — | — | Never | `app/actions/api-clients.ts`: `canManageApiAccess` and a fresh sign-in; API pages and layout `requireOrgPermission(api.manage)`; the API access card in Settings |
 | `mcp.manage` | Manage AI assistants (MCP) | Yes | — | — | Never | `lib/core/mcpSettings.ts` (`updateMcpSettings`, called by `app/actions/mcp-settings.ts`): a fresh sign-in to give assistants more access; the AI assistants page and layout `requireOrgPermission(mcp.manage)`; the AI assistants card in Settings; listing and disconnecting members' OAuth-connected assistants (`revokeOrganisationMcpConnection` in `lib/core/mcpConnections.ts`) ([MCP](MCP.md)). Connecting an assistant through OAuth needs no catalogue permission: any member may, and the assistant's scopes count only while the member's permissions allow the same data ([MCP](MCP.md#scopes-and-permissions)) |
 | `emailTemplates.manage` | Design emails | Yes | Yes | — | Grantable | `app/actions/email-templates.ts`: `canManageEmailTemplates`; email template pages and the list layout `requireOrgPermission(emailTemplates.manage)` |
@@ -421,8 +445,13 @@ grantable catalogue permissions.
   has `org.view` plus the role's permissions. Owners and admins keep their
   fixed sets; making someone an admin clears their custom role.
 - **No escalation.** `grantable: false` permissions (owner-only ones,
-  `events.collaborators` and `integrations.manage`) are refused when a role is saved and ignored if
+  `events.collaborators`, `integrations.manage`, `webhooks.manage` and
+  `guests.removeData`) are refused when a role is saved and ignored if
   they are ever stored, so a custom role never reaches more than an admin.
+  `webhooks.manage` was grantable before 2026-12-29: a role saved with it
+  keeps the id in its list, but it grants nothing and the roles editor no
+  longer offers it. Endpoints a holder created keep running until someone
+  with `webhooks.manage` reviews them on the webhooks page.
   `orgPermissionsFor` also ignores unknown ids, an archived role, and a role
   of another organisation.
 - **Who manages them.** Creating, editing, archiving and restoring roles, and
@@ -504,7 +533,7 @@ collaborator grant reaches.
 | Event groups: cover image upload | `uploadEventCoverImage` (`canCreateEvent`, `upload` rate limit), then `updateEventGroupAction` | Yes | Yes | — | — |
 | Event groups: publish and unpublish | `setEventGroupPublishedAction` (`setEventGroupPublished`): `canManageEvents`, `action` rate limit, audited | Yes | Yes | — | — |
 | Event groups: short link create, regenerate and copy | `createEventGroupShortLink`/`regenerateEventGroupShortLink` in `app/actions/shortLink.ts`: `canManageEvents`, `action` rate limit, audited | Yes | Yes | — | — |
-| Event groups: **Remove personal details** (after the group and its events end) | `removeGroupPersonalDataAction` (`lib/core/groupPersonalData.ts`): `canManageEvents`, `action` rate limit, audited with counts only | Yes | Yes | — | — |
+| Event groups: **Remove personal details** (after the group and its events end) | `removeGroupPersonalDataAction` (`lib/core/groupPersonalData.ts`): `canManageEvents` and `guests.removeData` (never a custom role), a fresh sign-in, `action` rate limit, audited with counts only | Yes | Yes | — | — |
 | Event groups: **How the group is going** analytics on the group page | the page's `requireOrgRole(ADMIN)`; `loadGroupAnalytics` (`lib/eventGroupAnalytics.ts`) finds the group inside the organisation (another organisation's group is a 404) and returns counts only, with buckets of 1–4 people shown as "fewer than 5" | Yes | Yes | — | — |
 
 Every webhook query includes the organisation, so an endpoint or delivery id

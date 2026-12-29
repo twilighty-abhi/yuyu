@@ -16,6 +16,7 @@ import {
   updateEventCollaboratorPermissions,
 } from "@/app/actions/event-collaborators";
 import { useToast } from "@/components/feedback/ToastProvider";
+import { useActionErrorToast } from "@/components/auth/useActionErrorToast";
 import { ConfirmationDialog } from "@/components/feedback/ConfirmationDialog";
 import {
   PERMISSION_OPTIONS,
@@ -108,6 +109,7 @@ export function CollaboratorInvitePanel({
   const [revokeTarget, setRevokeTarget] = useState<Collaborator | null>(null);
   const [cancelTarget, setCancelTarget] = useState<PendingInvite | null>(null);
   const { showToast } = useToast();
+  const showActionError = useActionErrorToast();
   const router = useRouter();
   const refreshAfter = (message: string) => {
     showToast(message, "success");
@@ -132,7 +134,7 @@ export function CollaboratorInvitePanel({
         eventId,
         collaboratorId,
       });
-      if (!result.ok) return showToast(result.error, "error");
+      if (!result.ok) return showActionError(result);
       setRevokeTarget(null);
       refreshAfter("Co-organiser access removed");
     });
@@ -157,7 +159,7 @@ export function CollaboratorInvitePanel({
         collaboratorId,
         permissions: editedPermissions,
       });
-      if (!result.ok) return showToast(result.error, "error");
+      if (!result.ok) return showActionError(result);
       setEditingId(null);
       refreshAfter("Co-organiser permissions updated");
     });

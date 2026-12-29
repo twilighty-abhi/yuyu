@@ -322,27 +322,23 @@ export function joinTeamByToken(
 // Leader actions
 // ---------------------------------------------------------------------------
 
+const ALREADY_REGISTERED = "This email is already registered for this event.";
+
 /**
  * The leader adds a member by name and email. Registration-open checks apply,
  * custom questions are skipped (as with organiser manual add), and the
  * member's own ticket is emailed through the outbox; the ticket token is
  * never returned to the leader.
- *
- * Like the public guest form, the answer never says whether an address is
- * already registered for the event: such an add changes nothing and answers
- * as a successful one, with `rsvpId: null` for the caller's audit only (the
- * Server Action returns the same empty success either way). The leader still
- * sees their own team's members.
  */
 export async function addTeamMemberByLeader(
   auth: TeamLeaderAuth,
   input: unknown,
-): Promise<TeamResult<{ rsvpId: string | null; status: RsvpStatus | null }>> {
+): Promise<TeamResult<{ rsvpId: string; status: RsvpStatus }>> {
   const parsed = addTeamMemberSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Invalid input.", fieldErrors: flattenZodErrors(parsed.error) };
   const email = parsed.data.email.trim().toLowerCase();
   try {
-    return await teamTransaction(async (tx, webhooks): Promise<TeamResult<{ rsvpId: string | null; status: RsvpStatus | null }>> => {
+    return await teamTransaction(async (tx, webhooks): Promise<TeamResult<{ rsvpId: string; status: RsvpStatus }>> => {
       const event = await lockEvent(tx, auth.eventId);
       if (!event) return fail(TEAM_NOT_FOUND);
       if (event.registrationMode !== RegistrationMode.TEAM) return fail(NOT_A_TEAM_EVENT);
@@ -359,7 +355,7 @@ export async function addTeamMemberByLeader(
       const size = await tx.rSVP.count({ where: { teamId: team.id } });
       if (!hasFreeSpace(event, size)) return fail("Your team is already full.");
       // One person, one registration: also an account registration with this email (rsvpCore).
-      if (await findPersonRegistrationTx(tx, { eventId: event.id }, { email })) return { ok: true, data: { rsvpId: null, status: null } };
+      if (await findPersonRegistrationTx(tx, { eventId: event.id }, { email })) return fail(ALREADY_REGISTERED);
       const rsvp = await tx.rSVP.create({
         data: {
           eventId: event.id,
@@ -382,8 +378,7 @@ export async function addTeamMemberByLeader(
       return { ok: true, data: { rsvpId: rsvp.id, status: team.status } };
     });
   } catch (error) {
-    // A registration for the address landed meanwhile: the same answer as above.
-    if (isUniqueViolation(error)) return { ok: true, data: { rsvpId: null, status: null } };
+    if (isUniqueViolation(error)) return fail(ALREADY_REGISTERED);
     console.error("[teams] add member failed");
     return fail("Could not add this member.");
   }

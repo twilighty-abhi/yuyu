@@ -216,8 +216,8 @@ describe.sequential("registration integrity", () => {
       if (!rival.ok || !rival.data?.teamId) throw new Error("rival team failed");
       const leader = await resolveTeamByManageToken(await manageTokenFor(rival.data.teamId));
       if (!leader) throw new Error("leader auth missing");
-      // The leader adding the address (any case) adds nobody, and the answer doesn't say the address is registered.
-      expect(await addTeamMemberByLeader(leader, { name: "Double Agent", email: person.toUpperCase() })).toEqual({ ok: true, data: { rsvpId: null, status: null } });
+      // The leader adding the address (any case) is refused.
+      expect(await addTeamMemberByLeader(leader, { name: "Double Agent", email: person.toUpperCase() })).toEqual({ ok: false, error: "This email is already registered for this event." });
       // The join link used signed out with the address answers as new, but registers nobody.
       const team = await prisma.team.findUniqueOrThrow({ where: { id: rival.data.teamId } });
       expect(await guest(event, person, { mode: "join", joinToken: team.joinToken })).toMatchObject({ ok: true, data: { ticketToken: null } });

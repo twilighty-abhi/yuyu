@@ -98,13 +98,11 @@ Both ways are always available in `TEAM` mode:
    email. This creates a guest RSVP on the team (registration open checks
    apply; custom questions are skipped, as with organiser manual add), and the
    member is emailed their own ticket through the outbox. Duplicate attendees
-   are never added: the `attendeeKey` unique indexes, and under the event lock
+   are refused: the `attendeeKey` unique indexes, and under the event lock
    `findPersonRegistrationTx` (`lib/rsvpCore.ts`), so an address that already
-   holds an account registration (in another team or solo) is not added
-   either. Like the public guest form, the answer is the same success either
-   way, so it never tells the leader whether an address is registered for
-   the event (the leader still sees their own team's members); nothing is
-   added, emailed or audited for such an address.
+   holds an account registration (in another team or solo) is refused too.
+   The refusal says the address is already registered: unlike the public
+   form, the leader's own roster would show it anyway (decided 2026-12-29).
    A team the organisers declined can't remove members or be disbanded from
    its team page: that would delete the declined registrations and let them
    register again. Organisers remove them from Guests if needed. On invite-only

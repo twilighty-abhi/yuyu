@@ -167,12 +167,7 @@ export async function regenerateTeamManageLinkAction(ref: unknown): Promise<Acti
   return { ok: true, data: { managePath: result.data.managePath } };
 }
 
-/**
- * The leader's "Add member". The answer is the same whether or not the
- * address was already registered for the event (lib/core/teams.ts), so it
- * carries no registration id.
- */
-export async function addTeamMemberAction(ref: unknown, input: unknown): Promise<ActionResult> {
+export async function addTeamMemberAction(ref: unknown, input: unknown): Promise<ActionResult<{ rsvpId: string }>> {
   const leader = await resolveLeader(ref);
   if (!leader) return { ok: false, error: LINK_EXPIRED };
   // Each add sends an email, so it shares the stricter invitation budget.
@@ -184,8 +179,6 @@ export async function addTeamMemberAction(ref: unknown, input: unknown): Promise
   const result = await addTeamMemberByLeader(leader.auth, input);
   if (!result.ok) return result;
   if (!result.data) return { ok: false, error: "Could not add this member." };
-  // Nothing was added for an address already registered: no ticket email, no audit.
-  if (!result.data.rsvpId) return { ok: true };
   await recordGuestConfirmation(memberEmail);
   await afterTeamChange({
     eventId: leader.auth.eventId,
@@ -194,7 +187,7 @@ export async function addTeamMemberAction(ref: unknown, input: unknown): Promise
     action: "TEAM_MEMBER_ADDED",
     metadata: { rsvpId: result.data.rsvpId },
   });
-  return { ok: true };
+  return { ok: true, data: { rsvpId: result.data.rsvpId } };
 }
 
 export async function removeTeamMemberAction(ref: unknown, rsvpId: unknown): Promise<ActionResult> {

@@ -5,12 +5,13 @@ const allowedActionOrigins = process.env.ALLOWED_ACTION_ORIGINS
   ?.split(",")
   .map((origin) => origin.trim())
   .filter(Boolean);
+// Development only. Extra hosts come from NEXT_DEV_ALLOWED_ORIGINS, for
+// example a LAN address, or `*.trycloudflare.com` while testing on a phone
+// through a Cloudflare quick tunnel (without it, Next.js blocks the app's
+// scripts on the tunnel host and the page only half works). Nothing beyond
+// 127.0.0.1 is allowed unless it is listed there.
 const allowedDevOrigins = Array.from(new Set([
   "127.0.0.1",
-  // Development only: Cloudflare quick tunnels for testing on a phone. Without
-  // this, Next.js blocks the app's scripts on the tunnel host and the page
-  // (and its install prompt) only half works.
-  "*.trycloudflare.com",
   ...(process.env.NEXT_DEV_ALLOWED_ORIGINS
     ?.split(",")
     .map((origin) => origin.trim())

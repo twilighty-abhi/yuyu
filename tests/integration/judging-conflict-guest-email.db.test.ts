@@ -174,7 +174,7 @@ describe.sequential("judge conflict of interest covers guest registrations", () 
       const leaderAuth = await resolveTeamByManageToken(manageToken);
       if (!leaderAuth) throw new Error("leader auth missing");
       const added = await addTeamMemberByLeader(leaderAuth, { name: "Typo Person", email: `typo-${suffix}@example.test` });
-      if (!added.ok || !added.data) throw new Error(added.ok ? "no data" : added.error);
+      if (!added.ok || !added.data?.rsvpId) throw new Error(added.ok ? "no data" : added.error);
       rsvpId = added.data.rsvpId;
       // The address was corrected later: the attendee key still carries the first one.
       await prisma.rSVP.update({ where: { id: rsvpId }, data: { guestEmail: judgeEmail.toUpperCase() } });

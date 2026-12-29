@@ -22,7 +22,7 @@ import { hasCapacityToRestoreConfirmedRsvp } from "@/lib/rsvpCapacity";
 import { emitTeamWebhooks, promoteOldestWaitlistedUnit, settleTeamAfterMemberLeft, type RegistrationStatusWebhook } from "@/lib/teamUnits";
 import { isTeamDeletionSnapshot, restoreTeamDeletionSnapshot, soleMemberTeamSnapshotTx } from "@/lib/core/teams";
 import { invalidateJudgingAggregates } from "@/lib/judgingCache";
-import { captureSubmissionSnapshotTx, restoreSubmissionSnapshotTx, submissionSnapshotSchema, type SubmissionSnapshot } from "@/lib/core/submissionLifecycle";
+import { captureSubmissionSnapshotTx, competitionRecordRemovalRefusalTx, organiserCompetitionRefusalTx, restoreSubmissionSnapshotTx, submissionSnapshotSchema, type SubmissionSnapshot } from "@/lib/core/submissionLifecycle";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
 import { markIntegrationRowsDirtyLater } from "@/lib/integrations/dirty";
 import { CHECK_IN_LIST_SOURCES, MAX_EVENT_CHECK_IN_LISTS } from "@/lib/checkInLists";
@@ -486,11 +486,20 @@ export async function deleteRsvpForUser(actorUserId: string | null, input: unkno
       // Same lock order as entrant submission writes (Event, then RSVP).
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${rsvp.eventId} FOR UPDATE`;
     }
+    // Removing a solo entrant, or a team's last member, deletes a project that
+    // may be part of the competition (with its scores and award places): once
+    // judging has started, that needs judging management, not only this
+    // check (lib/core/submissionLifecycle.ts).
+    if (rsvp.eventId) {
+      const entryLocked = (await competitionRecordRemovalRefusalTx(tx, { eventId: rsvp.eventId, teamId, rsvpId: rsvp.id, leavingRsvpId: rsvp.id })) !== null;
+      const judging = await organiserCompetitionRefusalTx(tx, { actorUserId: session.user.id, organisationId: org.id, entryLocked });
+      if (judging) return { refusal: judging, code: undefined };
+    }
     // A parent's registration takes the children registered with it along,
     // once the organiser has confirmed it; Undo brings the family back.
     const children = teamEvent ? [] : await dependentChildrenTx(tx, rsvp.id);
     if (children.length > 0) {
-      if (!parsed.data.withChildren) return { refusal: familyRemoveMessage(children.map(memberName)) };
+      if (!parsed.data.withChildren) return { refusal: familyRemoveMessage(children.map(memberName)), code: "HAS_CHILDREN" as const };
       const checkIns = new Map((await tx.rSVP.findMany({
         where: { id: { in: children.map((child) => child.id) } },
         select: { id: true, dayCheckIns: dayCheckInSnapshotSelect, checkInListRecords: { select: { listId: true, checkedInAt: true, source: true } } },
@@ -547,7 +556,7 @@ export async function deleteRsvpForUser(actorUserId: string | null, input: unkno
     }
     return created;
   });
-  if ("refusal" in undo) return { ok: false, error: undo.refusal, code: "HAS_CHILDREN" };
+  if ("refusal" in undo) return undo.code ? { ok: false, error: undo.refusal, code: undo.code } : { ok: false, error: undo.refusal };
 
   for (const child of removedChildren) {
     emitWebhookEvent({

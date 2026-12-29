@@ -956,20 +956,21 @@ describe.sequential("team registration integration", () => {
     const ctx = await organiser(event);
     const a = await createTeam(event, "Hook alpha");
     const added = await addTeamMemberByLeader(await leaderAuth(a.team.id), { name: "Added Person", email: `hook-added-${suffix}@example.test` });
-    if (!added.ok || !added.data) throw new Error("leader add failed");
+    if (!added.ok || !added.data?.rsvpId) throw new Error("leader add failed");
+    const addedId = added.data.rsvpId;
     const b = await createTeam(event, "Hook bravo");
     const bMember = await joinTeam(event, b.team.id);
     expect(b.leader.status).toBe(RsvpStatus.WAITLISTED);
     await flushWebhookEmits();
     const created = await prisma.webhookDelivery.findMany({ where: { organisationId, eventType: "registration.created", createdAt: { gte: since } } });
-    expect(created.some((row) => (row.payload as { data: { registration: { id: string } } }).data.registration.id === added.data!.rsvpId)).toBe(true);
+    expect(created.some((row) => (row.payload as { data: { registration: { id: string } } }).data.registration.id === addedId)).toBe(true);
 
     // Deleting team A removes its members and promotes team B as a whole.
     const deleted = await organiserDeleteTeam(ctx, a.team.id);
     if (!deleted.ok || !deleted.data) throw new Error("team delete failed");
-    expect(byId(await statusChanges([a.leader.rsvpId, added.data.rsvpId]))).toEqual(byId([
+    expect(byId(await statusChanges([a.leader.rsvpId, addedId]))).toEqual(byId([
       { id: a.leader.rsvpId, status: "REMOVED", previousStatus: RsvpStatus.CONFIRMED },
-      { id: added.data.rsvpId, status: "REMOVED", previousStatus: RsvpStatus.CONFIRMED },
+      { id: addedId, status: "REMOVED", previousStatus: RsvpStatus.CONFIRMED },
     ]));
     expect(byId(await statusChanges([b.leader.rsvpId, bMember.rsvpId]))).toEqual(byId([
       { id: b.leader.rsvpId, status: RsvpStatus.CONFIRMED, previousStatus: RsvpStatus.WAITLISTED },
@@ -986,10 +987,10 @@ describe.sequential("team registration integration", () => {
 
     // Undoing team A's deletion restores both members, previously REMOVED.
     await expect(restoreRsvpForUser(organiserId, { organisationSlug: orgSlug, undoId: deleted.data.undoId })).resolves.toEqual({ ok: true });
-    const aChanges = await statusChanges([a.leader.rsvpId, added.data.rsvpId]);
+    const aChanges = await statusChanges([a.leader.rsvpId, addedId]);
     expect(byId(aChanges.filter((change) => change.previousStatus === "REMOVED"))).toEqual(byId([
       { id: a.leader.rsvpId, status: RsvpStatus.CONFIRMED, previousStatus: "REMOVED" },
-      { id: added.data.rsvpId, status: RsvpStatus.CONFIRMED, previousStatus: "REMOVED" },
+      { id: addedId, status: RsvpStatus.CONFIRMED, previousStatus: "REMOVED" },
     ]));
 
     // Payloads stay minimal: no team name, emails or tokens.

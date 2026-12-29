@@ -219,7 +219,8 @@ export function TeamManager(props: TeamManagerProps) {
         if (!res.fieldErrors) setFeedback({ tone: "danger", message: res.error });
         return;
       }
-      setFeedback({ tone: "success", message: `${memberName.trim()} was added. They'll get their own ticket by email.` });
+      // The same answer whether or not the address was already registered (lib/core/teams.ts).
+      setFeedback({ tone: "success", message: `Done. Unless ${memberEmail.trim()} is already registered for this event, ${memberName.trim()} is now in your team and gets their own ticket by email.` });
       setMemberName("");
       setMemberEmail("");
       router.refresh();

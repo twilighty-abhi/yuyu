@@ -145,10 +145,14 @@ describe("addTeamMemberAction", () => {
 
   it("checks the limits for the member's address and records it only when the member was added", async () => {
     mocks.addMember.mockResolvedValue({ ok: true, data: { rsvpId: "rsvp_2", status: "CONFIRMED" } });
-    expect(await addTeamMemberAction(ref, member)).toEqual({ ok: true, data: { rsvpId: "rsvp_2" } });
+    expect(await addTeamMemberAction(ref, member)).toEqual({ ok: true });
     expect(mocks.registrationLimited).toHaveBeenCalledWith(member.email);
     expect(mocks.record).toHaveBeenCalledExactlyOnceWith(member.email);
     mocks.record.mockClear();
+    // An address already registered: the leader gets the same answer, and nothing is recorded.
+    mocks.addMember.mockResolvedValue({ ok: true, data: { rsvpId: null, status: null } });
+    expect(await addTeamMemberAction(ref, member)).toEqual({ ok: true });
+    expect(mocks.record).not.toHaveBeenCalled();
     mocks.addMember.mockResolvedValue({ ok: false, error: "Your team is already full." });
     await addTeamMemberAction(ref, member);
     mocks.addMember.mockClear();

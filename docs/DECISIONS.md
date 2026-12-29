@@ -2997,6 +2997,13 @@ per address, a limit the owner needs) queues many confirmations.
 **Revisit when** the mail library reports the SMTP phase of socket errors, or
 a provider's per-message 421 needs gentler handling than the normal backoff.
 
+## 2026-12-30: Door station undo, wrong-PIN lock and offline replays
+
+- **The station undoes only its own check-ins of the last 10 minutes.** Anyone with the PIN can use the station, so it must not take back check-ins made by staff, the app or offline devices, or delete walk-in registrations it did not add. "Its own" means made at a door station (`source = venue-station`): `CheckInEvent` has no device column and the Android station sends no extra field with `undo`, so binding to one device would need a migration or a contract change. Ten minutes covers a volunteer noticing a mistake; older ones go to the signed-in desk, which keeps its unrestricted undo. A walk-in keeps its registration unless a station added it in the same window.
+- **Known requesters are exempt from the event-wide wrong-PIN lock, not from guessing limits.** The per-address cap went from 20 to 5 an hour, so strangers need ten addresses to lock a station. A device whose signed proof (even expired, same event and PIN version) shows it opened the station before, and a signed-in account with the event's `CHECK_IN` access, get their own 5-an-hour allowance instead of the address and event limits; the station cookie now lives 30 days past the proof so the browser still sends it. The PIN is still required, and a new PIN forgets every device.
+- **The station page no longer 404s.** Without a valid proof every address under an organisation shows the same PIN form, so the page reveals no more than the unlock API (which already answered alike) about which events exist or have a station.
+- **Offline replays compare with the latest undo instead of storing mutation ids.** Storing processed `clientMutationId`s would need a table (a migration). The door log already records every undo (`CheckInEvent` `CHECK_IN_UNDONE`, per day where it applies), so a queued check-in scanned before a later undo of the same person and day is refused as an ordinary `failed` item, which every client already shows and keeps. The device's clock decides the scan time, as for the operating-window check.
+
 ## 2026-12-22: Outbox send rate is a setting; one pooled SMTP login per pass
 
 **Decision.** The outbox sends at most a configured number of emails per clock

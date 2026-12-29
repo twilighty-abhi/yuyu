@@ -25,8 +25,10 @@ if (key.length !== 32 || key.toString("base64").replace(/=+$/, "") !== raw.repla
   process.exit(1);
 }
 
-// Must match lib/instanceConfigSecrets.ts (domain-separated subkey) and lib/mfa.ts ("v2" seeds: the
-// seed subkey with the user id as associated data; "v1" seeds from older releases: the raw key).
+// Must match lib/instanceConfigSecrets.ts (domain-separated subkey; "v2" values carry their purpose
+// as associated data, "v1" values from older releases none) and lib/mfa.ts ("v2" seeds: the seed
+// subkey with the user id as associated data; "v1" seeds from older releases: the raw key), with the
+// tag length pinned as in lib/aesGcm.ts.
 const instanceKey = Buffer.from(crypto.hkdfSync("sha256", key, Buffer.alloc(0), "yuyu-instance-service-settings-v1", 32));
 const seedKey = Buffer.from(crypto.hkdfSync("sha256", key, Buffer.alloc(0), "yuyu-mfa-seed-v2", 32));
 
@@ -34,14 +36,21 @@ function decrypts(value, aesKey, associatedData) {
   try {
     const [version, iv, tag, encrypted] = value.split(".");
     if (version !== (associatedData ? "v2" : "v1") || !iv || !tag || !encrypted) return false;
-    const decipher = crypto.createDecipheriv("aes-256-gcm", aesKey, Buffer.from(iv, "base64url"));
+    const tagBytes = Buffer.from(tag, "base64url");
+    if (tagBytes.length !== 16) return false;
+    const decipher = crypto.createDecipheriv("aes-256-gcm", aesKey, Buffer.from(iv, "base64url"), { authTagLength: 16 });
     if (associatedData) decipher.setAAD(Buffer.from(associatedData, "utf8"));
-    decipher.setAuthTag(Buffer.from(tag, "base64url"));
+    decipher.setAuthTag(tagBytes);
     Buffer.concat([decipher.update(Buffer.from(encrypted, "base64url")), decipher.final()]);
     return true;
   } catch {
     return false;
   }
+}
+
+// An instance setting: "v2" bound to its purpose (a value moved from another column fails), or "v1".
+function instanceSecretDecrypts(value, purpose) {
+  return value.startsWith("v2.") ? decrypts(value, instanceKey, `yuyu-instance-secret:v2:${purpose}`) : decrypts(value, instanceKey);
 }
 
 // A v2 seed also fails here when it sits on a different account than the one it was encrypted for.
@@ -56,17 +65,17 @@ try {
   // SELECT * tolerates a database that has not yet applied newer columns.
   const [settings] = await prisma.$queryRaw`SELECT * FROM "InstanceSetting" WHERE id = 'global'`;
   const fields = {
-    smtpPasswordEncrypted: { label: "SMTP password", page: "Settings" },
-    googleClientSecretEncrypted: { label: "Google client secret", page: "Settings" },
-    opsWebhookUrlEncrypted: { label: "Alert webhook URL", page: "Settings" },
-    bounceImapPasswordEncrypted: { label: "Bounce mailbox IMAP password", page: "Email" },
+    smtpPasswordEncrypted: { label: "SMTP password", page: "Settings", purpose: "smtpPassword" },
+    googleClientSecretEncrypted: { label: "Google client secret", page: "Settings", purpose: "googleClientSecret" },
+    opsWebhookUrlEncrypted: { label: "Alert webhook URL", page: "Settings", purpose: "opsWebhookUrl" },
+    bounceImapPasswordEncrypted: { label: "Bounce mailbox IMAP password", page: "Email", purpose: "bounceImapPassword" },
   };
   let checked = 0;
-  for (const [column, { label, page }] of Object.entries(fields)) {
+  for (const [column, { label, page, purpose }] of Object.entries(fields)) {
     const value = settings?.[column];
     if (typeof value !== "string" || !value) continue;
     checked += 1;
-    if (!decrypts(value, instanceKey)) failures.push(`${label} (Super admin -> ${page})`);
+    if (!instanceSecretDecrypts(value, purpose)) failures.push(`${label} (Super admin -> ${page})`);
   }
 
   // Email-provider webhook secrets (Super admin -> Email). A database without
@@ -74,7 +83,7 @@ try {
   const providerSecrets = await prisma.$queryRaw`SELECT "provider"::text AS provider, "secretEncrypted" AS value FROM "EmailProviderWebhook" WHERE "secretEncrypted" IS NOT NULL`.catch(() => []);
   for (const row of providerSecrets) {
     checked += 1;
-    if (!decrypts(row.value, instanceKey)) failures.push(`${String(row.provider).toLowerCase()} webhook secret (Super admin -> Email)`);
+    if (!instanceSecretDecrypts(row.value, `emailProviderWebhookSecret:${row.provider}`)) failures.push(`${String(row.provider).toLowerCase()} webhook secret (Super admin -> Email)`);
   }
 
   // The id is only the associated data of v2 seeds; it is never printed.

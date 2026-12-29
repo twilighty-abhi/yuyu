@@ -151,7 +151,7 @@ describe.sequential("wallet passes", () => {
       await expect(saveAppleWalletSettingsAction({ ...appleInput, keyPem: certs.encryptedKeyPem, keyPassphrase: certs.passphrase })).resolves.toEqual({ ok: true });
       const row = await settingsRow();
       expect(row).toMatchObject({ appleWalletPassTypeId: certs.passTypeId, appleWalletTeamId: certs.teamId });
-      expect(row!.appleWalletKeysEncrypted).toMatch(/^v1\./);
+      expect(row!.appleWalletKeysEncrypted).toMatch(/^v2\./);
       for (const secret of [certs.keyPem, certs.encryptedKeyPem, certs.certificatePem]) {
         expect(JSON.stringify(row)).not.toContain(secret.slice(30, 70));
       }
@@ -177,7 +177,7 @@ describe.sequential("wallet passes", () => {
       await expect(saveGoogleWalletSettingsAction({ issuerId: ISSUER, serviceAccountJson: account.json })).resolves.toEqual({ ok: true });
       const row = await settingsRow();
       expect(row).toMatchObject({ googleWalletIssuerId: ISSUER, googleWalletAccountEmail: account.clientEmail });
-      expect(row!.googleWalletKeyEncrypted).toMatch(/^v1\./);
+      expect(row!.googleWalletKeyEncrypted).toMatch(/^v2\./);
       expect(JSON.stringify(row)).not.toContain("PRIVATE KEY");
       const encrypted = row!.googleWalletKeyEncrypted;
       await expect(saveGoogleWalletSettingsAction({ issuerId: "3388000000099999999" })).resolves.toEqual({ ok: true });

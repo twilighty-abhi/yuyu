@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ findCredential: vi.fn(), updateMany: vi.fn() }));
+const mocks = vi.hoisted(() => ({ findCredential: vi.fn(), updateMany: vi.fn(), audit: vi.fn(), hit: vi.fn() }));
 vi.mock("@/lib/db", () => ({
   prisma: {
     apiCredential: { findUnique: mocks.findCredential, updateMany: mocks.updateMany },
   },
 }));
+vi.mock("@/lib/audit", () => ({ recordAuditEvent: mocks.audit }));
+vi.mock("@/lib/rateLimit", () => ({ recordRateLimitHit: mocks.hit }));
 
 import {
   authenticateApiCredential,
@@ -62,5 +64,53 @@ describe("API credentials", () => {
       apiClient: { id: "client_1", organisationId: "org_1", status: state.status, scopes: [] },
     });
     await expect(authenticateApiCredential(`Bearer yuyu_v1_cr1234567890abcdef.${secret}`)).resolves.toBeNull();
+  });
+
+  describe("a wrong secret for an existing credential", () => {
+    const stored = (secret: string) => ({
+      id: "cr1234567890abcdef",
+      secretHash: hashApiSecret(secret),
+      revokedAt: null,
+      expiresAt: null,
+      lastUsedAt: null,
+      apiClient: { id: "client_1", organisationId: "org_1", status: "ACTIVE", scopes: [] },
+    });
+
+    it("counts per credential and audits the first failure of each window, with ids only", async () => {
+      mocks.findCredential.mockResolvedValue(stored("c".repeat(43)));
+      mocks.hit.mockResolvedValueOnce({ count: 1, max: 10 }).mockResolvedValueOnce({ count: 2, max: 10 });
+      const wrong = `Bearer yuyu_v1_cr1234567890abcdef.${"d".repeat(43)}`;
+      await expect(authenticateApiCredential(wrong)).resolves.toBeNull();
+      await expect(authenticateApiCredential(wrong)).resolves.toBeNull();
+      expect(mocks.hit).toHaveBeenCalledTimes(2);
+      expect(mocks.hit).toHaveBeenCalledWith("apiCredentialFailure", "cr1234567890abcdef");
+      expect(mocks.audit).toHaveBeenCalledTimes(1);
+      expect(mocks.audit).toHaveBeenCalledWith({ action: "API_CREDENTIAL_AUTH_FAILED", organisationId: "org_1", targetType: "ApiCredential", targetId: "cr1234567890abcdef", metadata: { apiClientId: "client_1" } });
+      expect(JSON.stringify(mocks.audit.mock.calls)).not.toContain("d".repeat(43));
+    });
+
+    it("never refuses the right secret because of earlier failures", async () => {
+      const secret = "e".repeat(43);
+      mocks.findCredential.mockResolvedValue(stored(secret));
+      await expect(authenticateApiCredential(`Bearer yuyu_v1_cr1234567890abcdef.${secret}`)).resolves.toMatchObject({ credentialId: "cr1234567890abcdef" });
+      expect(mocks.hit).not.toHaveBeenCalled();
+    });
+
+    it("adds no lookup or count for malformed tokens or unknown ids", async () => {
+      await expect(authenticateApiCredential("Bearer yuyu_v1_bad.short")).resolves.toBeNull();
+      expect(mocks.findCredential).not.toHaveBeenCalled();
+      mocks.findCredential.mockResolvedValue(null);
+      await expect(authenticateApiCredential(`Bearer yuyu_v1_unknown123.${"f".repeat(43)}`)).resolves.toBeNull();
+      expect(mocks.hit).not.toHaveBeenCalled();
+      expect(mocks.audit).not.toHaveBeenCalled();
+    });
+
+    it("still answers 401 when counting fails", async () => {
+      mocks.findCredential.mockResolvedValue(stored("c".repeat(43)));
+      mocks.hit.mockRejectedValue(new Error("redis down"));
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      await expect(authenticateApiCredential(`Bearer yuyu_v1_cr1234567890abcdef.${"d".repeat(43)}`)).resolves.toBeNull();
+      warn.mockRestore();
+    });
   });
 });

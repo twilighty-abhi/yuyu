@@ -69,7 +69,7 @@ async function readSettings(client: SettingsClient = prisma) {
 function readKeys(row: { webPushPublicKey: string | null; webPushPrivateKeyEncrypted: string | null }): VapidKeys | null {
   if (!row.webPushPublicKey || !row.webPushPrivateKeyEncrypted) return null;
   try {
-    const value = decryptInstanceConfigSecret(row.webPushPrivateKeyEncrypted);
+    const value = decryptInstanceConfigSecret(row.webPushPrivateKeyEncrypted, "webPushPrivateKey");
     if (!value.startsWith(PRIVATE_KEY_PURPOSE)) return null;
     const keys = { publicKey: row.webPushPublicKey, privateKey: value.slice(PRIVATE_KEY_PURPOSE.length) };
     return isVapidKeyPair(keys) ? keys : null;

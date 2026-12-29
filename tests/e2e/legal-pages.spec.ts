@@ -206,7 +206,7 @@ test("a super-admin edits the terms, the public page shows them, a reset restore
   const mailbox = await prisma.instanceSetting.findUniqueOrThrow({ where: { id: "global" }, select: { bounceMailboxEnabled: true, bounceMailboxAddress: true, bounceImapPasswordEncrypted: true } });
   expect(mailbox.bounceMailboxEnabled).toBe(false);
   expect(mailbox.bounceMailboxAddress).toBe("bounces@mail.example.org");
-  expect(mailbox.bounceImapPasswordEncrypted).toMatch(/^v1\./);
+  expect(mailbox.bounceImapPasswordEncrypted).toMatch(/^v2\./);
   expect(mailbox.bounceImapPasswordEncrypted).not.toContain("e2e-imap-password");
   await page.reload();
   const reloaded = page.getByRole("form", { name: "Bounce mailbox settings" });

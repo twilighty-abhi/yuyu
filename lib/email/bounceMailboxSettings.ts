@@ -93,7 +93,7 @@ export async function getBounceMailboxConfig(): Promise<BounceMailboxConfig | nu
     port: row.bounceImapPort ?? defaultBounceImapPort(row.bounceImapSecure),
     secure: row.bounceImapSecure,
     user,
-    password: decryptInstanceConfigSecret(row.bounceImapPasswordEncrypted),
+    password: decryptInstanceConfigSecret(row.bounceImapPasswordEncrypted, "bounceImapPassword"),
     folder: row.bounceImapFolder?.trim() || DEFAULT_BOUNCE_IMAP_FOLDER,
     deleteReports: row.bounceMailboxDeleteReports,
   };
@@ -127,7 +127,7 @@ export type BounceMailboxStatus = {
 function readable(encrypted: string | null) {
   if (!encrypted) return false;
   try {
-    decryptInstanceConfigSecret(encrypted);
+    decryptInstanceConfigSecret(encrypted, "bounceImapPassword");
     return true;
   } catch {
     return false;

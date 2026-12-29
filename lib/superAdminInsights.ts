@@ -143,6 +143,8 @@ export const SECURITY_AUDIT_ACTIONS = [
   "API_CLIENT_SCOPES_CHANGED",
   "API_CREDENTIAL_CREATED",
   "API_CREDENTIAL_REVOKED",
+  // A wrong secret for an existing credential id, once an hour per credential (lib/api/v1/credentials.ts).
+  "API_CREDENTIAL_AUTH_FAILED",
   "MCP_SETTINGS_UPDATED",
   // AI assistants connected by members through OAuth (docs/MCP.md).
   "MCP_CONNECTOR_AUTHORIZED",

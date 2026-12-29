@@ -1,0 +1,18 @@
+# Secret scanning of pull requests (.github/workflows/secret-scan.yml).
+# Gitleaks' default rules, minus the obvious throwaway values that tests, CI
+# and the docs use on purpose. A real secret never matches these. For any
+# other deliberate test value, end its line with a `gitleaks:allow` comment.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Placeholder and sequential test values"
+regexTarget = "secret"
+regexes = [
+  # 0123456789abcdef... and fedcba9876543210... (hex test keys and tokens)
+  '''^(?:0123456789abcdef|fedcba9876543210)[0-9a-f]*$''',
+  # The same two strings in base64 (CI's throwaway AES keys)
+  '''^(?:MDEyMzQ1Njc4OWFiY2RlZj|ZmVkY2JhOTg3NjU0MzIxMG)[A-Za-z0-9+/]*=*$''',
+  # YOUR_CLIENT_SECRET and similar placeholders in the docs
+  '''^YOUR_[A-Z0-9_]+$''',
+]

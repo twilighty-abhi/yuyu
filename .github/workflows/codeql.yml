@@ -1,0 +1,42 @@
+name: CodeQL
+
+# Static analysis (SAST) of the JavaScript and TypeScript code. Results go to
+# the repository's Security tab (code scanning); a pull request shows new
+# alerts in its checks.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly, so new queries also run over code that has not changed.
+    - cron: "23 4 * * 1"
+
+# No token permissions by default; each job asks for what it needs.
+permissions: {}
+
+concurrency:
+  group: codeql-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # Upload the results to code scanning.
+      security-events: write
+    steps:
+      # Third-party actions are pinned to a full commit SHA; the comment names
+      # the release the SHA belongs to. Update both together.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: javascript-typescript
+          # JavaScript and TypeScript are analysed from source; nothing is built.
+          build-mode: none
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:javascript-typescript

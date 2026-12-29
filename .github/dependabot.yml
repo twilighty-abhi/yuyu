@@ -79,3 +79,27 @@ updates:
       - dependency-name: node
         update-types:
           - version-update:semver-major
+
+  # Backing-service images in compose.staging.yml (PostgreSQL, Redis, Mailpit,
+  # pinned by digest) and docker-compose.yml (the local development database).
+  # A moved tag raises the digest. MinIO's images come from variables with a
+  # default (MINIO_IMAGE, MINIO_MC_IMAGE) and are updated by hand; see
+  # "Images" in docs/DEPLOYMENT_STAGING.md.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      compose-images:
+        applies-to: version-updates
+        patterns:
+          - "*"
+    ignore:
+      # A new PostgreSQL major needs a dump and restore of the data volume, and
+      # Redis majors change persistence formats; both are moved by hand.
+      - dependency-name: postgres
+        update-types:
+          - version-update:semver-major
+      - dependency-name: redis
+        update-types:
+          - version-update:semver-major

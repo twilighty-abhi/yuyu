@@ -7,7 +7,7 @@ import { prisma } from "@/lib/db";
 import { isGoogleAuthoritativeEmail } from "@/lib/googleAuth";
 import { getGoogleSsoSettings, isNewUserRegistrationEnabled } from "@/lib/instanceSettings";
 import { logOpsError } from "@/lib/opsAlerts";
-import { recordRateLimitHit } from "@/lib/rateLimit";
+import { recordRateLimitHit, releaseRateLimitHit } from "@/lib/rateLimit";
 
 /*
  * Google sign-in policy shared by the web Auth.js callback and the mobile
@@ -181,11 +181,26 @@ export async function verifyGoogleIdToken(
  * copied from a device, a log or a proxy can't be exchanged for a second
  * session. Fails closed: when nothing can be recorded (production without
  * Redis) the sign-in is refused, like password sign-in. The apps don't send a
- * nonce yet, so this is the replay binding available today.
+ * nonce yet, so this is the replay binding available today. The claim is
+ * given back (releaseGoogleIdToken) when the attempt issues no session.
  */
 export async function claimGoogleIdToken(identity: Pick<GoogleIdentity, "tokenId">): Promise<boolean> {
   const hit = await recordRateLimitHit("googleIdTokenUse", `token:${identity.tokenId}`);
-  return Boolean(hit && hit.count <= hit.max);
+  if (!hit) return false;
+  if (hit.count <= hit.max) return true;
+  // A refused replay takes its own count back, so the count only ever says
+  // "an attempt holds this token" and releaseGoogleIdToken can free it.
+  await releaseGoogleIdToken(identity);
+  return false;
+}
+
+/**
+ * Gives a claim back when the attempt issued no session (refused, failed or
+ * threw), so the same token can be presented again; a refused token is
+ * refused again, and a token still yields at most one session. Best effort.
+ */
+export async function releaseGoogleIdToken(identity: Pick<GoogleIdentity, "tokenId">): Promise<void> {
+  await releaseRateLimitHit("googleIdTokenUse", `token:${identity.tokenId}`).catch(() => undefined);
 }
 
 /**

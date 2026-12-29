@@ -12,10 +12,14 @@ vi.mock("@/lib/rateLimit", async (importOriginal) => ({
     counts.set(key, count);
     return { count, max: 1 };
   },
+  releaseRateLimitHit: async (bucket: string, id: string) => {
+    const key = `${bucket}:${id}`;
+    counts.set(key, Math.max(0, (counts.get(key) ?? 0) - 1));
+  },
 }));
 vi.mock("@/lib/instanceSettings", () => ({ getGoogleSsoSettings: vi.fn(), isNewUserRegistrationEnabled: vi.fn() }));
 
-import { claimGoogleIdToken, mobileGoogleClientIds, verifyGoogleIdToken } from "@/lib/googleSignIn";
+import { claimGoogleIdToken, mobileGoogleClientIds, releaseGoogleIdToken, verifyGoogleIdToken } from "@/lib/googleSignIn";
 
 const AUDIENCE = "web-client.apps.googleusercontent.com";
 const ANDROID = "android-client.apps.googleusercontent.com";
@@ -106,6 +110,18 @@ describe("Google ID-token verification", () => {
     const noJti = await verifyGoogleIdToken(raw, withMobile, keySet);
     await expect(claimGoogleIdToken(noJti!)).resolves.toBe(true);
     await expect(claimGoogleIdToken((await verifyGoogleIdToken(raw, withMobile, keySet))!)).resolves.toBe(false);
+  });
+
+  it("frees a token whose attempt issued no session, while a refused replay never frees the holder's claim", async () => {
+    const identity = (await verifyGoogleIdToken(await token({ jti: `jti-release-${Math.random()}` }), withMobile, keySet))!;
+    await expect(claimGoogleIdToken(identity)).resolves.toBe(true);
+    // A second attempt while the first holds the token is refused, and leaves the first's claim in place.
+    await expect(claimGoogleIdToken(identity)).resolves.toBe(false);
+    await expect(claimGoogleIdToken(identity)).resolves.toBe(false);
+    // The first attempt issued no session and gives the token back: the app can present it again, once.
+    await releaseGoogleIdToken(identity);
+    await expect(claimGoogleIdToken(identity)).resolves.toBe(true);
+    await expect(claimGoogleIdToken(identity)).resolves.toBe(false);
   });
 
   it("parses the extra mobile client ids", () => {

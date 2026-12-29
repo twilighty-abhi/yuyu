@@ -96,7 +96,7 @@ export default async function SeriesManagePage({ params }: Props) {
             capacity: series.capacity,
             status: series.status,
             privacyType: series.privacyType,
-          }} />
+          }} canPublish={orgPermissions?.has("events.publish") ?? false} />
         </Card>
       ) : null}
 

@@ -35,7 +35,8 @@ import { removeMember, updateMemberRole } from "@/app/actions/membership";
 import { updateEvent } from "@/app/actions/event";
 import { updateEventSeriesMeta } from "@/app/actions/series";
 import { issueAttendanceLinkForUser, RELEASE_PERMISSION_ERROR, sendAttendanceChecksForUser, setAttendanceReleaseOnDeclineForUser } from "@/lib/core/attendanceCheck";
-import { removeGroupPersonalDataAction } from "@/app/actions/event-groups";
+import { addEventToGroupAction, removeGroupPersonalDataAction } from "@/app/actions/event-groups";
+import { LIVE_GROUP_AUDIENCE_ERROR } from "@/lib/core/eventGroups";
 import { updateEventRetentionAction } from "@/app/actions/retention";
 import { createOrgInvite } from "@/app/actions/org-invites";
 import { updateOrganisation } from "@/app/actions/org";
@@ -439,6 +440,31 @@ describe("powers kept above a custom role's permissions", () => {
     // The listing alone is the audience too.
     identity.id = editor;
     expect(await save(orgA, { ...live, status: EventStatus.PUBLISHED }, EventPrivacyType.APPROVAL_REQUIRED, false)).toEqual(refusal);
+  });
+
+  it("needs events.publish to add a live link-only event to a published group", async () => {
+    const editors = await role(orgA, "Group editors", ["events.manage"]);
+    const editor = await addMember(orgA, "a-group-editor", editors.id);
+    const start = new Date(Date.now() + 7 * 86_400_000);
+    const group = (published: boolean, label: string) => prisma.eventGroup.create({ data: { organisationId: orgA.id, title: `Fest ${label}`, slug: `fest-${label}-${suffix}`, startDateTime: start, endDateTime: new Date(start.getTime() + 86_400_000), timezone: "UTC", isPublished: published } });
+    const live = await group(true, "live");
+    const hidden = await liveEvent(orgA, "group-hidden", EventPrivacyType.HIDDEN_LINK);
+    const add = (groupId: string, eventId: string) => addEventToGroupAction({ organisationSlug: orgA.slug, groupId, eventId, role: "ACTIVITY" });
+
+    identity.id = editor;
+    expect(await add(live.id, hidden.id)).toEqual({ ok: false, error: LIVE_GROUP_AUDIENCE_ERROR });
+    expect((await prisma.event.findUniqueOrThrow({ where: { id: hidden.id } })).eventGroupId).toBeNull();
+    // A public event, a draft, or a group that isn't published yet changes nobody's view.
+    const open = await liveEvent(orgA, "group-public", EventPrivacyType.PUBLIC);
+    expect(await add(live.id, open.id)).toMatchObject({ ok: true });
+    const draft = await liveEvent(orgA, "group-draft", EventPrivacyType.HIDDEN_LINK, EventStatus.DRAFT);
+    expect(await add(live.id, draft.id)).toMatchObject({ ok: true });
+    const preview = await group(false, "preview");
+    expect(await add(preview.id, hidden.id)).toMatchObject({ ok: true });
+    // Someone who can publish may add it to the live group.
+    const other = await liveEvent(orgA, "group-hidden-2", EventPrivacyType.HIDDEN_LINK);
+    identity.id = orgA.admin;
+    expect(await add(live.id, other.id)).toMatchObject({ ok: true });
   });
 
   it("needs events.publish to change a live series' privacy", async () => {

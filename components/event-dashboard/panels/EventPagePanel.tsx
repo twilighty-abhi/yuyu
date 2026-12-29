@@ -97,7 +97,7 @@ export async function EventPagePanel({ ctx }: { ctx: EventDashboardContext }) {
         {
           value: "details",
           label: "Details",
-          content: permissions.canEditEventDetails ? <EditEventForm organisationSlug={organisation.slug} event={dto} page={website.page} registrations={registrations} /> : <NoPermission>You do not have permission to edit event details.</NoPermission>,
+          content: permissions.canEditEventDetails ? <EditEventForm organisationSlug={organisation.slug} event={dto} page={website.page} registrations={registrations} canPublish={permissions.canPublish} /> : <NoPermission>You do not have permission to edit event details.</NoPermission>,
         },
         {
           value: "page",

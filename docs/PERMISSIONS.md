@@ -76,8 +76,9 @@ path where a member loses an organisation permission:
 | Removed (`removeMember`) | `endMembershipAccess` | all |
 | Leaves (`leaveOrganisation`) | `endMembershipAccess` | all |
 | Account deleted (`deleteAccountNow`, for each organisation they were still in) | `endMembershipAccess` | all |
-| Role changed (`setMemberRole`) | `cleanUpLostPermissions` | the difference between the old and new role |
-| Custom role edited or archived (`updateOrganisationRole`, `archiveOrganisationRole`) | `cleanUpLostPermissions`, for every member holding the role | what the role no longer gives |
+| Role changed (`setMemberRole`) | `cleanUpLostPermissions` | the difference between the old and new role, plus `webhooks.manage` whenever the new role is Member (`lostAfterChange`) |
+| Custom role edited or archived (`updateOrganisationRole`, `archiveOrganisationRole`) | `cleanUpLostPermissions`, for every member holding the role | what the role no longer gives, plus `webhooks.manage` (no custom role gives it) |
+| A webhook is about to be sent (`deliverClaimed` in `lib/webhooks/delivery.ts`) | `pauseEndpointIfCreatorLostAccess`, under the creator's row lock | `webhooks.manage`, when the member who answers for the endpoint no longer holds it in that organisation (audited `creator_role_changed`, or `creator_removed` with no membership; the delivery fails as "Endpoint paused") |
 
 Each rule is keyed to the permission the object needs, and every query
 carries the organisation id, so the same person's objects in another
@@ -161,7 +162,7 @@ removal with 40,000 such rows takes about 20 ms and one with 500,000 about
 | Guests · People: Export CSV / Export emails (current filters) | `GET /api/exports/events/:id/attendees`, `…/attendee-emails`: admin or `MANAGE_REGISTRATIONS` | Yes | — | — | Yes | — | — | — | — | Yes |
 | Guests · Teams: Export CSV (current filters) | `GET /api/exports/events/:id/teams` via `resolveOrganiserEvent`: admin or `MANAGE_REGISTRATIONS` | Yes | — | — | Yes | — | — | — | — | Yes |
 | Guests · Invites | `app/actions/invites.ts`: `MANAGE_INVITATIONS` | Yes | — | — | — | Yes | — | — | — | Yes |
-| Event page · Details (title, dates, venue, capacity, privacy, discovery, registration window, cover, logo) | `updateEvent`, `uploadEventCoverImage`: admin; on a live event, changing privacy or discovery also needs `events.publish`, like the status | Yes | — | — | — | — | — | — | — | — |
+| Event page · Details (title, dates, venue, capacity, privacy, discovery, registration window, cover, logo) | `updateEvent`, `uploadEventCoverImage`: admin; on a live event, changing privacy or discovery also needs `events.publish`, like the status (the form shows them greyed out with a note without it) | Yes | — | — | — | — | — | — | — | — |
 | Event page · Page & programme: content editor | `app/actions/event-website.ts`: `EDIT_DETAILS` | Yes | — | Yes | — | — | — | — | — | Yes |
 | Event page · Page & programme: **Share kits** settings and each speaker's or sponsor's **Share kit** ([Features](FEATURES.md#share-kits)) | `updateShareKitSettingsForUser` in `lib/core/shareKits.ts`, audited: `EDIT_DETAILS`; the kit images themselves are public for published speakers and sponsors | Yes | — | Yes | — | — | — | — | — | Yes |
 | Event page · Sponsors: deliverables checklist, contacts, portal invitations and links, profile change approval, deliverable review, Email share kit, staff pass limit and removing staff passes, lead capture and booth codes, the sponsor report and showing it in the portal ([Sponsor portal](SPONSOR_PORTAL.md))⁷ | `lib/core/sponsorPortal.ts`, `lib/core/sponsorStaff.ts`, `lib/core/sponsorLeads.ts` and `lib/core/sponsorReport.ts` via `eventWebsiteContextForUser`, audited: `events.manage` (owners, admins, custom roles) or `MANAGE_SPONSORS` | Yes | — | — | — | — | — | — | — | Yes |
@@ -209,7 +210,7 @@ removal with 40,000 such rows takes about 20 ms and one with 500,000 about
 | Analytics: sign-ups, cancellations and the waitlist (registration status history) | page render; `canViewAnalytics`; one event's rows only, counts and durations, never registration ids, names or emails (`lib/eventDashboard/statusHistory.ts`) | Yes | — | — | Yes | — | — | — | — | Yes |
 | Analytics: registration form (funnel, left without registering, where people stop per question) | page render; `canViewAnalytics`; daily counts per question key only, never answers (`lib/formAnalytics/read.ts`) | Yes | — | — | Yes | — | — | — | — | Yes |
 | Analytics: report PDF | report route: admin | Yes | — | — | — | — | — | — | — | — |
-| Settings: co-organisers (invite, grants, remove, cancel invite) | `app/actions/event-collaborators.ts`: admin; changing grants and removing also need a recent sign-in (`reauthRequired`), on the `invite` rate limit | Yes | — | — | — | — | — | — | — | — |
+| Settings: co-organisers (invite, grants, remove, cancel invite) | `app/actions/event-collaborators.ts`: admin; inviting, changing grants and removing also need a recent sign-in (`reauthRequired`), checked before any rate limit: invites on the `invite` budget, changes and removals on the general `action` budget | Yes | — | — | — | — | — | — | — | — |
 | Settings: event address (slug) | `updateEventSlug`: admin | Yes | — | — | — | — | — | — | — | — |
 | Settings: clone | `cloneEvent`: admin | Yes | — | — | — | — | — | — | — | — |
 | Settings: embed snippets | none (public URLs); admin-only by product rule | Yes | — | — | — | — | — | — | — | — |
@@ -341,7 +342,7 @@ series grant never reaches a standalone event.
 | Control | Server check | Admin | Member | `MANAGE_REGISTRATIONS` | `MANAGE_INVITATIONS` | `PUBLISH_AND_SCHEDULE` | Other grants (`JUDGE` cannot be granted on a series) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Open the page | membership, or any grant on the series | Yes | Yes | Yes | Yes | Yes | Yes |
-| Series details form, delete series | `updateEventSeriesMeta`, `deleteEventSeries`: admin; on a live series, changing the privacy also needs `events.publish` | Yes | — | — | — | — | — |
+| Series details form, delete series | `updateEventSeriesMeta`, `deleteEventSeries`: admin; on a live series, changing the privacy also needs `events.publish` (greyed out with a note without it) | Yes | — | — | — | — | — |
 | Invites | `addSeriesInvite`, `removeSeriesInvite`: `MANAGE_INVITATIONS` on the series | Yes | — | — | Yes | — | — |
 | Schedule items | `app/actions/schedule.ts`: `PUBLISH_AND_SCHEDULE` on the series | Yes | — | — | — | Yes | — |
 | Attendees (first occurrence): approve, decline, give spot, edit, remove | RSVP cores: `MANAGE_REGISTRATIONS` on the series | Yes | — | Yes | — | — | — |
@@ -450,8 +451,15 @@ grantable catalogue permissions.
   they are ever stored, so a custom role never reaches more than an admin.
   `webhooks.manage` was grantable before 2026-12-29: a role saved with it
   keeps the id in its list, but it grants nothing and the roles editor no
-  longer offers it. Endpoints a holder created keep running until someone
-  with `webhooks.manage` reviews them on the webhooks page.
+  longer offers it. An endpoint a holder answers for is paused (**Paused:
+  needs review**) the next time it would send, or when their role is
+  edited, archived or changed, whichever comes first
+  ([When a member loses access](#when-a-member-loses-access)).
+- **Targeted removal only.** `guests.removeData` covers the tools that
+  remove guests' details for good while keeping the event (an event's
+  shorter retention period, an event group's **Remove personal details**).
+  It does not cover deleting an event, series or event group, which
+  `events.manage` allows and which removes their registrations too.
   `orgPermissionsFor` also ignores unknown ids, an archived role, and a role
   of another organisation.
 - **Who manages them.** Creating, editing, archiving and restoring roles, and
@@ -529,7 +537,7 @@ collaborator grant reaches.
 | Send test, Redeliver, delivery log | `app/actions/webhooks.ts`: `canManageWebhooks`, `webhookTest` rate limit | Yes | Yes | — | — |
 | Settings → Email templates (list and editor) | `requireOrgRole(ADMIN)`; others are redirected to the organisation | Yes | Yes | — | — |
 | Save, reset, preview, send test of an email template | `app/actions/email-templates.ts`: `canManageEmailTemplates` (`lib/permissions.ts`), `emailTemplateManage`/`emailTemplatePreview`/`emailTemplateTest` rate limits, saves, resets and tests audited | Yes | Yes | — | — |
-| Event groups ([Event groups](EVENT_GROUPS.md)): create, edit, delete; add, remove and change the role of events; group questions | `app/actions/event-groups.ts`: `canManageEvents`, `create`/`action` rate limits, audited; every core query scoped by organisation | Yes | Yes | — | — |
+| Event groups ([Event groups](EVENT_GROUPS.md)): create, edit, delete; add, remove and change the role of events; group questions | `app/actions/event-groups.ts`: `canManageEvents`, `create`/`action` rate limits, audited; every core query scoped by organisation. Adding a live event that isn't public to a published group also needs `events.publish` (`addEventToGroup`), because the group page lists it | Yes | Yes | — | — |
 | Event groups: cover image upload | `uploadEventCoverImage` (`canCreateEvent`, `upload` rate limit), then `updateEventGroupAction` | Yes | Yes | — | — |
 | Event groups: publish and unpublish | `setEventGroupPublishedAction` (`setEventGroupPublished`): `canManageEvents`, `action` rate limit, audited | Yes | Yes | — | — |
 | Event groups: short link create, regenerate and copy | `createEventGroupShortLink`/`regenerateEventGroupShortLink` in `app/actions/shortLink.ts`: `canManageEvents`, `action` rate limit, audited | Yes | Yes | — | — |

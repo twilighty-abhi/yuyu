@@ -1,6 +1,7 @@
 import "server-only";
 
 import crypto from "node:crypto";
+import { formatGcmValue, gcmDecrypt, gcmEncrypt, parseGcmValue } from "@/lib/aesGcm";
 import { z } from "@/lib/zod";
 
 /*
@@ -50,21 +51,16 @@ export function newOAuthState() {
 }
 
 export function sealOAuthState(record: GoogleSheetsOAuthState): string {
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv("aes-256-gcm", key(), iv);
-  const encrypted = Buffer.concat([cipher.update(JSON.stringify(recordSchema.parse(record)), "utf8"), cipher.final()]);
-  return ["v1", iv.toString("base64url"), cipher.getAuthTag().toString("base64url"), encrypted.toString("base64url")].join(".");
+  return formatGcmValue("v1", gcmEncrypt(key(), JSON.stringify(recordSchema.parse(record))));
 }
 
 /** The sealed record, or null when the cookie is missing, altered or unreadable. */
 export function openOAuthState(value: string | undefined | null): GoogleSheetsOAuthState | null {
   if (!value || value.length > 2048) return null;
-  const [version, iv, tag, encrypted, ...rest] = value.split(".");
-  if (version !== "v1" || !iv || !tag || !encrypted || rest.length > 0) return null;
+  const sealed = parseGcmValue(value);
+  if (!sealed || sealed.version !== "v1") return null;
   try {
-    const decipher = crypto.createDecipheriv("aes-256-gcm", key(), Buffer.from(iv, "base64url"));
-    decipher.setAuthTag(Buffer.from(tag, "base64url"));
-    const plain = Buffer.concat([decipher.update(Buffer.from(encrypted, "base64url")), decipher.final()]).toString("utf8");
+    const plain = gcmDecrypt(key(), sealed.parts).toString("utf8");
     const parsed = recordSchema.safeParse(JSON.parse(plain));
     return parsed.success ? parsed.data : null;
   } catch {

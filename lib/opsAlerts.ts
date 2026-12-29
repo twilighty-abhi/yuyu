@@ -247,7 +247,7 @@ async function loadTarget(): Promise<Target | null> {
     });
     if (settings?.opsWebhookEnabled && settings.opsWebhookUrlEncrypted) {
       try {
-        value = { url: decryptInstanceConfigSecret(settings.opsWebhookUrlEncrypted), includeWarnings: settings.opsWebhookIncludeWarnings };
+        value = { url: decryptInstanceConfigSecret(settings.opsWebhookUrlEncrypted, "opsWebhookUrl"), includeWarnings: settings.opsWebhookIncludeWarnings };
       } catch {
         // Nowhere to alert to, so say it once per process in the server log.
         if (!s.unreadableLogged) console.error("[ops alerts] saved webhook URL cannot be decrypted with this MFA_ENCRYPTION_KEY; re-enter it in Super admin → Settings");

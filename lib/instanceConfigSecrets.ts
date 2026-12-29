@@ -1,6 +1,7 @@
 import "server-only";
 
 import crypto from "crypto";
+import { formatGcmValue, gcmDecrypt, gcmEncrypt, parseGcmValue } from "@/lib/aesGcm";
 
 /**
  * A saved secret that cannot be decrypted with the current key. The name and
@@ -27,22 +28,67 @@ function encryptionKey() {
   return Buffer.from(crypto.hkdfSync("sha256", key, Buffer.alloc(0), "yuyu-instance-service-settings-v1", 32));
 }
 
-export function encryptInstanceConfigSecret(value: string) {
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv("aes-256-gcm", encryptionKey(), iv);
-  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
-  return ["v1", iv.toString("base64url"), cipher.getAuthTag().toString("base64url"), encrypted.toString("base64url")].join(".");
+/**
+ * What an instance secret is, written into its associated data: a value
+ * encrypted for one column does not decrypt as another (an SMTP password
+ * moved into the alert webhook URL column, say). The singleton settings row
+ * needs no row id; a per-row value names its row (the provider of an email
+ * provider webhook).
+ */
+export type InstanceSecretPurpose =
+  | "smtpPassword"
+  | "googleClientSecret"
+  | "opsWebhookUrl"
+  | "bounceImapPassword"
+  | "appleWalletKeys"
+  | "googleWalletKey"
+  | "webPushPrivateKey"
+  | "fcmServiceAccount"
+  | "apnsPrivateKey"
+  | "notionClientSecret"
+  | `emailProviderWebhookSecret:${string}`;
+
+function associatedData(purpose: InstanceSecretPurpose) {
+  return `yuyu-instance-secret:v2:${purpose}`;
 }
 
-export function decryptInstanceConfigSecret(value: string) {
-  const [version, iv, tag, encrypted] = value.split(".");
-  if (version !== "v1" || !iv || !tag || !encrypted) throw new InstanceSecretUnreadableError();
+/**
+ * Encrypts a setting for one purpose: "v2", AES-256-GCM under the instance
+ * subkey with the purpose as associated data. Every save writes this form,
+ * so a setting saved before purposes existed ("v1") is upgraded the next
+ * time it is saved; nothing is rewritten on read, because the previous
+ * release cannot read "v2" (see docs/PRODUCTION_RELEASE.md, rollback).
+ */
+export function encryptInstanceConfigSecret(value: string, purpose: InstanceSecretPurpose) {
+  return formatGcmValue("v2", gcmEncrypt(encryptionKey(), value, associatedData(purpose)));
+}
+
+/**
+ * Encrypts a per-row value that carries its own purpose prefix inside the
+ * plaintext (push subscriptions and device tokens, Apple pass push tokens):
+ * "v1", without associated data. These rows are written all the time,
+ * also while an older release still runs beside this one during an
+ * upgrade, and an older worker that cannot read a value deletes the device
+ * as gone; their plaintext prefix already keeps them out of other columns.
+ */
+export function encryptPrefixedInstanceValue(prefixedValue: string) {
+  return formatGcmValue("v1", gcmEncrypt(encryptionKey(), prefixedValue));
+}
+
+/**
+ * Reads "v2" values with the purpose they were written for (another purpose,
+ * or none, fails) and "v1" values from before purposes existed, which are
+ * bound to nothing. Throws InstanceSecretUnreadableError for anything that
+ * does not decrypt.
+ */
+export function decryptInstanceConfigSecret(value: string, purpose?: InstanceSecretPurpose) {
+  const parsed = parseGcmValue(value);
+  if (!parsed || (parsed.version !== "v1" && parsed.version !== "v2")) throw new InstanceSecretUnreadableError();
+  if (parsed.version === "v2" && !purpose) throw new InstanceSecretUnreadableError();
   // A missing or malformed key is a configuration error and keeps its own message.
   const key = encryptionKey();
   try {
-    const decipher = crypto.createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64url"));
-    decipher.setAuthTag(Buffer.from(tag, "base64url"));
-    return Buffer.concat([decipher.update(Buffer.from(encrypted, "base64url")), decipher.final()]).toString("utf8");
+    return gcmDecrypt(key, parsed.parts, parsed.version === "v2" ? associatedData(purpose!) : undefined).toString("utf8");
   } catch {
     throw new InstanceSecretUnreadableError();
   }

@@ -74,7 +74,7 @@ export async function isPushEnabled(client: SettingsClient = prisma): Promise<bo
 function readFcm(row: { fcmProjectId: string | null; fcmServiceAccountEncrypted: string | null }): FcmIdentity | null {
   if (!row.fcmProjectId || !row.fcmServiceAccountEncrypted) return null;
   try {
-    const value = decryptInstanceConfigSecret(row.fcmServiceAccountEncrypted);
+    const value = decryptInstanceConfigSecret(row.fcmServiceAccountEncrypted, "fcmServiceAccount");
     if (!value.startsWith(FCM_SERVICE_ACCOUNT_PURPOSE)) return null;
     const bundle = readFcmServiceAccountBundle(value.slice(FCM_SERVICE_ACCOUNT_PURPOSE.length));
     return bundle ? { projectId: row.fcmProjectId, ...bundle } : null;
@@ -86,7 +86,7 @@ function readFcm(row: { fcmProjectId: string | null; fcmServiceAccountEncrypted:
 function readApns(row: { apnsTeamId: string | null; apnsKeyId: string | null; apnsBundleId: string | null; apnsPrivateKeyEncrypted: string | null; apnsSandbox: boolean }): ApnsIdentity | null {
   if (!row.apnsTeamId || !row.apnsKeyId || !row.apnsBundleId || !row.apnsPrivateKeyEncrypted) return null;
   try {
-    const value = decryptInstanceConfigSecret(row.apnsPrivateKeyEncrypted);
+    const value = decryptInstanceConfigSecret(row.apnsPrivateKeyEncrypted, "apnsPrivateKey");
     if (!value.startsWith(APNS_PRIVATE_KEY_PURPOSE)) return null;
     return { teamId: row.apnsTeamId, keyId: row.apnsKeyId, bundleId: row.apnsBundleId, privateKey: value.slice(APNS_PRIVATE_KEY_PURPOSE.length), sandbox: row.apnsSandbox };
   } catch {

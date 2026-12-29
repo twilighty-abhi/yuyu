@@ -59,7 +59,9 @@ describe("saveEmailProviderWebhook", () => {
     const data = mocks.upsert.mock.calls[0]![0].create;
     expect(data).toMatchObject({ provider: "POSTMARK", publicValue: null });
     expect(data.secretEncrypted).not.toContain(SECRET);
-    expect(decryptInstanceConfigSecret(data.secretEncrypted)).toBe(SECRET);
+    expect(decryptInstanceConfigSecret(data.secretEncrypted, "emailProviderWebhookSecret:POSTMARK")).toBe(SECRET);
+    // Bound to its provider: it does not read as another provider's secret.
+    expect(() => decryptInstanceConfigSecret(data.secretEncrypted, "emailProviderWebhookSecret:BREVO")).toThrow();
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "EMAIL_PROVIDER_WEBHOOK_SAVED", targetId: "POSTMARK", metadata: { provider: "POSTMARK" } }));
     expect(JSON.stringify(mocks.audit.mock.calls)).not.toContain(SECRET);
     expect(mocks.revalidate).toHaveBeenCalledWith("/super-admin/email");

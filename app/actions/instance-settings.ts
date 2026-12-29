@@ -186,11 +186,11 @@ export async function saveInstanceServiceSettings(input: unknown): Promise<Actio
   }
   const smtpPasswordUpdate = !keepsPassword
     ? { smtpPasswordEncrypted: null }
-    : smtpPassword ? { smtpPasswordEncrypted: encryptInstanceConfigSecret(smtpPassword) } : {};
+    : smtpPassword ? { smtpPasswordEncrypted: encryptInstanceConfigSecret(smtpPassword, "smtpPassword") } : {};
   // Clearing the client ID also drops its secret, so sign-in stops offering Google.
   const googleSecretUpdate = !value.googleClientId
     ? { googleClientSecretEncrypted: null }
-    : googleClientSecret ? { googleClientSecretEncrypted: encryptInstanceConfigSecret(googleClientSecret) } : {};
+    : googleClientSecret ? { googleClientSecretEncrypted: encryptInstanceConfigSecret(googleClientSecret, "googleClientSecret") } : {};
   const data = {
     emailFrom: value.emailFrom ?? null,
     ...smtpData,
@@ -328,7 +328,7 @@ export async function saveOpsWebhookSettings(input: unknown): Promise<ActionResu
   if (enabled && !hasUrl) return { ok: false, error: "Add a webhook URL before turning alerts on." };
 
   const urlUpdate = url
-    ? { opsWebhookUrlEncrypted: encryptInstanceConfigSecret(url) }
+    ? { opsWebhookUrlEncrypted: encryptInstanceConfigSecret(url, "opsWebhookUrl") }
     : removeUrl ? { opsWebhookUrlEncrypted: null } : {};
   const flags = { opsWebhookEnabled: enabled && hasUrl, opsWebhookIncludeWarnings: includeWarnings };
   await prisma.instanceSetting.upsert({
@@ -357,7 +357,7 @@ export async function sendOpsWebhookTest(input: unknown): Promise<ActionResult> 
     const existing = await prisma.instanceSetting.findUnique({ where: { id: INSTANCE_SETTINGS_ID }, select: { opsWebhookUrlEncrypted: true } });
     if (!existing?.opsWebhookUrlEncrypted) return { ok: false, error: "Enter a webhook URL to test." };
     try {
-      url = decryptInstanceConfigSecret(existing.opsWebhookUrlEncrypted);
+      url = decryptInstanceConfigSecret(existing.opsWebhookUrlEncrypted, "opsWebhookUrl");
     } catch {
       return { ok: false, error: "The saved webhook URL could not be read. Enter it again." };
     }

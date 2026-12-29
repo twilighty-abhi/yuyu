@@ -75,7 +75,7 @@ export function createUnsubscribeToken(scope: UnsubscribeScope, now: Date = new 
     t: Math.floor(now.getTime() / 1000),
   };
   const iv = crypto.randomBytes(IV_BYTES);
-  const cipher = crypto.createCipheriv("aes-256-gcm", emailSubkey(TOKEN_LABEL), iv);
+  const cipher = crypto.createCipheriv("aes-256-gcm", emailSubkey(TOKEN_LABEL), iv, { authTagLength: TAG_BYTES });
   cipher.setAAD(ASSOCIATED_DATA);
   const encrypted = Buffer.concat([cipher.update(JSON.stringify(payload), "utf8"), cipher.final()]);
   return `${TOKEN_VERSION}.${Buffer.concat([iv, encrypted, cipher.getAuthTag()]).toString("base64url")}`;
@@ -97,7 +97,7 @@ export function readUnsubscribeToken(token: unknown): UnsubscribeTokenContent | 
   if (bytes.length <= IV_BYTES + TAG_BYTES || bytes.toString("base64url") !== encoded) return null;
   let plain: string;
   try {
-    const decipher = crypto.createDecipheriv("aes-256-gcm", key, bytes.subarray(0, IV_BYTES));
+    const decipher = crypto.createDecipheriv("aes-256-gcm", key, bytes.subarray(0, IV_BYTES), { authTagLength: TAG_BYTES });
     decipher.setAAD(ASSOCIATED_DATA);
     decipher.setAuthTag(bytes.subarray(bytes.length - TAG_BYTES));
     plain = Buffer.concat([decipher.update(bytes.subarray(IV_BYTES, bytes.length - TAG_BYTES)), decipher.final()]).toString("utf8");

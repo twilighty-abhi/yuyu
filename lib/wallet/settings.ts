@@ -3,7 +3,7 @@ import "server-only";
 import crypto from "node:crypto";
 import { prisma } from "@/lib/db";
 import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
-import { decryptInstanceConfigSecret } from "@/lib/instanceConfigSecrets";
+import { decryptInstanceConfigSecret, type InstanceSecretPurpose } from "@/lib/instanceConfigSecrets";
 import { readAppleKeyBundle, readGoogleKeyBundle } from "@/lib/wallet/credentials";
 import type { CmsSigner } from "@/lib/wallet/cms";
 import type { AppleWalletIdentity } from "@/lib/wallet/apple";
@@ -98,7 +98,7 @@ export async function loadAppleWallet(): Promise<{ identity: AppleWalletIdentity
   if (!availabilityOf(row).apple) throw new WalletUnavailableError("not-configured");
   let bundle: ReturnType<typeof readAppleKeyBundle>;
   try {
-    bundle = readAppleKeyBundle(decryptInstanceConfigSecret(row!.appleWalletKeysEncrypted!));
+    bundle = readAppleKeyBundle(decryptInstanceConfigSecret(row!.appleWalletKeysEncrypted!, "appleWalletKeys"));
   } catch {
     bundle = null;
   }
@@ -125,7 +125,7 @@ export async function loadGoogleWallet(): Promise<GoogleWalletIdentity> {
   if (!availabilityOf(row).google) throw new WalletUnavailableError("not-configured");
   let bundle: ReturnType<typeof readGoogleKeyBundle>;
   try {
-    bundle = readGoogleKeyBundle(decryptInstanceConfigSecret(row!.googleWalletKeyEncrypted!));
+    bundle = readGoogleKeyBundle(decryptInstanceConfigSecret(row!.googleWalletKeyEncrypted!, "googleWalletKey"));
   } catch {
     bundle = null;
   }
@@ -140,10 +140,10 @@ export type WalletSettingsStatus = {
   google: { configured: boolean; issuerId: string | null; serviceAccountEmail: string | null; unreadable: boolean };
 };
 
-function readable(encrypted: string | null): boolean {
+function readable(encrypted: string | null, purpose: InstanceSecretPurpose): boolean {
   if (!encrypted) return false;
   try {
-    decryptInstanceConfigSecret(encrypted);
+    decryptInstanceConfigSecret(encrypted, purpose);
     return true;
   } catch {
     return false;
@@ -162,13 +162,13 @@ export async function getWalletSettingsStatus(now = new Date()): Promise<WalletS
       teamId: row?.appleWalletTeamId ?? null,
       expiresAt: row?.appleWalletCertExpiresAt ?? null,
       expired: Boolean(row?.appleWalletCertExpiresAt && row.appleWalletCertExpiresAt <= now),
-      unreadable: appleSaved && !readable(row!.appleWalletKeysEncrypted),
+      unreadable: appleSaved && !readable(row!.appleWalletKeysEncrypted, "appleWalletKeys"),
     },
     google: {
       configured: googleSaved,
       issuerId: row?.googleWalletIssuerId ?? null,
       serviceAccountEmail: row?.googleWalletAccountEmail ?? null,
-      unreadable: googleSaved && !readable(row!.googleWalletKeyEncrypted),
+      unreadable: googleSaved && !readable(row!.googleWalletKeyEncrypted, "googleWalletKey"),
     },
   };
 }

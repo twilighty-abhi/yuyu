@@ -32,7 +32,7 @@ import { DEFAULT_EMAIL_SEND_RATE_PER_MINUTE, MAX_EMAIL_SEND_RATE_PER_MINUTE, res
 function webhookHost(encrypted: string | null | undefined) {
   if (!encrypted) return null;
   try {
-    return new URL(decryptInstanceConfigSecret(encrypted)).host;
+    return new URL(decryptInstanceConfigSecret(encrypted, "opsWebhookUrl")).host;
   } catch {
     return "a saved webhook (unreadable; enter it again)";
   }

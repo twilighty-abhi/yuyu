@@ -52,7 +52,7 @@ export async function loadProviderWebhook(provider: EmailEventProvider): Promise
   if (row.provider === EmailEventProvider.SENDGRID) return row.publicValue ? { provider: "SENDGRID", publicKey: row.publicValue } : null;
   if (!row.secretEncrypted) return null;
   try {
-    return { provider: row.provider, secret: decryptInstanceConfigSecret(row.secretEncrypted) };
+    return { provider: row.provider, secret: decryptInstanceConfigSecret(row.secretEncrypted, `emailProviderWebhookSecret:${row.provider}`) };
   } catch (error) {
     if (error instanceof InstanceSecretUnreadableError) {
       console.warn(`[email-events] the ${EMAIL_EVENT_PROVIDER_PATHS[row.provider]} webhook secret cannot be decrypted with this MFA_ENCRYPTION_KEY`);
@@ -88,7 +88,7 @@ export async function providerWebhookStatuses(): Promise<ProviderWebhookStatus[]
     let secretUnreadable = false;
     if (row?.secretEncrypted) {
       try {
-        decryptInstanceConfigSecret(row.secretEncrypted);
+        decryptInstanceConfigSecret(row.secretEncrypted, `emailProviderWebhookSecret:${provider}`);
       } catch {
         secretUnreadable = true;
       }

@@ -1,6 +1,7 @@
 import "server-only";
 
 import crypto from "node:crypto";
+import { formatGcmValue, gcmDecrypt, gcmEncrypt, parseGcmValue } from "@/lib/aesGcm";
 
 /** A stored signing secret that the current MFA_ENCRYPTION_KEY cannot decrypt. */
 export class WebhookSecretUnreadableError extends Error {
@@ -24,20 +25,15 @@ function encryptionKey() {
 }
 
 export function encryptWebhookSecret(value: string) {
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv("aes-256-gcm", encryptionKey(), iv);
-  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
-  return ["v1", iv.toString("base64url"), cipher.getAuthTag().toString("base64url"), encrypted.toString("base64url")].join(".");
+  return formatGcmValue("v1", gcmEncrypt(encryptionKey(), value));
 }
 
 export function decryptWebhookSecret(value: string) {
-  const [version, iv, tag, encrypted] = value.split(".");
-  if (version !== "v1" || !iv || !tag || !encrypted) throw new WebhookSecretUnreadableError();
+  const sealed = parseGcmValue(value);
+  if (!sealed || sealed.version !== "v1") throw new WebhookSecretUnreadableError();
   const key = encryptionKey();
   try {
-    const decipher = crypto.createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64url"));
-    decipher.setAuthTag(Buffer.from(tag, "base64url"));
-    return Buffer.concat([decipher.update(Buffer.from(encrypted, "base64url")), decipher.final()]).toString("utf8");
+    return gcmDecrypt(key, sealed.parts).toString("utf8");
   } catch {
     throw new WebhookSecretUnreadableError();
   }

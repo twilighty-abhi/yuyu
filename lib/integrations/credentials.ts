@@ -1,6 +1,7 @@
 import "server-only";
 
 import crypto from "node:crypto";
+import { formatGcmValue, gcmDecrypt, gcmEncrypt, parseGcmValue } from "@/lib/aesGcm";
 import { z } from "@/lib/zod";
 
 /*
@@ -50,23 +51,16 @@ function associatedData(organisationId: string) {
 
 export function encryptIntegrationCredentials(organisationId: string, credentials: IntegrationCredentials) {
   const parsed = integrationCredentialsSchema.parse(credentials);
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv("aes-256-gcm", encryptionKey(), iv);
-  cipher.setAAD(associatedData(organisationId));
-  const encrypted = Buffer.concat([cipher.update(JSON.stringify(parsed), "utf8"), cipher.final()]);
-  return ["v1", iv.toString("base64url"), cipher.getAuthTag().toString("base64url"), encrypted.toString("base64url")].join(".");
+  return formatGcmValue("v1", gcmEncrypt(encryptionKey(), JSON.stringify(parsed), associatedData(organisationId)));
 }
 
 export function decryptIntegrationCredentials(organisationId: string, value: string): IntegrationCredentials {
-  const [version, iv, tag, encrypted, ...rest] = value.split(".");
-  if (version !== "v1" || !iv || !tag || !encrypted || rest.length > 0) throw new IntegrationCredentialsUnreadableError();
+  const sealed = parseGcmValue(value);
+  if (!sealed || sealed.version !== "v1") throw new IntegrationCredentialsUnreadableError();
   const key = encryptionKey();
   let plain: string;
   try {
-    const decipher = crypto.createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64url"));
-    decipher.setAAD(associatedData(organisationId));
-    decipher.setAuthTag(Buffer.from(tag, "base64url"));
-    plain = Buffer.concat([decipher.update(Buffer.from(encrypted, "base64url")), decipher.final()]).toString("utf8");
+    plain = gcmDecrypt(key, sealed.parts, associatedData(organisationId)).toString("utf8");
   } catch {
     throw new IntegrationCredentialsUnreadableError();
   }

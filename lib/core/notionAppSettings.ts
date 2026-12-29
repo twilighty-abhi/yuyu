@@ -34,7 +34,7 @@ export async function saveNotionAppSettings(input: { clientId: string; clientSec
   }
   const secret = clientSecretSchema.safeParse(secretText);
   if (!secret.success) return { ok: false, error: "That doesn't look like a Notion OAuth client secret." };
-  const data = { notionClientId: clientId.data.toLowerCase(), notionClientSecretEncrypted: encryptInstanceConfigSecret(secret.data) };
+  const data = { notionClientId: clientId.data.toLowerCase(), notionClientSecretEncrypted: encryptInstanceConfigSecret(secret.data, "notionClientSecret") };
   await prisma.instanceSetting.upsert({ where: { id: INSTANCE_SETTINGS_ID }, create: { id: INSTANCE_SETTINGS_ID, ...data }, update: data });
   return { ok: true, audit: { clientId: data.notionClientId, secretChanged: true } };
 }

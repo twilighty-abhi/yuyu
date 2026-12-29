@@ -11,6 +11,17 @@ const mocks = vi.hoisted(() => ({ find: vi.fn(), compare: vi.fn(), limit: vi.fn(
 vi.mock("@/lib/db", () => ({ prisma: { user: { findUnique: mocks.find }, auditEvent: { create: mocks.audit } } }));
 vi.mock("bcryptjs", () => ({ default: { compare: mocks.compare } }));
 vi.mock("@/lib/actionRateLimit", () => ({ checkSignInRateLimit: mocks.limit }));
+const counts = vi.hoisted(() => new Map<string, number>());
+// A deterministic stand-in for the Redis counter, so the test never depends on REDIS_URL.
+vi.mock("@/lib/rateLimit", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/rateLimit")>()),
+  recordRateLimitHit: async (bucket: string, id: string) => {
+    const key = `${bucket}:${id}`;
+    const count = (counts.get(key) ?? 0) + 1;
+    counts.set(key, count);
+    return { count, max: 1 };
+  },
+}));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
 
 import { noteFailedPasswordSignIn, verifyPasswordCredentials } from "@/lib/credentialsAuth";

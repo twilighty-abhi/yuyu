@@ -2,6 +2,17 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair, type JWTVerifyGetKey } from "jose";
 
 vi.mock("@/lib/db", () => ({ prisma: {} }));
+const counts = vi.hoisted(() => new Map<string, number>());
+// A deterministic stand-in for the Redis counter, so the test never depends on REDIS_URL.
+vi.mock("@/lib/rateLimit", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/rateLimit")>()),
+  recordRateLimitHit: async (bucket: string, id: string) => {
+    const key = `${bucket}:${id}`;
+    const count = (counts.get(key) ?? 0) + 1;
+    counts.set(key, count);
+    return { count, max: 1 };
+  },
+}));
 vi.mock("@/lib/instanceSettings", () => ({ getGoogleSsoSettings: vi.fn(), isNewUserRegistrationEnabled: vi.fn() }));
 
 import { claimGoogleIdToken, mobileGoogleClientIds, verifyGoogleIdToken } from "@/lib/googleSignIn";

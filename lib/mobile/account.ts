@@ -1,6 +1,7 @@
 import "server-only";
 
 import { EventPermission, RegistrationMode, RsvpStatus, type Prisma } from "@prisma/client";
+import { locationForRegistration } from "@/lib/onlineJoinLink";
 import { loadAccountRegistrationRecords, canCancelRegistration, type NormalisedAccountRegistration } from "@/lib/accountRegistrations";
 import { prisma } from "@/lib/db";
 import { absoluteUrl, mobileUserSelect, toMyTeam, toUserDto } from "@/lib/mobile/dto";
@@ -122,7 +123,8 @@ function registrationDto(item: NormalisedAccountRegistration, baseUrl: string, n
         startDateTime: event.startDateTime.toISOString(),
         endDateTime: event.endDateTime.toISOString(),
         timezone: event.timezone,
-        location: event.location,
+        // An online event's meeting link only for a confirmed registration (lib/onlineJoinLink.ts).
+        location: locationForRegistration(event, rsvp.status),
         mapLinkUrl: event.mapLinkUrl,
         isOnline: event.isOnline,
         accentColor: event.page?.accentColor ?? null,

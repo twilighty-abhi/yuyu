@@ -4,6 +4,36 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-30: "Join online event" is on the ticket only
+
+Until August 2026 the public event page showed **Join online event** when an
+online event's location was an http(s) URL; the redesign dropped it, and the
+ticket page showed the link as plain text. The button is back, on the ticket
+page only ([Features](FEATURES.md#joining-an-online-event)).
+
+- **Why not the public page.** Organisers paste private meeting links into
+  **Online meeting link** expecting only their guests to get them, and the
+  rules written since (structured data, calendar feeds, the group page) all
+  say the public page never shows it. The public page now says "The joining
+  link is on your ticket" instead.
+- **Confirmed guests only, until the event ends.** Waitlisted, pending and
+  declined registrations used to see the stored location as text on their
+  ticket; they now see "Online event", and waitlisted and pending guests are
+  told the link comes with confirmation. A cancelled or ended event shows no
+  button.
+- **The public listings that still carried the stored location stop sending
+  it**: the organisation page's event list (a client component, whose props
+  are serialised into the page), `GET /api/search` and the anonymous mobile
+  reads. They did not display it on the web, but its value was in what they
+  sent. The mobile `EventSummary` keeps its shape and sends `location: ""` for
+  online events in those reads. `/me/registrations` and a group pass page give
+  it only for a confirmed registration; organiser answers keep the stored value.
+
+Revisit if organisers ask for a public meeting link (that would be an explicit
+per-event choice, such as "Show the joining link on the public page", not a
+change to this default), or if event-group passes or the mobile ticket should
+show the button too.
+
 ## 2026-12-28: A ticket's QR holds a check-in code, not the ticket link
 
 An ordinary registration had one secret, `RSVP.checkInToken`: it was the

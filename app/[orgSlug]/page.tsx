@@ -7,6 +7,7 @@ import { OrgEventsContainer } from "@/components/org/OrgEventsContainer";
 import { CopyOrganisationUrl } from "@/components/org/CopyOrganisationUrl";
 import { EventPrivacyType, EventStatus } from "@prisma/client";
 import { publicOrgEventSelect, publicOrgInstanceSelect } from "@/lib/publicOrgEventDto";
+import { withoutMeetingLink } from "@/lib/onlineJoinLink";
 import { Button } from "@/components/ui/button";
 import { Callout, Chip, EmptyState, OrgLogo } from "@/components/ui/display";
 
@@ -124,7 +125,9 @@ export default async function OrganisationPage({ params }: Props) {
       endDateTime: event.endDateTime,
       title: event.title,
       description: event.description,
-      event,
+      // The list is a client component, so its props reach the browser: an
+      // online event's stored location (its meeting link) stays on the server.
+      event: withoutMeetingLink(event),
     })),
     ...visibleInstances.map((instance) => ({
       kind: "instance" as const,

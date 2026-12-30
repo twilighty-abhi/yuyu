@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, ArrowUpRight, ChevronDown, LayoutGrid, MapPin, Trophy, Video } from "lucide-react";
 import { accentStyle } from "@/lib/theme/accent";
+import { onlineMeetingUrl } from "@/lib/onlineJoinLink";
 import { safeHttpUrl } from "@/lib/safeHttpUrl";
 import { formatDateBlock, formatDayLong, formatTime, formatTimeRange, formatTimeZoneName } from "@/lib/format/datetime";
 import { Avatar, Callout, Chip, DateBlock } from "@/components/ui/display";
@@ -174,6 +175,9 @@ export function EventWebsiteShell(p: Props) {
   const mapQuery = p.venue ? mapSearchQuery(p.venue.location, p.venue.mapLinkUrl) : null;
   // Stored links are checked again at render (defence in depth for old rows): http(s) only.
   const mapHref = safeHttpUrl(p.venue?.mapLinkUrl) || (mapQuery ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery)}` : null);
+  // The meeting link itself is never on this public page (docs/FEATURES.md,
+  // "Joining an online event"): confirmed guests find it on their ticket.
+  const joinLinkOnTicket = onlineMeetingUrl(p.event) !== null;
   const countLabel = [
     p.sessions.length > 0 ? `${p.sessions.length} ${p.sessions.length === 1 ? "session" : "sessions"}` : null,
     p.speakers.length > 0 ? `${p.speakers.length} ${p.speakers.length === 1 ? "speaker" : "speakers"}` : null,
@@ -231,7 +235,10 @@ export function EventWebsiteShell(p: Props) {
               <span aria-hidden className="flex size-12 shrink-0 items-center justify-center rounded-md border border-line text-ink-secondary">
                 {p.event.isOnline ? <Video className="size-5" /> : <MapPin className="size-5" />}
               </span>
-              <p className="min-w-0 wrap-anywhere text-[15px] font-semibold text-ink">{p.event.isOnline ? "Online event" : p.event.location || "Venue details coming soon"}</p>
+              <div className="min-w-0">
+                <p className="wrap-anywhere text-[15px] font-semibold text-ink">{p.event.isOnline ? "Online event" : p.event.location || "Venue details coming soon"}</p>
+                {joinLinkOnTicket ? <p className="text-sm text-ink-muted">The joining link is on your ticket</p> : null}
+              </div>
             </div>
           </div>
         </header>

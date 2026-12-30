@@ -9,6 +9,7 @@ import {
   shouldIndexPublicEvent,
 } from "@/lib/eventVisibility";
 import { resolvePublicEventAccess } from "@/lib/publicEventAccess";
+import { canViewEventDashboard } from "@/lib/eventAccess";
 import { countConfirmedForEvent } from "@/lib/rsvpCapacity";
 import { publicRegistrationFull } from "@/lib/eventPlaces";
 import { EventWebsiteShell } from "@/components/event/EventWebsiteShell";
@@ -174,8 +175,25 @@ export default async function EventPage({ params }: Props) {
       ? prisma.rSVP.count({ where: { eventId: event.id, isCrew: true, status: RsvpStatus.CONFIRMED } })
       : Promise.resolve(null),
   ]);
+  // "Manage event" for a signed-in viewer who may open this event's dashboard
+  // (the same rule as guardEventDashboard): owners, members, co-organisers.
+  const signedInId = (await auth())?.user?.id ?? null;
+  const manageHref = signedInId && (await canViewEventDashboard({ userId: signedInId, organisationId: org.id, eventId: event.id }))
+    ? `/dashboard/${org.slug}/event/${event.id}`
+    : null;
+  // "View your ticket" (docs/FEATURES.md): the signed-in viewer's own
+  // registration, the same rows the account's Registrations page lists, so
+  // the link shows on every device. Only ever their own ticket, and a page
+  // served to a signed-in browser is never cached (proxy.ts).
+  const ownRsvp = signedInId
+    ? await prisma.rSVP.findFirst({
+        where: { eventId: event.id, userId: signedInId, attendeeKey: `user:${signedInId}`, status: { not: RsvpStatus.REJECTED } },
+        select: { checkInToken: true, status: true },
+      })
+    : null;
+  const viewerRegistration = ownRsvp ? { token: ownRsvp.checkInToken, status: ownRsvp.status } : null;
   // Follow the organisation (docs/FOLLOWERS.md): not in an organiser's preview.
-  const viewerId = preview ? null : (await auth())?.user?.id ?? null;
+  const viewerId = preview ? null : signedInId;
   const follow = preview ? null : { signedIn: Boolean(viewerId), following: viewerId ? (await followStateForUser(viewerId, org.id)) === "following" : false };
   // Page visits (docs/FEATURES.md): live pages only, never an organiser's own preview.
   const countVisit = !preview && event.status === "PUBLISHED" && release?.isPublished === true;
@@ -336,11 +354,13 @@ export default async function EventPage({ params }: Props) {
         maxChildren={event.allowChildren && event.registrationMode === "INDIVIDUAL" && !event.eventGroupId ? event.maxChildrenPerRegistration : null}
         calendarLinks={calendarLinks}
         programmeFeedUrl={programmeFeedUrl}
+        manageHref={manageHref}
         judging={{
           resultsHref: event.submissionsEnabled && event.resultsPublishedAt ? resultsPath(org.slug, event.slug) : null,
           projectsHref: isProjectGalleryVisible(event) ? projectGalleryPath(org.slug, event.slug) : null,
         }}
         follow={follow}
+        viewerRegistration={viewerRegistration}
       />
     </>
   );

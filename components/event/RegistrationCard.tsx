@@ -95,6 +95,8 @@ export function RegistrationCard(props: {
   funnelEventId?: string | null;
   /** Follow the organisation (docs/FOLLOWERS.md): the button by "Hosted by" and the tick box on the confirmation; null hides both. */
   follow?: FollowViewer | null;
+  /** The signed-in viewer's own registration for this event, read on the server, so their ticket link shows on every device, not only the browser they registered in. */
+  viewerRegistration?: { token: string; status: RsvpStatus } | null;
   /** "Add to calendar" choices (docs/FEATURES.md, "Calendar feeds"); null hides the button (past, cancelled or preview). */
   calendarLinks?: AddToCalendarLinks | null;
 }) {
@@ -103,7 +105,9 @@ export function RegistrationCard(props: {
   const atTheDoor = !state.cancelled && !state.open && !groupEntry && props.walkInOnly === true;
   const storageKey = eventInstanceId ? `yuyu:rsvp:${orgSlug}:i:${eventInstanceId}` : `yuyu:rsvp:${orgSlug}:e:${eventSlug ?? ""}`;
   const router = useRouter();
-  const [saved, setSaved] = useSavedRsvp(storageKey);
+  const [savedInBrowser, setSaved] = useSavedRsvp(storageKey);
+  // The server's answer for a signed-in viewer wins over this browser's memory, which may be stale.
+  const saved = props.viewerRegistration ?? savedInBrowser;
   // The dialog keeps the variant it opened with: the refresh after a save
   // must not turn a guest's confirmation into the waitlist dialog.
   const dialog = useRegistrationDialog(state.full);

@@ -3,6 +3,7 @@ import { EventStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { withApiMonitoring } from "@/lib/apiMonitor";
 import { listedEventAudienceWhere } from "@/lib/eventVisibility";
+import { withoutMeetingLink } from "@/lib/onlineJoinLink";
 
 // Same cap as the /discover search box: every query runs case-insensitive
 // substring scans, so an anonymous caller can't send arbitrarily long patterns.
@@ -63,7 +64,8 @@ export const GET = withApiMonitoring("GET /api/search", async (request: Request)
   });
 
   return NextResponse.json({
-    events: events.map((e) => ({
+    // An online event's stored location is its meeting link, which only its confirmed guests get (on their ticket).
+    events: events.map(withoutMeetingLink).map((e) => ({
       id: e.id,
       title: e.title,
       slug: e.slug,

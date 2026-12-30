@@ -12,6 +12,16 @@ import { publicRegistrationFull } from "@/lib/eventPlaces";
 import { countConfirmedForEvent } from "@/lib/rsvpCapacity";
 import { absoluteUrl, eventSummarySelect, toEventGroupLink, toEventSummary, toRegistrationField } from "@/lib/mobile/dto";
 import { eventListDtoSchema, feedbackFormDtoSchema, publicEventDtoSchema } from "@/lib/mobile/schemas";
+import { withoutMeetingLink } from "@/lib/onlineJoinLink";
+
+/**
+ * The event summary for an anonymous-capable read: an online event's stored
+ * location is its meeting link, which only its confirmed guests get (on their
+ * ticket), so it is sent empty here (docs/MOBILE_API.md, "EventSummary").
+ */
+function publicEventSummary(event: Parameters<typeof toEventSummary>[0], baseUrl: string) {
+  return toEventSummary(withoutMeetingLink(event), baseUrl);
+}
 
 /* Public (anonymous-capable) event reads for the mobile apps. */
 
@@ -43,7 +53,7 @@ export async function listDiscoverEvents(params: { limit: number; cursor?: strin
   const page = rows.slice(0, params.limit);
   const last = page.at(-1);
   return eventListDtoSchema.parse({
-    events: page.map((event) => toEventSummary(event, params.baseUrl)),
+    events: page.map((event) => publicEventSummary(event, params.baseUrl)),
     nextCursor: rows.length > params.limit && last ? encodeCursor(last.startDateTime, last.id) : null,
   });
 }
@@ -68,7 +78,7 @@ export async function searchPublicEvents(q: string, baseUrl: string) {
     orderBy: { startDateTime: "asc" },
     take: 48,
   });
-  return eventListDtoSchema.parse({ events: events.map((event) => toEventSummary(event, baseUrl)), nextCursor: null });
+  return eventListDtoSchema.parse({ events: events.map((event) => publicEventSummary(event, baseUrl)), nextCursor: null });
 }
 
 /**
@@ -164,7 +174,7 @@ export async function loadPublicEvent(params: { orgSlug: string; eventSlug: stri
 
   return publicEventDtoSchema.parse({
     event: {
-      ...toEventSummary(event, params.baseUrl),
+      ...publicEventSummary(event, params.baseUrl),
       description: event.description,
       tags: event.tags,
       capacity: event.capacity,

@@ -316,6 +316,38 @@ The event dashboard's long lists (Guests → People and Teams, Judging → Submi
 
 Only eligible confirmed attendees receive a scannable ticket by default. Organisers can explicitly handle exceptional status cases where supported by the check-in workflow.
 
+### Joining an online event
+
+For an online event the **Online meeting link** is stored in `Event.location`.
+Organisers may expect only their guests to get it, so it is shown in one place:
+the guest's own ticket page (`/ticket/:token`, a private bearer link served
+with `no-referrer`). Helpers in `lib/onlineJoinLink.ts`.
+
+- **Ticket page.** A confirmed registration for an online event whose location
+  is a safe http(s) URL (`safeHttpUrl`) shows a primary **Join online event**
+  button (`target="_blank"`, `rel="noopener noreferrer"`, an sr-only "(opens in
+  a new tab)"), until the event ends; a cancelled event shows none
+  (`ticketJoinUrl`). The details say **Where: Online event**. Waitlisted and
+  pending registrations see "Online event" and that the joining link comes with
+  confirmation; declined registrations see "Online event" only. An older online
+  event whose location is plain text shows that text to confirmed guests only.
+  The confirmed guest's own Add to calendar links and ticket `.ics` keep the
+  stored location, as before.
+- **Public event page.** Shows "Online event" and, when the location is a
+  meeting link, "The joining link is on your ticket". Never the link itself,
+  and the shell passes no location to a client component.
+- **Everywhere else that is public** the stored location of an online event is
+  never sent: structured data (`VirtualLocation` points at the event page), the
+  public Add to calendar links and feeds and the group page ("Online",
+  `publicEventLocation`), discover cards ("Online"), and, with
+  `withoutMeetingLink`, the organisation page's event list (a client component,
+  so its props reach the browser), `GET /api/search` and the anonymous mobile
+  reads `/api/mobile/v1/public/{discover,search,events/...}` (`location: ""`).
+  Guest emails say "Online"; the confirmation email links to the ticket.
+- Series dates have no venue or online setting, so they have no join button.
+  Event-group pass pages and the mobile app's ticket screen do not show a join
+  button yet.
+
 ## On-the-spot registration
 
 Walk-ins for individual events outside an event group (roadmap 5.1; core in
@@ -535,7 +567,7 @@ Public pages that search engines may index carry [schema.org](https://schema.org
 | Organisation page `/:orgSlug` | `Organization`: name, page, uploaded logo, description |
 
 - **Only where indexing is allowed.** Event and session pages use `shouldIndexPublicEvent` (live and listed: **Everyone**, or **Approval required** with public listing) and need a released website; series dates need a live public series; group pages need the group to be published. Hidden-link, unlisted approval, invite-only, draft, offline and cancelled pages, and an organiser's preview of an unpublished group, emit nothing.
-- **Only what the page shows.** Never ticket, check-in, certificate, pass or other bearer links, emails, registration counts, or an online event's meeting link (its location field, which the page itself never shows; the public group page shows "Online" for such an event).
+- **Only what the page shows.** Never ticket, check-in, certificate, pass or other bearer links, emails, registration counts, or an online event's meeting link (its location field, which the page itself never shows; the public group page shows "Online" for such an event, and only a confirmed guest's ticket shows the link: [Joining an online event](#joining-an-online-event)).
 - The super-admin **Adoption** page counts organisations with events **Listed for search engines**.
 
 ## Administration and operations

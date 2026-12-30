@@ -65,6 +65,30 @@ describe("public search API", () => {
     }));
   });
 
+  it("never returns an online event's meeting link", async () => {
+    mocks.findMany.mockResolvedValue([{
+      id: "event_2",
+      title: "Webinar",
+      slug: "webinar",
+      description: null,
+      tags: [],
+      coverImageUrl: null,
+      startDateTime: new Date("2026-09-01T09:00:00.000Z"),
+      endDateTime: new Date("2026-09-01T10:00:00.000Z"),
+      timezone: "UTC",
+      location: "https://meet.example.test/private-room",
+      mapLinkUrl: null,
+      isOnline: true,
+      organisation: { slug: "public-org", name: "Public Org" },
+    }]);
+
+    const response = await GET(new Request("https://events.example.test/api/search?q=webinar"));
+    const body = await response.json();
+
+    expect(body.events[0]).toMatchObject({ isOnline: true, location: "" });
+    expect(JSON.stringify(body)).not.toContain("private-room");
+  });
+
   it("caps the query at the /discover length before searching", async () => {
     mocks.findMany.mockResolvedValue([]);
     await GET(new Request(`https://events.example.test/api/search?q=${"a".repeat(5000)}`));

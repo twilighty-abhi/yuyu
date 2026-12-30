@@ -5,7 +5,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { DotFace } from "@/components/brand/DotFace";
-import { ArrowLeft, ArrowUpRight, BadgeCheck, Check, MessageSquare, Users } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, BadgeCheck, Check, MessageSquare, Users, Video } from "lucide-react";
 import { prisma } from "@/lib/db";
 import { TicketQrPanel } from "@/components/ticket/TicketQrPanel";
 import { CancelRsvpButton } from "@/components/ticket/CancelRsvpButton";
@@ -15,6 +15,7 @@ import { HideAfterLiveCheckIn, LiveCheckedInChip, LiveTicketCard, LiveTicketProv
 import { findTicketCheckIn, ticketCheckedInAt } from "@/lib/ticketCheckInState";
 import { safeTimeZone } from "@/lib/timeZone";
 import { safeHttpUrl } from "@/lib/safeHttpUrl";
+import { onlineMeetingUrl, ticketJoinUrl } from "@/lib/onlineJoinLink";
 import type { CalendarEvent } from "@/lib/calendarInvite";
 import { addToCalendarLinks } from "@/lib/calendarLinks";
 import { ticketCalendarPath } from "@/lib/calendarPaths";
@@ -181,6 +182,11 @@ export default async function TicketPage({ params }: Props) {
   let timeZone: string;
   let location: string | null = null;
   let mapHref: string | null = null;
+  // Online events (docs/FEATURES.md, "Joining an online event"): the meeting
+  // link is a "Join online event" button for a confirmed guest only.
+  let isOnline = false;
+  let joinUrl: string | null = null;
+  let joinLinkPending = false;
   let accent: string | null | undefined;
   let calendarEvent: CalendarEvent;
 
@@ -192,8 +198,18 @@ export default async function TicketPage({ params }: Props) {
     title = ev.title;
     start = ev.startDateTime;
     timeZone = safeTimeZone(ev.timezone);
-    location = ev.location || null;
-    mapHref = ev.isOnline ? null : safeHttpUrl(ev.mapLinkUrl);
+    isOnline = ev.isOnline;
+    if (ev.isOnline) {
+      const meetingUrl = onlineMeetingUrl(ev);
+      joinUrl = ticketJoinUrl({ registrationStatus: rsvp.status, event: ev });
+      // Waitlisted and pending guests learn the link comes with confirmation; nobody else sees it.
+      joinLinkPending = meetingUrl !== null && (rsvp.status === "WAITLISTED" || rsvp.status === "PENDING_APPROVAL");
+      // An older online event may hold plain text rather than a link: only a confirmed guest sees it.
+      location = rsvp.status === "CONFIRMED" && !meetingUrl && ev.location.trim() ? ev.location.trim() : "Online event";
+    } else {
+      location = ev.location || null;
+      mapHref = safeHttpUrl(ev.mapLinkUrl);
+    }
     accent = ev.page?.accentColor;
     calendarEvent = {
       title: ev.title,
@@ -442,7 +458,7 @@ export default async function TicketPage({ params }: Props) {
         </div>
         {location ? (
           <div className="col-span-2">
-            <dt className="text-overline text-ink-muted">Venue</dt>
+            <dt className="text-overline text-ink-muted">{isOnline ? "Where" : "Venue"}</dt>
             <dd className="wrap-anywhere text-[15px] font-bold text-ink">
               {mapHref ? (
                 <a
@@ -508,17 +524,29 @@ export default async function TicketPage({ params }: Props) {
             {ticketMain}
             <div className="px-6 pb-6">
               <Callout tone={rsvp.status === "REJECTED" ? "danger" : "info"}>
-                A scannable ticket will be available after this registration is confirmed.
+                {joinLinkPending
+                  ? "The joining link and a scannable ticket will be available here after this registration is confirmed."
+                  : "A scannable ticket will be available after this registration is confirmed."}
               </Callout>
             </div>
           </article>
         )}
 
+        {joinUrl ? (
+          <Button asChild variant="primary" size="lg" fullWidth>
+            <a href={joinUrl} target="_blank" rel="noopener noreferrer">
+              <Video aria-hidden className="size-[18px]" />
+              Join online event
+              <span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          </Button>
+        ) : null}
+
         {confirmed ? (
           // Stacked: side by side, the large labels don't fit the 400px ticket column on a phone.
           <div className="grid grid-cols-1 gap-3">
             {/* Google, Outlook or an .ics file. The Google and Outlook links and the downloaded file never carry this ticket's link (lib/calendarLinks.ts); the .ics download address itself is the ticket-token route, private like the ticket. */}
-            <AddToCalendarMenu links={addToCalendarLinks(calendarEvent, ticketCalendarPath(rsvp.checkInToken))} eventTitle={title} variant="primary" size="lg" fullWidth />
+            <AddToCalendarMenu links={addToCalendarLinks(calendarEvent, ticketCalendarPath(rsvp.checkInToken))} eventTitle={title} variant={joinUrl ? "secondary" : "primary"} size="lg" fullWidth />
             <TicketDownloadButton downloadUrl={`/api/ticket/${rsvp.checkInToken}/download`} />
           </div>
         ) : null}

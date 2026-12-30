@@ -1731,7 +1731,7 @@ components:
         startDateTime: { $ref: "#/components/schemas/DateTime" }
         endDateTime: { $ref: "#/components/schemas/DateTime" }
         timezone: { type: string, description: IANA time zone. }
-        location: { type: string }
+        location: { type: string, description: "The venue. Empty for an online event in the public reads: its meeting link is only on a confirmed guest's ticket." }
         mapLinkUrl: { type: [string, "null"] }
         isOnline: { type: boolean }
         accentColor: { type: [string, "null"] }

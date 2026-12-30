@@ -181,6 +181,17 @@ export default async function EventPage({ params }: Props) {
   const manageHref = signedInId && (await canViewEventDashboard({ userId: signedInId, organisationId: org.id, eventId: event.id }))
     ? `/dashboard/${org.slug}/event/${event.id}`
     : null;
+  // "View your ticket" (docs/FEATURES.md): the signed-in viewer's own
+  // registration, the same rows the account's Registrations page lists, so
+  // the link shows on every device. Only ever their own ticket, and a page
+  // served to a signed-in browser is never cached (proxy.ts).
+  const ownRsvp = signedInId
+    ? await prisma.rSVP.findFirst({
+        where: { eventId: event.id, userId: signedInId, attendeeKey: `user:${signedInId}`, status: { not: RsvpStatus.REJECTED } },
+        select: { checkInToken: true, status: true },
+      })
+    : null;
+  const viewerRegistration = ownRsvp ? { token: ownRsvp.checkInToken, status: ownRsvp.status } : null;
   // Follow the organisation (docs/FOLLOWERS.md): not in an organiser's preview.
   const viewerId = preview ? null : signedInId;
   const follow = preview ? null : { signedIn: Boolean(viewerId), following: viewerId ? (await followStateForUser(viewerId, org.id)) === "following" : false };
@@ -349,6 +360,7 @@ export default async function EventPage({ params }: Props) {
           projectsHref: isProjectGalleryVisible(event) ? projectGalleryPath(org.slug, event.slug) : null,
         }}
         follow={follow}
+        viewerRegistration={viewerRegistration}
       />
     </>
   );

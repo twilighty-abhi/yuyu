@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import type { RegistrationFieldDefinition } from "@/components/rsvp/registrationTypes";
 import type { TeamRegistrationConfig } from "@/components/rsvp/TeamRegistrationFields";
 import { RegistrationCard, type GroupEntry } from "./RegistrationCard";
+import type { RsvpStatus } from "@prisma/client";
 import type { FollowViewer } from "@/components/followers/FollowOrganisationButton";
 import type { AddToCalendarLinks } from "@/lib/calendarLinks";
 import { SubscribeCalendarMenu } from "@/components/calendar/SubscribeCalendarMenu";
@@ -91,6 +92,8 @@ type Props = {
   judging?: { resultsHref: string | null; projectsHref: string | null } | null;
   /** The Follow button by "Hosted by" (docs/FOLLOWERS.md); null in an organiser's preview. */
   follow?: FollowViewer | null;
+  /** The signed-in viewer's own registration (ticket link and status); null for guests and the signed-out. */
+  viewerRegistration?: { token: string; status: RsvpStatus } | null;
   /** "Add to calendar" choices (docs/FEATURES.md, "Calendar feeds"); null for past, cancelled or unreleased events. */
   calendarLinks?: AddToCalendarLinks | null;
   /** The public programme feed (absolute URL), offered beside the schedule; null when there is none. */
@@ -252,6 +255,7 @@ export function EventWebsiteShell(p: Props) {
               funnelEventId={p.funnelEventId ?? null}
               groupEntry={p.groupEntry ?? null}
               follow={p.follow ?? null}
+              viewerRegistration={p.viewerRegistration ?? null}
               walkInOnly={p.walkInOnly ?? false}
               calendarLinks={p.calendarLinks ?? null}
             />

@@ -4,6 +4,7 @@ import { accentStyle } from "@/lib/theme/accent";
 import { safeHttpUrl } from "@/lib/safeHttpUrl";
 import { formatDateBlock, formatDayLong, formatTime, formatTimeRange, formatTimeZoneName } from "@/lib/format/datetime";
 import { Avatar, Callout, Chip, DateBlock } from "@/components/ui/display";
+import { WholeCoverImage } from "@/components/media/WholeCoverImage";
 import type { RegistrationFieldDefinition } from "@/components/rsvp/registrationTypes";
 import type { TeamRegistrationConfig } from "@/components/rsvp/TeamRegistrationFields";
 import { RegistrationCard, type GroupEntry } from "./RegistrationCard";
@@ -179,10 +180,8 @@ export function EventWebsiteShell(p: Props) {
       {p.preview ? <Callout tone="info" title="Preview mode">Only authorised organisers can see draft content.</Callout> : null}
 
       {p.event.coverImageUrl ? (
-        <div className="overflow-hidden rounded-xl bg-muted">
-          {/* eslint-disable-next-line @next/next/no-img-element -- covers are served by the app's own upload route */}
-          <img src={p.event.coverImageUrl} alt={`${p.event.title} cover`} className="aspect-[16/7] w-full object-cover" />
-        </div>
+        // Shown whole (WholeCoverImage): a square or 16:9 cover is never cropped to the 16:7 frame.
+        <WholeCoverImage src={p.event.coverImageUrl} alt={`${p.event.title} cover`} className="aspect-[16/7] w-full rounded-xl" />
       ) : null}
 
       <div className="grid grid-cols-1 gap-x-12 gap-y-8 md:grid-cols-[minmax(0,1fr)_340px]">

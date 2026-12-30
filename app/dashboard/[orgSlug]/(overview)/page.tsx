@@ -3,7 +3,8 @@ import { ChevronRight } from "lucide-react";
 import { prisma } from "@/lib/db";
 import { canCreateEvents, canManageEvents, canPublishEvents, hasAnyOrgPermission, hasOrgPermission, orgPermissionsFor, requireOrgDashboardAccess } from "@/lib/permissions";
 import { ORG_SETTINGS_PERMISSIONS } from "@/lib/permissionCatalogue";
-import { getOrgDashboard, roleLabel, type OrgEventView } from "@/lib/orgDashboard";
+import { getOrgDashboard, roleLabel } from "@/lib/orgDashboard";
+import { parseOrgQuery } from "@/lib/orgDashboardQuery";
 import { loadAttendeeScope } from "@/lib/dashboardHome";
 import { CreateEventDialog } from "@/components/event/CreateEventDialog";
 import { CreateSeriesDialog } from "@/components/series/CreateSeriesDialog";
@@ -15,10 +16,8 @@ import type { Metadata } from "next";
 
 type Props = {
   params: Promise<{ orgSlug: string }>;
-  searchParams: Promise<{ view?: string; q?: string; show?: string; month?: string }>;
+  searchParams: Promise<{ view?: string; q?: string; show?: string; month?: string; seriesPage?: string }>;
 };
-
-const VIEWS: OrgEventView[] = ["upcoming", "draft", "past"];
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { orgSlug } = await params;
@@ -37,12 +36,7 @@ export default async function OrgDashboardPage({
 }: Props) {
   const { orgSlug } = await params;
   const sp = await searchParams;
-  const query: OrgQuery = {
-    view: VIEWS.includes(sp.view as OrgEventView) ? (sp.view as OrgEventView) : "upcoming",
-    q: typeof sp.q === "string" ? sp.q.trim().slice(0, 100) : "",
-    pages: Math.min(20, Math.max(1, parseInt(sp.show ?? "1", 10) || 1)),
-    month: typeof sp.month === "string" && /^\d{4}-\d{2}$/.test(sp.month) ? sp.month : undefined,
-  };
+  const query: OrgQuery = parseOrgQuery(sp);
 
   const access = await requireOrgDashboardAccess(orgSlug);
   const { organisation, membership } = access;
@@ -109,10 +103,11 @@ export default async function OrgDashboardPage({
     view: query.view,
     query: query.q,
     pages: query.pages,
+    seriesPage: query.seriesPage,
     month: query.month,
     now,
   });
-  const effectiveQuery: OrgQuery = { ...query, view: data.events.view };
+  const effectiveQuery: OrgQuery = { ...query, view: data.events.view, seriesPage: data.series.page };
   const calendar = (
     <OrgMiniCalendar
       calendar={data.calendar}
@@ -197,6 +192,7 @@ export default async function OrgDashboardPage({
             series={data.series}
             now={now}
             action={null}
+            pageHref={(page) => orgHref(base, effectiveQuery, { seriesPage: page })}
           />
           {manage ? <OrgGroupsLink href={`${base}/groups`} count={groupCount} /> : null}
           <OrgTeamPanel members={data.members} membersHref={`${base}/members`} canInvite={hasOrgPermission(membership, "members.invite")} />

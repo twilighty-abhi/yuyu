@@ -8,23 +8,12 @@ import { Chip, DateBlock, EmptyState, OrgLogo } from "@/components/ui/display";
 import { NavTabs } from "@/components/ui/tabs";
 import { cn } from "@/lib/cn";
 import { formatDateBlock, formatDayShort, formatTime } from "@/lib/format/datetime";
-import type { OrgCalendar, OrgDashboard, OrgEventRow, OrgEventView, OrgSeriesCard } from "@/lib/orgDashboard";
+import type { OrgCalendar, OrgDashboard, OrgEventRow, OrgEventView } from "@/lib/orgDashboard";
+import { orgHref, type OrgQuery } from "@/lib/orgDashboardQuery";
 import { CopyEventLink } from "@/components/dashboard/home/CopyEventLink";
 import { DotMeter, meterDots } from "@/components/dashboard/home/DotCharts";
 
-export type OrgQuery = { view: OrgEventView; q: string; pages: number; month: string | undefined };
-
-/** Builds `?…` for this page, keeping the other filters. */
-export function orgHref(base: string, query: OrgQuery, change: Partial<OrgQuery>) {
-  const next = { ...query, ...change };
-  const params = new URLSearchParams();
-  if (next.view !== "upcoming") params.set("view", next.view);
-  if (next.q) params.set("q", next.q);
-  if (next.pages > 1) params.set("show", String(next.pages));
-  if (next.month) params.set("month", next.month);
-  const value = params.toString();
-  return value ? `${base}?${value}` : base;
-}
+export { orgHref, type OrgQuery };
 
 /* ---------- Banner ---------- */
 
@@ -177,11 +166,12 @@ function OrgEventRowItem({ row, now }: { row: OrgEventRow; now: Date }) {
   );
 }
 
-const VIEW_LABELS: Record<OrgEventView, string> = { upcoming: "Upcoming", draft: "Drafts", past: "Past" };
+const VIEW_LABELS: Record<OrgEventView, string> = { upcoming: "Upcoming", draft: "Drafts", past: "Past", cancelled: "Cancelled" };
 const EMPTY_TEXT: Record<OrgEventView, string> = {
   upcoming: "Nothing coming up yet.",
   draft: "No drafts. Everything is published.",
   past: "No past events yet.",
+  cancelled: "No cancelled events.",
 };
 
 export function OrgEventList({
@@ -197,7 +187,10 @@ export function OrgEventList({
   showDrafts: boolean;
   now: Date;
 }) {
-  const views: OrgEventView[] = showDrafts ? ["upcoming", "draft", "past"] : ["upcoming", "past"];
+  // Managers also get Drafts, and Cancelled once there is a cancelled event (or it is the open tab).
+  const views: OrgEventView[] = showDrafts
+    ? ["upcoming", "draft", "past", ...(events.counts.cancelled > 0 || events.view === "cancelled" ? (["cancelled"] as const) : [])]
+    : ["upcoming", "past"];
   return (
     <section aria-labelledby="org-events-title" className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -205,6 +198,7 @@ export function OrgEventList({
         <form action={base} method="get" role="search" className="w-full sm:w-auto">
           {events.view !== "upcoming" ? <input type="hidden" name="view" value={events.view} /> : null}
           {query.month ? <input type="hidden" name="month" value={query.month} /> : null}
+          {query.seriesPage > 1 ? <input type="hidden" name="seriesPage" value={query.seriesPage} /> : null}
           <label className="flex min-h-10 items-center gap-2 rounded-full border border-line-strong bg-canvas px-3.5 focus-within:border-[var(--yy-focus)] focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--yy-focus)] sm:w-[260px]">
             <Search aria-hidden className="size-4 shrink-0 text-ink-muted" />
             <span className="sr-only">Search events</span>
@@ -250,7 +244,20 @@ export function OrgEventList({
 
 /* ---------- Series & team ---------- */
 
-export function OrgSeriesPanel({ base, series, now, action }: { base: string; series: { cards: OrgSeriesCard[]; total: number }; now: Date; action: ReactNode }) {
+export function OrgSeriesPanel({
+  series,
+  now,
+  action,
+  base,
+  pageHref,
+}: {
+  base: string;
+  series: OrgDashboard["series"];
+  now: Date;
+  action: ReactNode;
+  /** Link to another page of series, keeping the rest of the query. */
+  pageHref: (page: number) => string;
+}) {
   return (
     <section id="series" aria-labelledby="org-series-title" className="flex scroll-mt-6 flex-col gap-3 rounded-xl border border-line bg-canvas p-5">
       <div className="flex items-center justify-between gap-2">
@@ -277,7 +284,41 @@ export function OrgSeriesPanel({ base, series, now, action }: { base: string; se
           ))}
         </ul>
       )}
-      {series.total > series.cards.length ? <p className="text-caption text-ink-muted">Showing {series.cards.length} of {series.total} series.</p> : null}
+      {series.totalPages > 1 ? (
+        <nav aria-label="Series pages" className="flex flex-col gap-2">
+          <p className="text-caption text-ink-muted">
+            Page {series.page} of {series.totalPages} · {series.total} series
+          </p>
+          <span className="flex flex-wrap gap-2">
+            {series.page > 1 ? (
+              <Button asChild variant="secondary" size="sm">
+                <Link href={`${pageHref(series.page - 1)}#series`} rel="prev">
+                  <ChevronLeft aria-hidden className="size-4" />
+                  Previous series
+                </Link>
+              </Button>
+            ) : (
+              <Button variant="secondary" size="sm" disabled>
+                <ChevronLeft aria-hidden className="size-4" />
+                Previous series
+              </Button>
+            )}
+            {series.page < series.totalPages ? (
+              <Button asChild variant="secondary" size="sm">
+                <Link href={`${pageHref(series.page + 1)}#series`} rel="next">
+                  Next series
+                  <ChevronRight aria-hidden className="size-4" />
+                </Link>
+              </Button>
+            ) : (
+              <Button variant="secondary" size="sm" disabled>
+                Next series
+                <ChevronRight aria-hidden className="size-4" />
+              </Button>
+            )}
+          </span>
+        </nav>
+      ) : null}
     </section>
   );
 }

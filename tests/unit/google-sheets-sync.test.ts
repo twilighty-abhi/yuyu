@@ -349,7 +349,11 @@ describe("sealed OAuth state", () => {
   it("rejects altered, foreign or malformed cookies", () => {
     const sealed = sealOAuthState(record());
     const parts = sealed.split(".");
-    const tampered = [parts[0], parts[1], parts[2], `${parts[3]!.slice(0, -2)}AA`].join(".");
+    // Flip a bit in the decoded bytes: rewriting the last characters can
+    // leave them unchanged (already "AA") or touch only unused padding bits.
+    const altered = Buffer.from(parts[3]!, "base64url");
+    altered[0] = altered[0]! ^ 1;
+    const tampered = [parts[0], parts[1], parts[2], altered.toString("base64url")].join(".");
     expect(openOAuthState(tampered)).toBeNull();
     expect(openOAuthState(undefined)).toBeNull();
     expect(openOAuthState("v1.a.b.c")).toBeNull();

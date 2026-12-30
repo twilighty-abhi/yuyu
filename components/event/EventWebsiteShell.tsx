@@ -4,6 +4,7 @@ import { accentStyle } from "@/lib/theme/accent";
 import { safeHttpUrl } from "@/lib/safeHttpUrl";
 import { formatDateBlock, formatDayLong, formatTime, formatTimeRange, formatTimeZoneName } from "@/lib/format/datetime";
 import { Avatar, Callout, Chip, DateBlock } from "@/components/ui/display";
+import { Button } from "@/components/ui/button";
 import type { RegistrationFieldDefinition } from "@/components/rsvp/registrationTypes";
 import type { TeamRegistrationConfig } from "@/components/rsvp/TeamRegistrationFields";
 import { RegistrationCard, type GroupEntry } from "./RegistrationCard";
@@ -94,6 +95,8 @@ type Props = {
   calendarLinks?: AddToCalendarLinks | null;
   /** The public programme feed (absolute URL), offered beside the schedule; null when there is none. */
   programmeFeedUrl?: string | null;
+  /** The event's dashboard, for a signed-in viewer who may open it (owners, members, co-organisers); null for everyone else. */
+  manageHref?: string | null;
 };
 
 const SECTION_LABELS: Record<string, string> = {
@@ -176,7 +179,19 @@ export function EventWebsiteShell(p: Props) {
 
   return (
     <div style={accentStyle(p.page.accentColor)} className="yy-accent-scope flex min-w-0 flex-col gap-6 wrap-anywhere">
-      {p.preview ? <Callout tone="info" title="Preview mode">Only authorised organisers can see draft content.</Callout> : null}
+      {p.preview || p.manageHref ? (
+        <Callout
+          tone="info"
+          title={p.preview ? "Preview mode" : "You manage this event"}
+          action={p.manageHref ? (
+            <Button asChild variant="secondary" size="sm">
+              <Link href={p.manageHref}>Manage event</Link>
+            </Button>
+          ) : undefined}
+        >
+          {p.preview ? "Only authorised organisers can see draft content." : "Guests see this page without this note."}
+        </Callout>
+      ) : null}
 
       {p.event.coverImageUrl ? (
         <div className="overflow-hidden rounded-xl bg-muted">

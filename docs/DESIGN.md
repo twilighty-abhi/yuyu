@@ -221,7 +221,7 @@ Flat by default: cards use a 1px `--yy-border`, no shadow.
 
 - Icons: 1.8–2px stroke, rounded caps/joins, 16/18/20/24px. Use Lucide (`lucide-react`) to match. Decorative icons get `aria-hidden="true"`; icon-only buttons need `aria-label`.
 - No emoji in UI.
-- Event cover: 16:7 (event page), 2:1 (cards). If none is uploaded, draw a placeholder from the accent: solid accent + 22–24px dot grid at 16–18% white. Never show a broken image. Covers are set through the cover photo editor (§4.16).
+- Event cover: 16:7 (event page, event-group page banner, organisation page event rows), 2:1 (cards). The event page banner, organisation page rows and the group banner show the whole cover (`components/media/WholeCoverImage.tsx`): a cover of another shape is never cropped, and the space it leaves is filled with a blurred copy of the same image. If none is uploaded, draw a placeholder from the accent: solid accent + 22–24px dot grid at 16–18% white. Never show a broken image. Covers are set through the cover photo editor (§4.16).
 - Avatars: photo if present, else initials (1–2 letters, 700 weight) on a tint: `--yy-accent-soft` on event pages; status tint in activity feeds; `--yy-bg-emphasis` for users. Render photos with `AvatarImage` (`components/ui/avatar-image.tsx`), which swaps to the initials if the image fails to load (missing Gravatar, deleted upload, blocked by CSP) instead of a broken-image icon.
 - Organisation logo: square, radius 9–28 depending on size; fallback = initials on the org accent.
 - Logos of sponsors: real logo in a 40×40 tile; fallback dashed tile. Never repeat the name twice.

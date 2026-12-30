@@ -10,6 +10,7 @@ import { Callout, Card } from "@/components/ui/display";
 import { GroupRegistrationForm, type GroupFormEvent } from "@/components/group-passes/GroupRegistrationForm";
 import { LostPassForm } from "@/components/group-passes/LostPassForm";
 import { GroupDescription } from "@/components/group-passes/GroupDescription";
+import { WholeCoverImage } from "@/components/media/WholeCoverImage";
 import { GroupPageVisitBeacon } from "@/components/analytics/PageVisitBeacon";
 import { JsonLd } from "@/components/seo/JsonLd";
 import { getRequestOrigin } from "@/lib/publicUrl";
@@ -105,12 +106,13 @@ export default async function EventGroupPage({ params }: Props) {
         </Callout>
       ) : null}
 
+      {group.coverImageUrl ? (
+        // The cover as a banner across the top, as on an event page, shown
+        // whole. Covers are uploaded through the validated image pipeline.
+        <WholeCoverImage src={group.coverImageUrl} alt={`${group.title} cover`} className="aspect-[16/7] w-full rounded-xl" />
+      ) : null}
+
       <header className="flex min-w-0 items-start gap-4">
-        {group.coverImageUrl ? (
-          // Covers are uploaded through the validated image pipeline and served from this site.
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={group.coverImageUrl} alt="" className="hidden aspect-square size-24 shrink-0 rounded-xl object-cover sm:block" />
-        ) : null}
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <p className="truncate text-caption text-ink-muted">{group.organisationName}</p>
           <h1 className="text-h2 min-w-0 wrap-anywhere text-accent-text">{group.title}</h1>

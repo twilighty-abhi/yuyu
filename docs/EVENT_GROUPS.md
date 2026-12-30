@@ -169,9 +169,9 @@ turns: the first becomes the link and the second is no longer valid.
 
 The public group page (`/{orgSlug}/g/{groupSlug}`, `loadPublicGroup` in
 `lib/core/groupPasses.ts`) is **form first**: a compact header in the
-group's accent colour (organisation, title, dates and place on one or two
-lines, a cover thumbnail on wider screens, and the description folded to two
-lines behind **More**, `components/group-passes/GroupDescription.tsx`), then
+group's accent colour (the cover, if any, as a 16:7 banner across the top
+shown whole, then organisation, title, dates and place on one or two lines,
+and the description folded to two lines behind **More**, `components/group-passes/GroupDescription.tsx`), then
 the registration form across the main width, then **Lost your pass?**. There
 is no separate events list: the open events are the form's choices
 (`GroupRegistrationForm`), main entry first, then activities, each by start

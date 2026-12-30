@@ -3,6 +3,7 @@ import { cn } from "@/lib/cn";
 import { accentStyle, DEFAULT_EVENT_ACCENT, INK_ACCENT } from "@/lib/theme/accent";
 import { formatDateBlock, formatDayShort, formatTime } from "@/lib/format/datetime";
 import { Chip, DateBlock } from "@/components/ui/display";
+import { WholeCoverImage } from "@/components/media/WholeCoverImage";
 
 export type PublicEventSummary = {
   href: string;
@@ -29,8 +30,12 @@ function locationText(event: PublicEventSummary) {
   return event.location?.trim() || null;
 }
 
-/** Cover band in the event's accent (or its cover image), never a broken image. */
-function Cover({ event, className }: { event: PublicEventSummary; className?: string }) {
+/**
+ * Cover band in the event's accent (or its cover image), never a broken image.
+ * `fit="contain"` shows the whole cover without cropping (WholeCoverImage).
+ */
+function Cover({ event, className, fit = "cover" }: { event: PublicEventSummary; className?: string; fit?: "cover" | "contain" }) {
+  if (event.coverImageUrl && fit === "contain") return <WholeCoverImage src={event.coverImageUrl} className={className} />;
   return (
     <div className={cn("relative overflow-hidden", className)}>
       {event.coverImageUrl ? (
@@ -79,7 +84,7 @@ export function PublicEventRow({ event }: { event: PublicEventSummary }) {
   const kind = event.isOnline ? "Online" : "In person";
   return (
     <Link href={event.href} style={accentStyle(event.accentColor, event.fallbackAccent ?? INK_ACCENT)} className="yy-accent-scope flex flex-col gap-4 rounded-lg border border-line bg-canvas p-4 transition-colors hover:bg-subtle sm:flex-row sm:items-center">
-      <Cover event={event} className="aspect-[2/1] w-full shrink-0 rounded-md sm:h-[110px] sm:w-[180px]" />
+      <Cover event={event} fit="contain" className="aspect-[16/7] w-full shrink-0 rounded-md sm:w-[240px]" />
       <div className="min-w-0 flex-1">
         <p className="text-sm font-bold text-accent-text">{when}</p>
         <h3 className="mt-0.5 font-display text-[22px] font-extrabold leading-tight text-ink">{event.title}</h3>

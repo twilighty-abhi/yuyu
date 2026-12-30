@@ -1,6 +1,7 @@
 import "server-only";
 import { EventGroupRole, EventStatus, GroupQuestionScope, Prisma, RsvpStatus, type EventEntryMode, type RegistrationFieldType } from "@prisma/client";
 import { z } from "@/lib/zod";
+import { locationForRegistration } from "@/lib/onlineJoinLink";
 import { prisma } from "@/lib/db";
 import { setRsvpChangeReason } from "@/lib/rsvpStatusHistory";
 import { decideRsvpStatus, validateAndNormalizeAnswers } from "@/lib/rsvpCore";
@@ -797,7 +798,7 @@ const passEventsSelect = {
   select: {
     status: true,
     checkedInAt: true,
-    event: { select: { id: true, title: true, groupRole: true, startDateTime: true, endDateTime: true, timezone: true, location: true } },
+    event: { select: { id: true, title: true, groupRole: true, startDateTime: true, endDateTime: true, timezone: true, location: true, isOnline: true } },
   },
 } satisfies Prisma.Pass$rsvpsArgs;
 
@@ -811,7 +812,8 @@ function toPassEvents(rows: Prisma.RSVPGetPayload<{ select: (typeof passEventsSe
       startDateTime: row.event!.startDateTime.toISOString(),
       endDateTime: row.event!.endDateTime.toISOString(),
       timezone: row.event!.timezone,
-      location: row.event!.location,
+      // An online event's meeting link only for a confirmed place (lib/onlineJoinLink.ts).
+      location: locationForRegistration(row.event!, row.status),
       status: row.status,
       checkedInAt: row.checkedInAt?.toISOString() ?? null,
     }))

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { onlineMeetingUrl, ticketJoinUrl, withoutMeetingLink } from "@/lib/onlineJoinLink";
+import { locationForRegistration, onlineMeetingUrl, ticketJoinUrl, withoutMeetingLink } from "@/lib/onlineJoinLink";
 
 const now = new Date("2027-03-01T10:00:00.000Z");
 const later = new Date("2027-03-01T12:00:00.000Z");
@@ -56,5 +56,18 @@ describe("withoutMeetingLink", () => {
   it("keeps an in-person venue", () => {
     const event = { isOnline: false, location: "Town Hall" };
     expect(withoutMeetingLink(event)).toBe(event);
+  });
+});
+
+describe("locationForRegistration", () => {
+  const online = { isOnline: true, location: "https://meet.example.test/abc" };
+  const venue = { isOnline: false, location: "Town Hall" };
+  it("gives the meeting link only to a confirmed registration", () => {
+    expect(locationForRegistration(online, "CONFIRMED")).toBe("https://meet.example.test/abc");
+    for (const status of ["WAITLISTED", "PENDING_APPROVAL", "REJECTED"]) expect(locationForRegistration(online, status)).toBe("");
+  });
+  it("always gives an in-person venue", () => {
+    expect(locationForRegistration(venue, "WAITLISTED")).toBe("Town Hall");
+    expect(locationForRegistration(venue, "CONFIRMED")).toBe("Town Hall");
   });
 });

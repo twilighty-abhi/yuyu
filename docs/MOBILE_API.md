@@ -380,8 +380,9 @@ In the public reads (`/public/discover`, `/public/search` and
 `/public/events/...`), `location` is `""` for an online event (`isOnline:
 true`): its stored location is the meeting link, which only confirmed guests
 get, on their ticket page ([Features](FEATURES.md#joining-an-online-event)).
-Show "Online event" there. The `/me/registrations` and organiser answers keep
-the stored value.
+Show "Online event" there. `/me/registrations` gives the stored value only for
+a `CONFIRMED` registration (`""` for an online event otherwise); organiser
+answers keep the stored value.
 
 On `TEAM` events capacity counts registration units (each team, and each solo
 registrant, is one): word it as "teams & solo places" ([Team registration](TEAMS.md)).

@@ -26,8 +26,8 @@ page only ([Features](FEATURES.md#joining-an-online-event)).
   are serialised into the page), `GET /api/search` and the anonymous mobile
   reads. They did not display it on the web, but its value was in what they
   sent. The mobile `EventSummary` keeps its shape and sends `location: ""` for
-  online events in those reads; `/me/registrations` and organiser answers keep
-  the stored value.
+  online events in those reads. `/me/registrations` and a group pass page give
+  it only for a confirmed registration; organiser answers keep the stored value.
 
 Revisit if organisers ask for a public meeting link (that would be an explicit
 per-event choice, such as "Show the joining link on the public page", not a

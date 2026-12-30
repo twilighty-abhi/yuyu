@@ -41,3 +41,13 @@ export function ticketJoinUrl(input: {
 export function withoutMeetingLink<T extends { isOnline: boolean; location: string }>(event: T): T {
   return event.isOnline ? { ...event, location: "" } : event;
 }
+
+/**
+ * The location to show a registration's owner (mobile `/me/registrations`, a
+ * group pass page): an online event's meeting link only for a confirmed
+ * place, "" otherwise; an in-person venue always.
+ */
+export function locationForRegistration(event: Place, registrationStatus: string): string {
+  if (event.isOnline && registrationStatus !== "CONFIRMED") return "";
+  return event.location ?? "";
+}

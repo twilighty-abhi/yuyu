@@ -22,6 +22,9 @@ import { monthGrid, monthKey, parseMonth, shiftMonth, toDotLevels, turnout, week
 import { describeRecurrence } from "@/lib/format/recurrence";
 import { getAccentTokens } from "@/lib/theme/accent";
 import { safeTimeZone } from "@/lib/timeZone";
+import { effectiveOrgView, LISTED_STATUSES, orgEventViewOrder, orgEventViewWhere, seriesPageWindow, type OrgEventView } from "@/lib/orgDashboardQuery";
+
+export type { OrgEventView } from "@/lib/orgDashboardQuery";
 
 /*
  * Data for one organisation's workspace (app/dashboard/[orgSlug]/page.tsx).
@@ -37,9 +40,7 @@ import { safeTimeZone } from "@/lib/timeZone";
 const DAY_MS = 86_400_000;
 const PAGE_SIZE = 8;
 const SAMPLE_LIMIT = 5000;
-const LISTED = ["PUBLISHED", "HIDDEN"] as const;
-
-export type OrgEventView = "upcoming" | "draft" | "past";
+const LISTED = LISTED_STATUSES;
 
 export type OrgEventRow = HomeEventRow & {
   privacy: string;
@@ -69,8 +70,9 @@ export type OrgDashboard = {
   live: HomeLiveEvent | null;
   calendar: OrgCalendar;
   stats: HomeStat[];
-  events: { view: OrgEventView; rows: OrgEventRow[]; total: number; hasMore: boolean; counts: { upcoming: number; draft: number; past: number } };
-  series: { cards: OrgSeriesCard[]; total: number };
+  events: { view: OrgEventView; rows: OrgEventRow[]; total: number; hasMore: boolean; counts: Record<OrgEventView, number> };
+  /** One page of series (SERIES_PAGE_SIZE), newest first; `page` is clamped to the pages that exist. */
+  series: { cards: OrgSeriesCard[]; total: number; page: number; totalPages: number };
   setup: { hasProfile: boolean; hasEvent: boolean; hasTeam: boolean; hasPublished: boolean } | null;
 };
 
@@ -106,6 +108,8 @@ export async function getOrgDashboard(input: {
   view: OrgEventView;
   query: string;
   pages: number;
+  /** Requested Series panel page (1-based); clamped to the pages that exist. */
+  seriesPage?: number;
   month: string | undefined;
   now?: Date;
 }): Promise<OrgDashboard> {
@@ -118,14 +122,16 @@ export async function getOrgDashboard(input: {
   } satisfies Prisma.RSVPWhereInput;
   const numbersEvent = { ...orgEvent, AND: [registrationEventWhere(scope)] } satisfies Prisma.EventWhereInput;
   const seesNumbers = (event: { id: string }) => seesEventRegistrations(scope, { id: event.id, organisationId: organisation.id });
-  const view: OrgEventView = !canManage && input.view === "draft" ? "upcoming" : input.view;
+  const view = effectiveOrgView(input.view, canManage);
   const search = input.query.trim().slice(0, 100);
   const titleFilter = search ? { title: { contains: search, mode: "insensitive" as const } } : {};
   const viewWhere: Record<OrgEventView, Prisma.EventWhereInput> = {
-    upcoming: { ...orgEvent, status: { in: [...LISTED] }, endDateTime: { gte: now } },
-    draft: { ...orgEvent, status: "DRAFT" },
-    past: { ...orgEvent, status: { in: [...LISTED] }, endDateTime: { lt: now } },
+    upcoming: orgEventViewWhere("upcoming", organisation.id, now),
+    draft: orgEventViewWhere("draft", organisation.id, now),
+    past: orgEventViewWhere("past", organisation.id, now),
+    cancelled: orgEventViewWhere("cancelled", organisation.id, now),
   };
+  const seriesWhere = { organisationId: organisation.id, ...(canManage ? {} : { status: { in: [...LISTED] } }) } satisfies Prisma.EventSeriesWhereInput;
   const take = PAGE_SIZE * Math.min(Math.max(input.pages, 1), 20);
   const thirtyDaysAgo = new Date(now.getTime() - 30 * DAY_MS);
   const sixtyDaysAgo = new Date(now.getTime() - 60 * DAY_MS);
@@ -138,6 +144,7 @@ export async function getOrgDashboard(input: {
     upcomingCount,
     draftCount,
     pastCount,
+    cancelledCount,
     upcomingInstanceCount,
     weekAheadCount,
     nextEvent,
@@ -149,7 +156,6 @@ export async function getOrgDashboard(input: {
     feedbackDates,
     feedbackEventsCount,
     recentPast,
-    seriesList,
     seriesTotal,
     anyEvent,
     anyPublished,
@@ -159,7 +165,7 @@ export async function getOrgDashboard(input: {
     prisma.membership.findMany({ where: { organisationId: organisation.id }, orderBy: [{ role: "asc" }, { createdAt: "asc" }], take: 6, select: { user: { select: { name: true } } } }),
     prisma.event.findMany({
       where: { ...viewWhere[view], ...titleFilter },
-      orderBy: view === "past" ? { startDateTime: "desc" } : view === "draft" ? { createdAt: "desc" } : { startDateTime: "asc" },
+      orderBy: orgEventViewOrder(view),
       take,
       select: { ...eventSelect, privacyType: true },
     }),
@@ -167,6 +173,7 @@ export async function getOrgDashboard(input: {
     prisma.event.count({ where: viewWhere.upcoming }),
     canManage ? prisma.event.count({ where: viewWhere.draft }) : Promise.resolve(0),
     prisma.event.count({ where: viewWhere.past }),
+    canManage ? prisma.event.count({ where: viewWhere.cancelled }) : Promise.resolve(0),
     prisma.eventInstance.count({ where: { endDateTime: { gte: now }, series: { organisationId: organisation.id, status: { in: [...LISTED] } } } }),
     prisma.event.count({ where: { ...orgEvent, status: { in: [...LISTED] }, startDateTime: { gte: now, lt: new Date(now.getTime() + 7 * DAY_MS) } } }),
     prisma.event.findFirst({ where: { ...orgEvent, status: { in: [...LISTED] }, startDateTime: { gt: now } }, orderBy: { startDateTime: "asc" }, select: eventSelect }),
@@ -192,20 +199,7 @@ export async function getOrgDashboard(input: {
     prisma.event.count({ where: { ...numbersEvent, feedbackForm: { responses: { some: { submittedAt: { gte: thirtyDaysAgo } } } } } }),
     // Turnout: the latest past events whose numbers the person may see.
     prisma.event.findMany({ where: { ...viewWhere.past, AND: [registrationEventWhere(scope)] }, orderBy: { endDateTime: "desc" }, take: 5, select: { id: true } }),
-    prisma.eventSeries.findMany({
-      where: { organisationId: organisation.id, ...(canManage ? {} : { status: { in: [...LISTED] } }) },
-      orderBy: { createdAt: "desc" },
-      take: 6,
-      select: {
-        id: true,
-        title: true,
-        recurrenceRule: true,
-        status: true,
-        timezone: true,
-        instances: { where: { startDateTime: { gte: now } }, orderBy: { startDateTime: "asc" }, take: 1, select: { id: true, startDateTime: true } },
-      },
-    }),
-    prisma.eventSeries.count({ where: { organisationId: organisation.id, ...(canManage ? {} : { status: { in: [...LISTED] } }) } }),
+    prisma.eventSeries.count({ where: seriesWhere }),
     prisma.event.findFirst({ where: orgEvent, select: { id: true } }),
     prisma.event.findFirst({ where: { ...orgEvent, status: "PUBLISHED" }, select: { id: true } }),
     prisma.event.findFirst({ where: orgEvent, orderBy: { startDateTime: "desc" }, select: { timezone: true } }),
@@ -214,7 +208,27 @@ export async function getOrgDashboard(input: {
   const seesSeries = (series: { id: string }) => seesSeriesRegistrations(scope, { id: series.id, organisationId: organisation.id });
   // RSVP counts for listed events, Next up and turnout in one pass, only where the person may see them.
   const pastIds = recentPast.map((event) => event.id);
-  const counts = await loadRsvpCounts([...listed, ...(nextEvent ? [nextEvent] : [])].filter(seesNumbers).map((event) => event.id).concat(pastIds), []);
+  // One page of series, clamped once the total is known (a stale ?seriesPage= shows the last page).
+  const seriesWindow = seriesPageWindow(input.seriesPage ?? 1, seriesTotal);
+  const [counts, seriesList] = await Promise.all([
+    loadRsvpCounts([...listed, ...(nextEvent ? [nextEvent] : [])].filter(seesNumbers).map((event) => event.id).concat(pastIds), []),
+    seriesTotal > 0
+      ? prisma.eventSeries.findMany({
+          where: seriesWhere,
+          orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+          skip: seriesWindow.skip,
+          take: seriesWindow.take,
+          select: {
+            id: true,
+            title: true,
+            recurrenceRule: true,
+            status: true,
+            timezone: true,
+            instances: { where: { startDateTime: { gte: now } }, orderBy: { startDateTime: "asc" }, take: 1, select: { id: true, startDateTime: true } },
+          },
+        })
+      : Promise.resolve([]),
+  ]);
   const outcomeIds = view === "past" ? listed.filter(seesNumbers).map((event) => event.id) : [];
   const [checkInGroups, feedbackForms, nextInstanceGoing] = await Promise.all([
     [...pastIds, ...outcomeIds].length
@@ -233,10 +247,13 @@ export async function getOrgDashboard(input: {
   const rows: OrgEventRow[] = listed.map((event) => {
     const numbers = seesNumbers(event);
     const base = toEventRow(event, counts, canManage, numbers);
-    const isUpcoming = event.status !== "DRAFT" && event.endDateTime >= now;
+    const isUpcoming = event.status !== "DRAFT" && event.status !== "CANCELLED" && event.endDateTime >= now;
     const going = countsFor(counts, event.id).confirmed;
+    // A cancelled event says so instead of how full it was.
+    const cancelled = event.status === "CANCELLED" ? { status: { label: "Cancelled", tone: "neutral" as const }, fill: null } : {};
     return {
       ...base,
+      ...cancelled,
       privacy: PRIVACY_LABELS[event.privacyType],
       publicPath: event.status === "PUBLISHED" ? `/${organisation.slug}/${event.slug}` : null,
       checkInHref: canManage && isUpcoming && base.href ? `${base.href}/check-in` : null,
@@ -353,8 +370,8 @@ export async function getOrgDashboard(input: {
     live,
     calendar,
     stats,
-    events: { view, rows, total: listTotal, hasMore: listTotal > rows.length, counts: { upcoming: upcomingCount, draft: draftCount, past: pastCount } },
-    series: { cards, total: seriesTotal },
+    events: { view, rows, total: listTotal, hasMore: listTotal > rows.length, counts: { upcoming: upcomingCount, draft: draftCount, past: pastCount, cancelled: cancelledCount } },
+    series: { cards, total: seriesTotal, page: seriesWindow.page, totalPages: seriesWindow.totalPages },
     setup,
   };
 }
